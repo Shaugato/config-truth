@@ -3,7 +3,8 @@
 import { useMemo, useState } from 'react';
 import { Empty, ErrorNotice, Loading } from '../components';
 import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, plural, reachCountLabel, reachLabel, sortFields } from '../format';
-import type { FieldSort } from '../format';
+import type { FieldSort, NoReachReason } from '../format';
+import type { FieldSummary } from '../../../src/api';
 import { useAnswer } from '../hooks';
 import type { Transport } from '../transport';
 import { contextsReadIn } from '../../../src/resolver-deps';
@@ -22,10 +23,17 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
   // of "No projects". The test is the one field.options contextsKnown uses (contextsReadIn); a global context read
   // still means every project, as on the Field page.
   const contextsMeta = coverage.load.state === 'ok' ? coverage.load.value.stages.find((s) => s.stage === 'contexts') : undefined;
-  const reachText = (fieldId: string, projectReach: number): string => {
+  // why a field-schemes field reaches no project: only schemes no listed project uses hold it (the answer's
+  // idleSchemeUse), or a scheme a project uses holds it only for work types its projects do not use (counts.fieldConfigs
+  // counts the schemes with a project that hold it on a field-schemes site)
+  const idleSchemeUse = list.load.value?.idleSchemeUse ?? {};
+  const noReachOf = (f: FieldSummary): NoReachReason | undefined => idleSchemeUse[f.field.id] ?? (f.counts.fieldConfigs > 0 ? 'workTypes' : undefined);
+  const reachText = (f: FieldSummary): string => {
+    const fieldId = f.field.id;
+    const projectReach = f.projectReach;
     if (coverage.load.state === 'ok') {
       if (model !== 'fieldSchemes' && projectReach >= 0 && !contextsReadIn(contextsMeta, fieldId)) return REACH_NOT_KNOWN;
-      return reachLabel(projectReach, model);
+      return reachLabel(projectReach, model, model === 'fieldSchemes' ? noReachOf(f) : undefined);
     }
     return coverage.load.state === 'error' ? reachCountLabel(projectReach) : '…';
   };
@@ -109,7 +117,7 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
                   </td>
                   <td>{fieldTypeLabel(r.field)}</td>
                   <td>{lastUsedLabel(r.field, now)}</td>
-                  <td>{reachText(r.field.id, r.projectReach)}</td>
+                  <td>{reachText(r)}</td>
                   <td className={`num${r.dependents === 0 ? ' num--zero' : ''}`}>
                     <b>{r.dependents}</b>
                   </td>

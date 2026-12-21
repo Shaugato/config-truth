@@ -178,5 +178,7 @@
   "hasGlobalContext": true,
   "contextsKnown": true,
   "unlistedContextProjectIds": [],
-  "unreachedConfigIds": null
+  "unreachedConfigIds": null,
+  "idleSchemes": [],
+  "liveDescription": "The release the fix is planned for."
 }

@@ -3,6 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
 import type { Transport } from './transport';
+import { unpackImpactReport } from '../../src/resolver-deps';
+import type { ImpactAnswer } from '../../src/resolver-deps';
+
+/**
+ * An answer as the page uses it: field.impact's answer unpacked (a report too large for one Forge answer shares its
+ * project key lists, src/resolver-deps.ts packImpactReport); every other answer as it came.
+ */
+export function pageValue<M extends MethodName>(method: M, value: AnswerOf<M>): AnswerOf<M> {
+  return method === 'field.impact' ? (unpackImpactReport(value as ImpactAnswer) as AnswerOf<M>) : value;
+}
 
 export type Load<T> =
   | { state: 'loading'; value: T | null }
@@ -32,7 +42,7 @@ export function useAnswer<M extends MethodName>(
     setSt((prev) => ({ load: { state: 'loading', value: prev.load.value }, valueKey: prev.valueKey, loadKey: key }));
     void transport.invoke(method, payloadRef.current).then((a: Answer<AnswerOf<M>>) => {
       if (id !== latest.current) return;
-      if (a.ok) setSt({ load: { state: 'ok', value: a.value }, valueKey: key, loadKey: key });
+      if (a.ok) setSt({ load: { state: 'ok', value: pageValue(method, a.value) }, valueKey: key, loadKey: key });
       else setSt((prev) => ({ load: { state: 'error', error: a.error, value: prev.load.value }, valueKey: prev.valueKey, loadKey: key }));
     });
   }, [transport, method, key, tick, enabled]);
@@ -55,6 +65,26 @@ export function useDebounced<T>(value: T, ms: number): [T, () => void] {
   }, [value, ms]);
   const flush = useCallback(() => setSettled(valueRef.current), []);
   return [settled, flush];
+}
+
+/**
+ * A key that follows `key` once it has stopped changing for `ms`, so a burst of changes (arrow keys moving through a
+ * select or a list, ticks in a row of checkboxes) sends one call, not one per step. A change to another `group` (a new
+ * chip, or a value that is already debounced elsewhere, such as the rename box) is followed at once, in the same render.
+ */
+export function useSettledKey(key: string, group: string, ms: number): string {
+  const [settled, setSettled] = useState({ key, group });
+  const immediate = settled.key !== key && settled.group !== group;
+  useEffect(() => {
+    if (settled.key === key) return;
+    if (settled.group !== group) {
+      setSettled({ key, group });
+      return;
+    }
+    const h = setTimeout(() => setSettled({ key, group }), ms);
+    return () => clearTimeout(h);
+  }, [key, group, ms, settled.key, settled.group]);
+  return immediate ? key : settled.key;
 }
 
 /** Runs `fn` every `ms` while `active`; the first run happens after `ms`, not at once. */

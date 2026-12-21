@@ -50,6 +50,14 @@ export interface FieldOptions {
 }
 
 /**
+ * How a field scheme that no project in the snapshot's project list uses is used (from the fieldSchemes stage's
+ * warnings, as the engine's SnapshotIndex.unseenSchemeUse reads them): 'unseen' when a live project the app cannot see
+ * uses it, 'maybeUnseen' when one may (a project warned under several schemes, or warnings past the stage's cap), and
+ * 'none' when no project uses it.
+ */
+export type IdleSchemeUse = 'none' | 'unseen' | 'maybeUnseen';
+
+/**
  * Which part of one export an automation.import call carries, when the page sends the export in several calls. The
  * page picks importId once per file; index counts from 0. The resolver treats the parts as one import, so the stored
  * import time moves forward when the whole file replaces every stored rule (see mergeAutomationImport).
@@ -85,7 +93,19 @@ export interface Methods {
     };
   };
   /** Every custom field with its dependent counts, for the list page. */
-  'fields.list': { payload: Record<string, never>; answer: { asOf: string; fields: FieldSummary[] } };
+  'fields.list': {
+    payload: Record<string, never>;
+    answer: {
+      asOf: string;
+      fields: FieldSummary[];
+      /**
+       * Field-schemes sites: the fields that only field schemes with no project in the snapshot's project list hold,
+       * by field id, with how such a scheme is used (IdleSchemeUse; the strongest of the field's schemes). A field
+       * missing here is in a scheme a listed project uses, or in no field scheme at all.
+       */
+      idleSchemeUse?: Record<string, IdleSchemeUse>;
+    };
+  };
   /** The impact of one change to one field. */
   'field.impact': { payload: { fieldId: string; change: ChangeSpec }; answer: ImpactReport };
   /** What the change selectors can pick for one field: the projects its contexts reach, the screens it sits on, the field configurations. */

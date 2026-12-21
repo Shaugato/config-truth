@@ -1,12 +1,19 @@
 // Stage `contexts`. Per custom field: GET /rest/api/3/field/{id}/context (paged), then /context/projectmapping for the
-// non-global contexts and /context/issuetypemapping for the contexts that are not "any issue type" (both paged,
-// skipped when no context needs them). Writes `contexts`. Checkpoints with the field index as cursor.
+// non-global contexts and /context/issuetypemapping for the contexts that are not "any issue type" (both paged, context
+// ids in batches of CONTEXT_IDS_PER_CALL, skipped when no context needs them). Writes `contexts`. Checkpoints with the
+// field index as cursor.
 import { JiraHttpError, pageOffset, query } from '../jira/fetch';
 import type { ContextRec } from '../model/types';
 import type { StageContext, StageRunner } from './stage';
-import { asObj, bool, collectItem, cursorIndex, fetchOpts, idStr, isSkipStatus, mergeByKey, skipReason, str } from './shared';
+import { asObj, bool, chunks, collectItem, cursorIndex, fetchOpts, idStr, isSkipStatus, mergeByKey, skipReason, str } from './shared';
 
 const PAGE = 50;
+/**
+ * Context ids per mapping call. Jira refuses more than 100 contextId parameters on projectmapping (400 "The number of
+ * contextId parameters can't be more than 100.") and answers 414 to a URL of about 600 ids on both mapping endpoints
+ * (a read-only probe on the test site, 21 Dec 2026); 50 matches the crawl's other id-batched reads.
+ */
+export const CONTEXT_IDS_PER_CALL = 50;
 
 function contextKey(c: ContextRec): string {
   return `${c.fieldId}|${c.id}`;
@@ -35,8 +42,8 @@ async function contextsOfField(ctx: StageContext, fieldId: string): Promise<Cont
 
   const byId = new Map(out.map((c) => [c.id, c]));
   const projectScoped = out.filter((c) => !c.isGlobalContext).map((c) => c.id);
-  if (projectScoped.length > 0) {
-    const path = `${base}/projectmapping${query({ contextId: projectScoped })}`;
+  for (const batch of chunks(projectScoped, CONTEXT_IDS_PER_CALL)) {
+    const path = `${base}/projectmapping${query({ contextId: batch })}`;
     const rows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, path, PAGE, fetchOpts(ctx)), warn('the project mapping'));
     for (const raw of rows) {
       const o = asObj(raw);
@@ -47,8 +54,8 @@ async function contextsOfField(ctx: StageContext, fieldId: string): Promise<Cont
     }
   }
   const typeScoped = out.filter((c) => !c.isAnyIssueType).map((c) => c.id);
-  if (typeScoped.length > 0) {
-    const path = `${base}/issuetypemapping${query({ contextId: typeScoped })}`;
+  for (const batch of chunks(typeScoped, CONTEXT_IDS_PER_CALL)) {
+    const path = `${base}/issuetypemapping${query({ contextId: batch })}`;
     const rows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, path, PAGE, fetchOpts(ctx)), warn('the issue type mapping'));
     for (const raw of rows) {
       const o = asObj(raw);

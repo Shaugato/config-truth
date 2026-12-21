@@ -1,6 +1,6 @@
 # Config Truth privacy policy
 
-Last updated: 21 December 2026
+Last updated: 22 December 2026
 
 Config Truth is a Forge app for Jira Cloud, built and maintained by Shaugato Paroi in Melbourne, Australia. It tells a
 Jira administrator what a change to a custom field would break. This policy says what the app reads, what it stores,
@@ -37,9 +37,9 @@ browser.
 
 The app stores, in Forge storage (Atlassian's key-value storage for this app, on Atlassian's infrastructure):
 
-- the latest configuration snapshot: names, ids and settings of the configuration objects listed above, the
-  descriptions of custom fields, and the JQL text of saved filters, quick filters and board sub-filters. Descriptions of
-  screens and field schemes are not stored
+- the latest configuration snapshot: names, ids and settings of the configuration objects listed above (including
+  workflow transition and status names), and the JQL text of saved filters, quick filters and board sub-filters.
+  Descriptions of fields, screens and field schemes are not stored
 - the status and warnings of the latest crawl
 - the automation references you imported, if any
 - your site's base URL, used to build links into Jira
@@ -56,16 +56,15 @@ a saved filter, quick filter or board sub-filter is stored, the app replaces eac
 
 The rest of the query is kept as written, because the app needs it to tell which fields it uses. A name typed as plain
 text elsewhere in a query, for example in a text search, is not recognised as a person and stays as written. For a
-board that lives in a user's profile, the app does not store that location.
-
-A custom field's description is shown on the app's field page, so it is stored, with anything shaped like an account id
-or an email address replaced with `"(user)"`. A name an administrator typed into a description as plain text stays as
-written. A snapshot stored by an earlier version of
-the app is cleaned the same way the first time it is read, and any filter owners and screen or field scheme
+board that lives in a user's profile, the app does not store that location. A snapshot stored by an earlier version
+of the app is cleaned the same way the first time it is read, and any filter owners and field, screen or field scheme
 descriptions it holds are dropped.
 
-Issue counts are fetched live when you open a field and are not stored. The app keeps no copy of your data anywhere
-other than Forge storage.
+A custom field's description is shown on the app's field page. It is read live from Jira when you open the field and
+is never stored, because an administrator may have written a person's name into it.
+
+Issue counts and field descriptions are fetched live when you open a field and are not stored. The app keeps no copy
+of your data anywhere other than Forge storage.
 
 ## Logs
 

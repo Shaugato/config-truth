@@ -26,7 +26,7 @@ function withFilter(jql: string, s: Snapshot = fs()): Snapshot {
   return s;
 }
 const oldRow = (r: ImpactReport): ImpactItem => items(r, 'jql').find((i) => i.objectId === OLD)!;
-const LEAD = 'The project clause of the filter names only OLDPROJ, a project the app cannot see: if it was deleted, Jira\'s JQL validation already reports "The value \'OLDPROJ\' does not exist for the field \'project\'." and it returns no issues today, so this change makes no difference there (Jira gives the same error for a project the caller cannot browse); if it is live and the app only lacks access to it, ';
+const LEAD = 'The project clause of the filter names only OLDPROJ, which is the key of no project the app can see: if it was deleted, Jira\'s JQL validation already reports "The value \'OLDPROJ\' does not exist for the field \'project\'." and it returns no issues today, so this change makes no difference there (Jira gives the same error for a project the caller cannot browse); if it is live and the app only lacks access to it, or it is a former key of a project the app can see (Jira Server and Data Center keep accepting a project\'s old key in JQL; not tested on Cloud), ';
 
 describe('deadProjectClause', () => {
   const ix = buildIndex(fs());
@@ -80,7 +80,7 @@ describe('a filter whose project clause names only a project the app knows nothi
     s.stages.fieldSchemes.warnings = [unseenProjectWarning({ id: QS.apps, name: 'Quillbrook Apps field scheme' }, '10099', 'HIDDEN')];
     const row = oldRow(impactOf(s, QF.severity, { kind: 'delete' }));
     expect(row.effect).toBe('BREAKS');
-    expect(row.consequence).not.toContain('a project the app cannot see: if it was deleted');
+    expect(row.consequence).not.toContain('which is the key of no project the app can see: if it was deleted');
   });
 
   it('rename: MAY_CHANGE (not BREAKS) with the rename sentence said as holding if it is live', () => {
@@ -93,7 +93,7 @@ describe('a filter whose project clause names only a project the app knows nothi
   it('removeFromFieldScheme while another scheme holds the field: NONE, with its own sentence said as holding if it is live', () => {
     const row = oldRow(impactOf(withFilter('project = OLDPROJ AND Severity = "S1 Critical"'), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its }));
     expect(row.effect).toBe('NONE');
-    expect(row.summary).toBe('Not affected: its JQL names only OLDPROJ, which the app cannot see');
+    expect(row.summary).toBe('Not affected: its JQL names only OLDPROJ, a key the app does not know');
     expect(row.consequence).toBe(`${LEAD}the JQL stays valid and still matches any values stored in ITS, as far as its project clause covers it, although the field is hidden there`);
   });
 
@@ -102,7 +102,21 @@ describe('a filter whose project clause names only a project the app knows nothi
     s.boards = s.boards.map((b) => (b.id === QBOARD.incident ? { ...b, filterId: OLD } : b));
     const board = items(impactOf(s, QF.severity, { kind: 'delete' }), 'boards').find((i) => i.objectId === QBOARD.incident)!;
     expect(board.effect).toBe('MAY_CHANGE');
-    expect(board.consequence).toContain('names only OLDPROJ, a project the app cannot see: if it was deleted');
+    expect(board.consequence).toContain('names only OLDPROJ, which is the key of no project the app can see: if it was deleted');
+  });
+
+  it('a key-shaped value may be a former key of a project the app can see: the sentence names that case, a numeric id does not', () => {
+    // Atlassian's Server and Data Center page "Editing a project key" says JQL keeps accepting a project's old key; Cloud
+    // was not tested, so the row stays MAY_CHANGE and names the case
+    const byKey = oldRow(impactOf(withFilter('project = OLDKEY AND Severity = "S1 Critical"'), QF.severity, { kind: 'delete' }));
+    expect(byKey.effect).toBe('MAY_CHANGE');
+    expect(byKey.consequence).toContain("names only OLDKEY, which is the key of no project the app can see");
+    expect(byKey.consequence).toContain("or it is a former key of a project the app can see (Jira Server and Data Center keep accepting a project's old key in JQL; not tested on Cloud)");
+    expect(byKey.consequence).not.toContain('a project the app cannot see: if');
+    const byId = oldRow(impactOf(withFilter('project = 10000 AND Severity = "S1 Critical"'), QF.severity, { kind: 'delete' }));
+    expect(byId.consequence).not.toContain('former key');
+    const two = oldRow(impactOf(withFilter('project in (OLD1, OLD2) AND Severity = "S1 Critical"'), QF.severity, { kind: 'delete' }));
+    expect(two.consequence).toContain('or they are former keys of a project the app can see');
   });
 
   it('README lists the row', () => {

@@ -4,7 +4,12 @@
 // file by file; Clear import starts again.
 //
 // Forge limits one bridge call to 500 KB, so a large file is sent in parts of whole rules (planImportBatches); the page
-// shows the progress, and when a part fails it names the rules that were not imported and says the earlier parts were.
+// shows the progress. The resolver holds the parts until the last one arrives and then stores the file as one import
+// (importAutomationPart), so a file whose import stops part way changes nothing: when a part before the last fails, the
+// page says none of the file's rules were imported and names them. The last part (or the only one) is the call that
+// stores the file, so when it fails with an error that can come after the store (a storage, transport or internal
+// error), the page says the file may or may not be in the import and reads Current import again. A part Forge refuses because the app used up its storage calls for
+// the minute (STORAGE_BUSY) is sent again after a minute, up to IMPORT_PART_RETRIES times, before the import stops.
 //
 // The parser matches a reference, by name or by id, only against the snapshot's fields (fields.list), so the file's JSON
 // is kept and parsed again whenever the field list arrives, and Import is offered only once the field list has answered:
@@ -31,9 +36,18 @@ type Chosen = { fileName: string; size: number; json: unknown } | { fileName: st
 /** The import as it runs part by part. */
 type ImportState =
   | { phase: 'idle' }
-  | { phase: 'running'; done: number; total: number }
+  | { phase: 'running'; done: number; total: number; waitingForStorage: boolean }
   | { phase: 'done'; refCount: number; importedAt: string; parts: number }
-  | { phase: 'failed'; error: { code: string; message: string }; done: number; total: number; importedRefs: number; notImported: string[] };
+  | {
+      phase: 'failed';
+      error: { code: string; message: string };
+      done: number;
+      total: number;
+      /** the file's rules, by name */
+      notImported: string[];
+      /** the failed call was the one that stores the file, and its error can come after the store: the file may be in the import */
+      mayBeStored: boolean;
+    };
 
 /** The page's state that outlives one mount of the page: the chosen file and the import as it runs. */
 export type AutomationSession = {
@@ -69,10 +83,27 @@ function newImportId(): string {
   return c?.randomUUID ? c.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * Errors the resolver answers before it stores anything (the payload or the caller is refused, or the earlier parts are
+ * gone). Any other error of the storing call (the last part, or the only one) can come after the file was stored: a
+ * storage call refused while the old import's keys are removed, or an answer lost on the way back.
+ */
+const ANSWERED_BEFORE_STORING: ReadonlySet<string> = new Set(['BAD_PAYLOAD', 'BAD_REQUEST', 'IMPORT_PARTS_MISSING', 'FORBIDDEN', 'ADMIN_CHECK_FAILED']);
+
 /** How many rule names a failure lists before "and N more". */
 const LISTED_RULES = 20;
 
-export function AutomationPage({ transport, session }: { transport: Transport; session?: AutomationSession }) {
+/** How long the page waits before it sends again a part Forge refused for the storage limit (a per-minute limit). */
+export const STORAGE_RETRY_MS = 60_000;
+/** How many times one part is sent again after a STORAGE_BUSY answer. */
+export const IMPORT_PART_RETRIES = 2;
+
+export function AutomationPage({ transport, session, storageRetryMs = STORAGE_RETRY_MS }: {
+  transport: Transport;
+  session?: AutomationSession;
+  /** the wait before a refused part is sent again (tests shorten it) */
+  storageRetryMs?: number;
+}) {
   const own = useAutomationSession();
   const { chosen, setChosen, reading, setReading, importState, setImportState, inputKey, bumpInputKey, storedEpoch, bumpStored } = session ?? own;
   const coverage = useAnswer(transport, 'snapshot.coverage', {}, `coverage:${storedEpoch}`);
@@ -128,13 +159,23 @@ export function AutomationPage({ transport, session }: { transport: Transport; s
     let refCount = 0;
     let importedAt = '';
     for (let i = 0; i < batches.length; i++) {
-      setImportState({ phase: 'running', done: i, total: batches.length });
+      setImportState({ phase: 'running', done: i, total: batches.length, waitingForStorage: false });
       const batch = batches[i] as (typeof batches)[number];
       const payload = batches.length > 1 ? { ...batch.payload, part: { importId, index: i, count: batches.length } } : batch.payload;
-      const a = await transport.invoke('automation.import', payload);
+      let a = await transport.invoke('automation.import', payload);
+      // Forge's storage limit is per minute: the same part is sent again once the minute has passed
+      for (let retry = 0; !a.ok && a.error.code === 'STORAGE_BUSY' && retry < IMPORT_PART_RETRIES; retry++) {
+        setImportState({ phase: 'running', done: i, total: batches.length, waitingForStorage: true });
+        await new Promise((r) => setTimeout(r, storageRetryMs));
+        setImportState({ phase: 'running', done: i, total: batches.length, waitingForStorage: false });
+        a = await transport.invoke('automation.import', payload);
+      }
       if (!a.ok) {
-        setImportState({ phase: 'failed', error: a.error, done: i, total: batches.length, importedRefs: refCount, notImported: batches.slice(i).flatMap((b) => b.ruleLabels) });
-        if (i > 0) bumpStored();
+        // the parts are stored together at the last one: a part before it failing means none of the file's rules is in
+        // the import; the last one failing may have come after the store
+        const mayBeStored = i === batches.length - 1 && !ANSWERED_BEFORE_STORING.has(a.error.code);
+        setImportState({ phase: 'failed', error: a.error, done: i, total: batches.length, notImported: batches.flatMap((b) => b.ruleLabels), mayBeStored });
+        bumpStored();
         return;
       }
       refCount += a.value.refCount;
@@ -187,7 +228,7 @@ export function AutomationPage({ transport, session }: { transport: Transport; s
             </dd>
           </dl>
         ) : null}
-        {current && importing ? <p className="muted small">An import is running. These are the rules stored so far; this is read again when the import ends.</p> : null}
+        {current && importing ? <p className="muted small">An import is running. This is the import as it was before it; the file is added when its last part arrives, and this is read again then.</p> : null}
         {clearAction.error ? <ErrorNotice error={clearAction.error} title="Could not clear the import" /> : null}
       </div>
 
@@ -297,9 +338,14 @@ export function AutomationPage({ transport, session }: { transport: Transport; s
                 {importing ? 'Importing…' : `Import ${plural(parsed.parsed.refs.length, 'reference')}`}
               </button>
             </p>
-            {importState.phase === 'running' && importState.total > 1 ? (
+            {importState.phase === 'running' && importState.total > 1 && !importState.waitingForStorage ? (
               <p className="muted small" role="status">
-                Sending part {importState.done + 1} of {importState.total} (Forge takes at most 500 KB per call, so a large file is sent in parts of whole rules).
+                Sending part {importState.done + 1} of {importState.total} (Forge takes at most 500 KB per call, so a large file is sent in parts of whole rules; the file is added to the import when its last part arrives).
+              </p>
+            ) : null}
+            {importState.phase === 'running' && importState.waitingForStorage ? (
+              <p className="muted small" role="status">
+                Forge refused {importState.total > 1 ? `part ${importState.done + 1} of ${importState.total}` : 'the import'}: the app used up its storage calls for this minute. It is sent again in a minute.
               </p>
             ) : null}
             {!fieldsReady ? (
@@ -310,21 +356,29 @@ export function AutomationPage({ transport, session }: { transport: Transport; s
             {importState.phase === 'failed' ? (
               <>
                 <ErrorNotice error={importState.error} title={importState.total > 1 ? `The import failed at part ${importState.done + 1} of ${importState.total}` : 'The import failed'} />
-                <Notice kind="warning">
-                  <p>
-                    {importState.done > 0
-                      ? `Parts 1 to ${importState.done} were imported (${plural(importState.importedRefs, 'reference')}). `
-                      : 'Nothing was imported. '}
-                    {plural(importState.notImported.length, 'rule')} {importState.notImported.length === 1 ? 'was' : 'were'} not imported, so reports do not include {importState.notImported.length === 1 ? 'it' : 'them'}:
-                  </p>
-                  <ul className="warnings small">
-                    {importState.notImported.slice(0, LISTED_RULES).map((name, i) => (
-                      <li key={i}>{name}</li>
-                    ))}
-                    {importState.notImported.length > LISTED_RULES ? <li>and {importState.notImported.length - LISTED_RULES} more</li> : null}
-                  </ul>
-                  <p className="small">Import the same file again to retry: a rule already imported is replaced, not counted twice.</p>
-                </Notice>
+                {importState.mayBeStored ? (
+                  <Notice kind="warning">
+                    <p>
+                      {importState.total > 1 ? 'The last part is where the parts are added to the import together, and this error does not show whether that happened' : 'This error does not show whether the file was stored'}
+                      {`, so the file’s ${plural(importState.notImported.length, 'rule')} may or may not be in the import. Current import above has been read again.`}
+                    </p>
+                    <p className="small">Import the same file again to be sure: a rule already imported is replaced, not counted twice.</p>
+                  </Notice>
+                ) : (
+                  <Notice kind="warning">
+                    <p>
+                      {importState.total > 1 ? 'Nothing from this file was imported: its parts are added to the import together, when the last one arrives. ' : 'Nothing was imported. '}
+                      {plural(importState.notImported.length, 'rule')} {importState.notImported.length === 1 ? 'was' : 'were'} not imported, so reports do not include {importState.notImported.length === 1 ? 'it' : 'them'}:
+                    </p>
+                    <ul className="warnings small">
+                      {importState.notImported.slice(0, LISTED_RULES).map((name, i) => (
+                        <li key={i}>{name}</li>
+                      ))}
+                      {importState.notImported.length > LISTED_RULES ? <li>and {importState.notImported.length - LISTED_RULES} more</li> : null}
+                    </ul>
+                    <p className="small">Import the same file again to retry: a rule already imported is replaced, not counted twice.</p>
+                  </Notice>
+                )}
               </>
             ) : null}
             {importState.phase === 'done' ? (

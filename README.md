@@ -116,10 +116,9 @@ live, approximate count of the issues that hold a value.
 ## Privacy
 
 Config Truth runs on Atlassian and is read-only towards Jira; nothing leaves Atlassian's platform and there is no
-tracking. It stores the names, ids, settings and JQL of configuration objects and the descriptions of custom fields,
-not issue content or user details. Before a query or description is stored, the users in its user clauses, and anything
-shaped like an account id or an email address, are replaced with `"(user)"`. The full policy is in
-[PRIVACY.md](PRIVACY.md).
+tracking. It stores the names, ids, settings and JQL of configuration objects, not issue content, descriptions or
+user details. Before a query is stored, the users in its user clauses, and anything shaped like an account id or an
+email address, are replaced with `"(user)"`. The full policy is in [PRIVACY.md](PRIVACY.md).
 
 ## Build it yourself
 

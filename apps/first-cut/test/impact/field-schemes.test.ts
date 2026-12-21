@@ -303,12 +303,12 @@ describe('removeFromFieldScheme', () => {
     const all = impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its });
     expect(items(all, 'portal').map(label)).toEqual(['BREAKS F-12 39 ITS']);
     expect(items(all, 'portal')[0]?.what).toBe('Request type "Report an incident" in ITS has "Severity" on its request form as a required field (no request type group, so not shown on the customer portal)');
-    expect(items(all, 'portal')[0]?.consequence).toBe('The field is no longer available in ITS; the request type form loses it');
+    expect(items(all, 'portal')[0]?.consequence).toBe(`The field is no longer available in ITS, and the request type form requires it: Jira refused a REST create that set a field no longer in the project's field scheme ("Field 'customfield_10114' cannot be set. It is not on the appropriate screen, or unknown."), so requests raised through the form may be refused, or the form may lose the field (the request type form was not tested)`);
     expect(items(impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: [WT.askQuestion] }), 'portal')).toEqual([]);
     expect(items(impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: [WT.submitRequest] }), 'portal').map(label)).toEqual(['BREAKS F-12 39 ITS']);
     rt.issueTypeId = null;
     const unknown = impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: [WT.submitRequest] });
-    expect(items(unknown, 'portal')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-12', consequence: 'If the request type creates "Submit a request or incident" issues, its form loses the field; the crawl did not record its work type' });
+    expect(items(unknown, 'portal')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-12', consequence: `If the request type creates "Submit a request or incident" issues: the field is no longer available on those issues in ITS, and the request type form requires it: Jira refused a REST create that set a field no longer in the project's field scheme ("Field 'customfield_10114' cannot be set. It is not on the appropriate screen, or unknown."), so requests raised through the form may be refused, or the form may lose the field (the request type form was not tested); the crawl did not record its work type` });
   });
 
   it('automation: a scoped Edit/Create action breaks (F-21); a global rule may change (F-29)', () => {

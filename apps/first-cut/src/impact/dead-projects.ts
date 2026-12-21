@@ -7,7 +7,7 @@ import type { ImpactItem } from './types';
 import { deadProjectClause, type DeadProjectClause } from './jql-scope';
 import { lowerFirst } from './dependents';
 import { fit, lowerLead } from './summary';
-import { DEAD_PROJECTS_LEAD } from './verdicts';
+import { DEAD_PROJECTS_LEAD, anyKeyShaped } from './verdicts';
 
 interface DeadText {
   dead: DeadProjectClause;
@@ -66,10 +66,13 @@ export function onDeadProjects(ix: SnapshotIndex, item: ImpactItem): ImpactItem 
   const is = one ? 'is' : 'are';
   const effect = item.effect === 'BREAKS' ? 'MAY_CHANGE' : item.effect;
   const consequence = `${DEAD_PROJECTS_LEAD(dead.values, dead.clause, whose, shows)}, ${lowerFirst(item.consequence)}`;
+  // a key-shaped value may be a former key of a project the app can see (DEAD_PROJECTS_LEAD), so its summary only says
+  // the app does not know the key; "no project the app can see matches" is kept for numeric ids
+  const unknownTo = anyKeyShaped(dead.values) ? `${one ? 'a key' : 'keys'} the app does not know` : 'which no project the app can see matches';
   const summary = effect === 'NONE'
-    ? fit(`Not affected: its JQL names only ${list}, which the app cannot see`, 'Not affected: its JQL names only projects the app cannot see')
+    ? fit(`Not affected: its JQL names only ${list}, ${unknownTo}`, `Not affected: its JQL names only ${list}`, 'Not affected: its JQL names only projects the app does not know')
     : effect === 'COSMETIC'
       ? fit(`${item.summary}, if ${list} ${is} live`, `A visible change only if ${list} ${is} live`, 'A visible change only if the projects its JQL names are live')
-      : fit(`If ${list} ${is} live: ${lowerLead(item.summary)}`, `May change only if ${list} ${is} live, which the app cannot see`, 'May change only if the projects its JQL names are live');
+      : fit(`If ${list} ${is} live: ${lowerLead(item.summary)}`, `May change only if ${list} ${is} live, which the app cannot tell`, 'May change only if the projects its JQL names are live');
   return { ...item, effect, consequence, summary };
 }

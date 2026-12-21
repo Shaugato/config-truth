@@ -198,3 +198,17 @@ describe('direction chips grow with their label (styles.css .chip--wrap)', () =>
     expect(FIELD_PAGE).toContain('className={`chip chip--wrap${on ? \' chip--active\' : \'\'}`}');
   });
 });
+
+describe('Field page card values: a long unbroken token wraps inside the card', () => {
+  // Measured before the change (built page, fixture mode, 1440x900): a 220-character Confluence URL in the Description
+  // row pushed the "In the snapshot" card to 1547 px against a 1416 px main, and the page scrolled sideways.
+  it('the .kv value column can shrink below its longest word, and a value breaks anywhere when it must', () => {
+    expect(rule('.kv')['grid-template-columns']).toBe('max-content minmax(0, 1fr)');
+    expect(rule('.kv dd')['min-width']).toBe('0');
+    expect(rule('.kv dd')['overflow-wrap']).toBe('anywhere');
+  });
+
+  it('a card in a card row can shrink below its content, so it never widens the row', () => {
+    expect(rule('.card-row > .card')['min-width']).toBe('0');
+  });
+});

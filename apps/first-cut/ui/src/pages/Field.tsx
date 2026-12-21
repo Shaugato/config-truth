@@ -6,7 +6,9 @@
 //   unknown              -> Delete, Rename, Remove from screen, and a notice that the field model could not be read
 // A change Jira or the snapshot rules out is a disabled chip with its reason; the page evaluates the first change that
 // applies (never a disabled one), and a locked field with none left gets one notice instead of a report. The rename box
-// is debounced (one field.impact call per pause, or on Enter) and refuses the current name and case-only changes; while
+// is debounced (one field.impact call per pause, or on Enter) and refuses the current name and case-only changes. The
+// selectors are too (SELECTION_DEBOUNCE_MS): field.impact reads the whole snapshot from storage, so a run of picks in a
+// list or a row of work-type ticks asks once, for the last pick; a click on another chip asks at once. While
 // a new report loads the report last on screen stays there, dimmed (never an older change's answer a hook still holds,
 // and never a report the page had stopped showing: an empty or refused name, or a failed change, leaves nothing to keep).
 // A failed call (the report, the options, the value count, the live count of issues without a value) has a Try again
@@ -37,20 +39,22 @@
 // count of issues without a value (field.valueCount with requiredIn; the resolver rebuilds the engine's JQL).
 // Whether Delete and Rename apply (the field's lock) is known only once fields.list answers, so until then no change is
 // evaluated and no chip is active: the page says it is reading the field instead of showing Delete as the change.
+// The field's description comes from field.options, which reads it live from Jira (the app stores none); when that
+// read fails, the card shows no Description row and nothing else changes.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AnswerOf, FieldOptions, FieldSummary } from '../../../src/api';
 import type { FieldModel } from '../../../src/impact/field-model';
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../../src/impact/types';
-import type { FieldOptionsAnswer, RequiredInScope, ValueCountPayload } from '../../../src/resolver-deps';
+import type { FieldOptionsAnswer, RequiredInScope, UnpackedImpactReport, ValueCountPayload } from '../../../src/resolver-deps';
 import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, VALUE_COUNT_SCOPE, renameRefusal, valueCountNoteAsksRetry } from '../../../src/resolver-deps';
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
   EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
-  keptLine, lastUsedPhrase, noLinkReason, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, requirementSplit, schemeBlock,
+  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, noLinkReason, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
   rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
-import { useAnswer, useDebounced } from '../hooks';
+import { useAnswer, useDebounced, useSettledKey } from '../hooks';
 import type { Load } from '../hooks';
 import type { Transport } from '../transport';
 
@@ -58,6 +62,14 @@ type Kind = ChangeSpec['kind'];
 
 /** How long the rename box waits after the last keystroke before it asks for the impact. */
 export const RENAME_DEBOUNCE_MS = 400;
+
+/**
+ * How long a pick in a selector (screen, field configuration, projects, field scheme, direction, work types) waits for
+ * the next pick before the impact is asked for. field.impact reads the whole snapshot from storage, and Forge allows an
+ * installation a fixed number of storage reads a minute, so arrow keys moving through a list send one call, not one per
+ * step. A click on another chip is asked for at once.
+ */
+export const SELECTION_DEBOUNCE_MS = 350;
 
 /** The Remove from screen chip's title while field.options has not answered (not listed with the blocked chips: it is not a refusal). */
 const SCREENS_LOADING = 'Reading the field’s screens…';
@@ -93,8 +105,8 @@ export function onlyUnlistedReason(n: number): string {
 function normaliseOptions(
   v: FieldOptions | null,
 ): (FieldOptions &
-  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme'>> &
-  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds'>) | null {
+  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme' | 'liveDescription'>> &
+  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds' | 'idleSchemes'>) | null {
   if (!v) return null;
   const o = v as FieldOptions & Partial<FieldOptionsAnswer>;
   return {
@@ -112,6 +124,7 @@ function normaliseOptions(
     contextsKnown: o.contextsKnown ?? null,
     unlistedContextProjectIds: o.unlistedContextProjectIds ?? [],
     unreachedConfigIds: o.unreachedConfigIds ?? null,
+    idleSchemes: o.idleSchemes ?? [],
   };
 }
 
@@ -162,6 +175,11 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const baseReport: ImpactReport | null = baseline.load.state === 'ok' ? baseline.load.value : null;
 
   const opts = useMemo(() => normaliseOptions(options.load.state === 'ok' ? options.load.value : null), [options.load]);
+  /**
+   * the field's description as Jira holds it now (field.options reads it live; the app stores none): undefined while
+   * the options load, or when the read failed, and then no Description row is shown
+   */
+  const liveDescription: string | null | undefined = opts?.liveDescription;
   const model: FieldModel | null = opts ? opts.fieldModel : null;
   const screens = useMemo(() => opts?.screens ?? [], [opts]);
   const configs = useMemo(() => opts?.fieldConfigs ?? [], [opts]);
@@ -254,8 +272,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
     // the options have not answered: whether the field sits on any screen is not known yet, so the chip is not offered
     // (on a locked field it would otherwise be the only change left, pressed, and then vanish when the field is on no screen)
     if (k === 'removeFromScreen' && !opts) return SCREENS_LOADING;
-    if (k === 'removeFromFieldScheme' && !removeScheme) return noSchemeReason(schemes, k);
-    if (k === 'setRequiredInFieldScheme' && !requiredScheme) return noSchemeReason(schemes, k);
+    if (k === 'removeFromFieldScheme' && !removeScheme) return noSchemeReason(schemes, k, opts?.idleSchemes);
+    if (k === 'setRequiredInFieldScheme' && !requiredScheme) return noSchemeReason(schemes, k, opts?.idleSchemes);
     if (k === 'hide' && opts && configs.length === 0) return NO_CONFIG_REASON;
     if (k === 'hide' && opts && hideable.length === 0) {
       const hidden = configs.filter((c) => c.isHidden).length;
@@ -326,9 +344,19 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
     }
   })();
 
-  const isBaseline = change?.kind === 'delete';
-  const otherKey = `impact:${fieldId}:${JSON.stringify(change)}`;
-  const other = useAnswer(transport, 'field.impact', { fieldId, change: change ?? { kind: 'delete' } }, otherKey, change !== null && !isBaseline);
+  /**
+   * The change the report is asked for: the picked one once the selectors have stopped changing for
+   * SELECTION_DEBOUNCE_MS. A new chip, a rename (its box waits already) and no change at all are taken at once.
+   */
+  const changeKey = JSON.stringify(change);
+  const changeGroup = change === null ? 'none' : change.kind === 'rename' || change.kind === 'delete' ? changeKey : change.kind;
+  const askedKey = useSettledKey(changeKey, changeGroup, SELECTION_DEBOUNCE_MS);
+  const asked: ChangeSpec | null = askedKey === changeKey ? change : (JSON.parse(askedKey) as ChangeSpec | null);
+  /** a selector changed and the report on screen is for the pick before it */
+  const selectionPending = askedKey !== changeKey;
+  const isBaseline = asked?.kind === 'delete';
+  const otherKey = `impact:${fieldId}:${askedKey}`;
+  const other = useAnswer(transport, 'field.impact', { fieldId, change: asked ?? { kind: 'delete' } }, otherKey, asked !== null && !isBaseline);
   const reportHook = isBaseline ? baseline : other;
   const reportLoad = reportHook.load;
   /**
@@ -337,29 +365,32 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
    * this change's key.
    */
   const current: ImpactReport | null =
-    change !== null && reportLoad.state === 'ok' && reportHook.valueKey === (isBaseline ? baselineKey : otherKey) && reportLoad.value.fieldId === fieldId ? reportLoad.value : null;
+    asked !== null && reportLoad.state === 'ok' && reportHook.valueKey === (isBaseline ? baselineKey : otherKey) && reportLoad.value.fieldId === fieldId ? reportLoad.value : null;
   /** the key the picked change's report is asked under */
   const wantedKey = isBaseline ? baselineKey : otherKey;
-  /** the picked change's report failed: the hook's error is this key's (right after a change, it can still be the last key's) */
-  const failed = change !== null && reportLoad.state === 'error' && reportHook.loadKey === wantedKey;
+  /**
+   * the picked change's report failed: the hook's error is this key's (right after a change, it can still be the last
+   * key's), and no newer pick is waiting to be asked for
+   */
+  const failed = asked !== null && !selectionPending && reportLoad.state === 'error' && reportHook.loadKey === wantedKey;
   /**
    * The report the page showed in its last committed render, or null when it showed none. While a new report loads,
    * that one stays on screen, dimmed. It is recorded after each render, so a report the page stopped showing (Rename
    * with an empty or refused name, a failed change) is never brought back under a later change.
    */
   const lastShown = useRef<ImpactReport | null>(null);
-  /** the picked change's report is on its way (not failed) */
-  const pending = change !== null && current === null && !failed;
+  /** the picked change's report is on its way (not failed), or waits for the selectors to settle */
+  const pending = change !== null && (current === null || selectionPending) && !failed;
   const report: ImpactReport | null = current ?? (pending && lastShown.current?.fieldId === fieldId ? lastShown.current : null);
   useEffect(() => {
     lastShown.current = report;
   });
-  const stale = report !== null && (current === null || (effectiveKind === 'rename' && namePending));
+  const stale = report !== null && (current === null || selectionPending || (effectiveKind === 'rename' && namePending));
 
   // "Make required": the live count of the issues without a value, for the report's data row (the engine's own JQL,
   // rebuilt by the resolver from the field, the scheme and the work types; the page never sends JQL)
   const requiredIn: RequiredInScope | null =
-    change?.kind === 'setRequiredInFieldScheme' && change.required ? { schemeId: change.schemeId, ...(change.workTypeIds ? { workTypeIds: change.workTypeIds } : {}) } : null;
+    asked?.kind === 'setRequiredInFieldScheme' && asked.required ? { schemeId: asked.schemeId, ...(asked.workTypeIds ? { workTypeIds: asked.workTypeIds } : {}) } : null;
   const rowJql = report && !stale && requiredIn ? emptyValuesRowJql(report) : null;
   const emptyPayload: ValueCountPayload = requiredIn ? { fieldId, requiredIn } : { fieldId };
   const emptyCount = useAnswer(transport, 'field.valueCount', emptyPayload, `empty:${fieldId}:${JSON.stringify(requiredIn)}`, rowJql !== null);
@@ -451,7 +482,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
             {' · '}
             {model === 'fieldSchemes' ? (
               holding.length === 0
-                ? 'in no field scheme, so available in no project'
+                ? // a scheme no listed project uses can still hold it (one only a project the app cannot see uses, or none)
+                  (idleSchemesPhrase(opts?.idleSchemes ?? []) ?? 'in no field scheme, so available in no project')
                 : (
                   <>
                     {granting.length === holding.length ? 'available in ' : `held by ${plural(holding.length, 'field scheme')}; available in `}
@@ -528,7 +560,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                 <>
                   <dt>Field schemes</dt>
                   <dd>
-                    {holding.length === 0 ? (
+                    {/* the schemes a listed project uses, then those none uses (idleSchemes): "none holds it" only when both are empty */}
+                    {holding.length === 0 && (opts?.idleSchemes ?? []).length === 0 ? (
                       <span className="muted">none holds it</span>
                     ) : (
                       <ul className="plain-list">
@@ -541,13 +574,24 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                             : {schemeHoldDetail(s, names.workTypes, flagsOf(s))}
                           </li>
                         ))}
+                        {(opts?.idleSchemes ?? []).map((s) => (
+                          <li key={`idle:${s.id}`}>
+                            {s.name} <span className="muted">({idleSchemeUseNote(s.use)})</span>
+                          </li>
+                        ))}
                       </ul>
                     )}
                   </dd>
                 </>
               ) : null}
-              <dt>Description</dt>
-              <dd>{summary.field.description ?? <span className="muted">none</span>}</dd>
+              {liveDescription !== undefined ? (
+                <>
+                  <dt>Description</dt>
+                  <dd>
+                    {liveDescription ?? <span className="muted">none</span>} <span className="muted small">(read from Jira now)</span>
+                  </dd>
+                </>
+              ) : null}
               <dt>JQL names</dt>
               <dd className="mono">{summary.field.clauseNames.join(', ') || '-'}</dd>
               <dt>Admin page</dt>
@@ -946,6 +990,8 @@ function Report({ report, stale, baseUrl, siteReading, liveCount, workTypeNames,
   const total = EFFECTS.reduce((n, e) => n + report.totals[e], 0);
   // counted as the headline counts: the issues-without-a-value row is not one of the "things" that may change
   const tiles = reportTiles(report);
+  // the rows the resolver left out of a report too large for one Forge answer (src/resolver-deps.ts packImpactReport)
+  const trimmed = trimmedNotice((report as UnpackedImpactReport).trimmed);
   // rows start collapsed in every new report: an open Details row of one change never carries over to the next change
   const reportKey = `${report.fieldId}:${JSON.stringify(report.change)}`;
   return (
@@ -965,7 +1011,9 @@ function Report({ report, stale, baseUrl, siteReading, liveCount, workTypeNames,
         ))}
       </div>
 
-      {total === 0 || report.groups.every((g) => g.items.length === 0) ? (
+      {trimmed ? <Notice kind="warning">{trimmed}</Notice> : null}
+
+      {total === 0 || (report.groups.every((g) => g.items.length === 0) && !trimmed) ? (
         <Notice kind="success">Nothing in the snapshot depends on this field for this change. What the snapshot did not read is listed below.</Notice>
       ) : null}
 

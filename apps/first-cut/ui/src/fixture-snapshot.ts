@@ -13,6 +13,7 @@
 // on a field-schemes site. The automation import holds the references of the seeded rule "Escalate S1 incidents".
 import type { AutomationRef, FieldRec, Snapshot, Stage, StageMeta } from '../../src/model/types';
 import { emptySnapshot } from '../../src/model/types';
+import type { WorkflowRecWithScreens } from '../../src/crawl/transition-screens';
 
 /** The seeded dev site (scripts/out/demo-ledger.json siteBaseUrl): every id here is its id there, so Open reaches the seeded object. */
 export const FIXTURE_BASE_URL = 'https://example.atlassian.net';
@@ -219,6 +220,22 @@ export function fixtureAutomationRefs(): AutomationRef[] {
   ];
 }
 
+/**
+ * The fields' descriptions as Jira holds them on the seeded site. The app stores no description (an admin's free text can
+ * name a person), so these are not in the snapshot: the fixture answers them with field.options, as the resolver
+ * answers the description it reads live from Jira.
+ */
+export const FIXTURE_FIELD_DESCRIPTIONS: Record<string, string> = {
+  [FX_FIELD.severity]: 'How badly the incident hurts the business: S1 is an outage, S4 a cosmetic defect.',
+  [FX_FIELD.customerImpact]: 'How many customers notice.',
+  [FX_FIELD.affectedService]: 'The service or system the incident touches.',
+  [FX_FIELD.effortPoints]: 'Relative effort agreed in planning.',
+  [FX_FIELD.targetReleaseDate]: 'The release the fix is planned for.',
+  [FX_FIELD.rootCause]: 'Filled in at the post-incident review.',
+  [FX_FIELD.storyPoints]: 'Measurement of complexity and/or size of a requirement.',
+  [FX_FIELD.rank]: 'Global rank field for Jira Software use only.',
+};
+
 export function fixtureSnapshot(): Snapshot {
   const s = emptySnapshot(FIXTURE_RUN_ID, FIXTURE_AS_OF);
   s.stages = fixtureStages();
@@ -233,14 +250,14 @@ export function fixtureSnapshot(): Snapshot {
   ];
 
   s.fields = [
-    field({ id: F.severity, name: 'Severity', typeKey: T('select'), schemaType: 'option', searcherKey: T('multiselectsearcher'), lastUsedType: 'TRACKED', lastUsedAt: SEEDED_AT, screensCount: 1, description: 'How badly the incident hurts the business: S1 is an outage, S4 a cosmetic defect.', clauseNames: ['cf[10114]', 'Severity', 'Severity[Dropdown]'] }),
-    field({ id: F.customerImpact, name: 'Customer impact', typeKey: T('select'), schemaType: 'option', searcherKey: T('multiselectsearcher'), lastUsedType: 'TRACKED', lastUsedAt: SEEDED_AT, screensCount: 1, description: 'How many customers notice.', clauseNames: ['Customer impact[Dropdown]', 'cf[10115]', 'Customer impact'] }),
-    field({ id: F.affectedService, name: 'Affected service', typeKey: T('textfield'), schemaType: 'string', searcherKey: T('textsearcher'), lastUsedType: 'TRACKED', lastUsedAt: SEEDED_AT, screensCount: 1, description: 'The service or system the incident touches.', clauseNames: ['cf[10116]', 'Affected service[Short text]', 'Affected service'] }),
-    field({ id: F.effortPoints, name: 'Effort points', typeKey: T('float'), schemaType: 'number', searcherKey: T('exactnumber'), description: 'Relative effort agreed in planning.', clauseNames: ['Effort points[Number]', 'Effort points', 'cf[10117]'] }),
-    field({ id: F.targetReleaseDate, name: 'Target release date', typeKey: T('datepicker'), schemaType: 'date', searcherKey: T('daterange'), description: 'The release the fix is planned for.', clauseNames: ['Target release date[Date]', 'cf[10118]', 'Target release date'] }),
-    field({ id: F.rootCause, name: 'Root cause', typeKey: T('textfield'), schemaType: 'string', searcherKey: T('textsearcher'), description: 'Filled in at the post-incident review.', clauseNames: ['Root cause', 'Root cause[Short text]', 'cf[10119]'] }),
-    field({ id: F.storyPoints, name: 'Story Points', typeKey: T('float'), schemaType: 'number', searcherKey: T('exactnumber'), contextsCount: 2, description: 'Measurement of complexity and/or size of a requirement.', clauseNames: ['cf[10067]', 'Story Points[Number]', 'Story Points'] }),
-    field({ id: F.rank, name: 'Rank', typeKey: 'com.pyxis.greenhopper.jira:gh-lexo-rank', schemaType: 'any', searcherKey: 'com.pyxis.greenhopper.jira:gh-lexo-rank-searcher', isLocked: true, lastUsedType: 'NOT_TRACKED', description: 'Global rank field for Jira Software use only.', clauseNames: ['cf[10019]', 'Rank'] }),
+    field({ id: F.severity, name: 'Severity', typeKey: T('select'), schemaType: 'option', searcherKey: T('multiselectsearcher'), lastUsedType: 'TRACKED', lastUsedAt: SEEDED_AT, screensCount: 1, clauseNames: ['cf[10114]', 'Severity', 'Severity[Dropdown]'] }),
+    field({ id: F.customerImpact, name: 'Customer impact', typeKey: T('select'), schemaType: 'option', searcherKey: T('multiselectsearcher'), lastUsedType: 'TRACKED', lastUsedAt: SEEDED_AT, screensCount: 1, clauseNames: ['Customer impact[Dropdown]', 'cf[10115]', 'Customer impact'] }),
+    field({ id: F.affectedService, name: 'Affected service', typeKey: T('textfield'), schemaType: 'string', searcherKey: T('textsearcher'), lastUsedType: 'TRACKED', lastUsedAt: SEEDED_AT, screensCount: 1, clauseNames: ['cf[10116]', 'Affected service[Short text]', 'Affected service'] }),
+    field({ id: F.effortPoints, name: 'Effort points', typeKey: T('float'), schemaType: 'number', searcherKey: T('exactnumber'), clauseNames: ['Effort points[Number]', 'Effort points', 'cf[10117]'] }),
+    field({ id: F.targetReleaseDate, name: 'Target release date', typeKey: T('datepicker'), schemaType: 'date', searcherKey: T('daterange'), clauseNames: ['Target release date[Date]', 'cf[10118]', 'Target release date'] }),
+    field({ id: F.rootCause, name: 'Root cause', typeKey: T('textfield'), schemaType: 'string', searcherKey: T('textsearcher'), clauseNames: ['Root cause', 'Root cause[Short text]', 'cf[10119]'] }),
+    field({ id: F.storyPoints, name: 'Story Points', typeKey: T('float'), schemaType: 'number', searcherKey: T('exactnumber'), contextsCount: 2, clauseNames: ['cf[10067]', 'Story Points[Number]', 'Story Points'] }),
+    field({ id: F.rank, name: 'Rank', typeKey: 'com.pyxis.greenhopper.jira:gh-lexo-rank', schemaType: 'any', searcherKey: 'com.pyxis.greenhopper.jira:gh-lexo-rank-searcher', isLocked: true, lastUsedType: 'NOT_TRACKED', clauseNames: ['cf[10019]', 'Rank'] }),
   ];
 
   s.systemFields = [
@@ -273,7 +290,7 @@ export function fixtureSnapshot(): Snapshot {
   ];
 
   s.screens = [
-    { id: '10062', name: 'Quillbrook incident screen', description: 'Create, edit and view screen for incidents and bugs in Apps and the IT desk.' },
+    { id: '10062', name: 'Quillbrook incident screen', description: null },
     { id: '10050', name: 'PAPI: Scrum Default Issue Screen', description: null },
     { id: '10051', name: 'PAPI: Scrum Bug Screen', description: null },
     { id: '10052', name: 'PAPI: Scrum Epic Screen', description: null },
@@ -300,8 +317,8 @@ export function fixtureSnapshot(): Snapshot {
   const seeded = [F.severity, F.customerImpact, F.affectedService, F.effortPoints, F.targetReleaseDate, F.rootCause];
   s.fieldSchemes = [
     { id: FX_SCHEME.default, name: 'Default Field Scheme', description: null, isDefault: true, projectIds: [PAPI, PDASH], fieldIds: [F.rank, F.storyPoints, F.targetReleaseDate], reportedFieldsCount: 83 },
-    { id: FX_SCHEME.its, name: 'Jira Service Management Field Configuration Scheme for Space ITS', description: 'This Jira Service Management Field Configuration Scheme was generated for Space ITS', isDefault: false, projectIds: [ITS], fieldIds: seeded, reportedFieldsCount: 43 },
-    { id: FX_SCHEME.apps, name: 'Quillbrook Apps field scheme', description: 'Apps project fields; Severity is required here', isDefault: false, projectIds: [APPS], fieldIds: [F.rank, F.storyPoints, ...seeded], reportedFieldsCount: 88 },
+    { id: FX_SCHEME.its, name: 'Jira Service Management Field Configuration Scheme for Space ITS', description: null, isDefault: false, projectIds: [ITS], fieldIds: seeded, reportedFieldsCount: 43 },
+    { id: FX_SCHEME.apps, name: 'Quillbrook Apps field scheme', description: null, isDefault: false, projectIds: [APPS], fieldIds: [F.rank, F.storyPoints, ...seeded], reportedFieldsCount: 88 },
   ];
   const storyPointsItem = (schemeId: string) => ({
     schemeId, fieldId: F.storyPoints, isRequired: null, workTypeIds: ['10000', '10014'],
@@ -334,11 +351,17 @@ export function fixtureSnapshot(): Snapshot {
     { projectId: ITS, workTypeIds: ['10049', '10050', '10051', '10012', '10013'] },
   ];
 
-  s.workflows = [
-    { id: WORKFLOW, name: 'Quillbrook incident workflow', isDefault: false, schemeIds: ['10041'], projectIds: [APPS, ITS], transitionCount: 4 },
-    { id: 'd62bc821-9d00-44d2-bb2c-1fece882eb35', name: 'Software Simplified Workflow for Project PAPI', isDefault: false, schemeIds: ['10038'], projectIds: [PAPI], transitionCount: 4 },
-    { id: '78ff8ca8-0670-40f2-b037-85cc3909b77a', name: 'PDASH: Project Management Workflow', isDefault: false, schemeIds: ['10039'], projectIds: [PDASH], transitionCount: 7 },
+  // each workflow lists the transitions that show a screen (the live crawl: Start work shows 10062; the PAPI and PDASH
+  // workflows show none)
+  const workflows: WorkflowRecWithScreens[] = [
+    {
+      id: WORKFLOW, name: 'Quillbrook incident workflow', isDefault: false, schemeIds: ['10041'], projectIds: [APPS, ITS], transitionCount: 4,
+      transitionScreens: [{ transitionId: '21', transitionName: 'Start work', toStatusName: 'In Progress', screenId: '10062' }], projectsRead: true,
+    },
+    { id: 'd62bc821-9d00-44d2-bb2c-1fece882eb35', name: 'Software Simplified Workflow for Project PAPI', isDefault: false, schemeIds: ['10038'], projectIds: [PAPI], transitionCount: 4, transitionScreens: [], projectsRead: true },
+    { id: '78ff8ca8-0670-40f2-b037-85cc3909b77a', name: 'PDASH: Project Management Workflow', isDefault: false, schemeIds: ['10039'], projectIds: [PDASH], transitionCount: 7, transitionScreens: [], projectsRead: true },
   ];
+  s.workflows = workflows;
   s.workflowSchemes = [
     { id: '10041', name: 'Quillbrook incident workflow scheme' },
     { id: '10038', name: 'PAPI: Software Simplified Workflow Scheme' },

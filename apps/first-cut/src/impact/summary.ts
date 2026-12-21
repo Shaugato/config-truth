@@ -36,5 +36,18 @@ export function named(fieldName: string, build: (f: string) => string): string[]
   return [capital(build(fieldName)), capital(build('the field'))];
 }
 
+/** The most project keys a consequence or "what" lists before "and N more projects" (as text.ts HEADLINE_KEY_MAX). */
+export const SENTENCE_KEY_MAX = 8;
+
+/**
+ * 'APPS, PAPI, PDASH', or the first SENTENCE_KEY_MAX keys and 'and 293 more projects': a sentence about a JQL text that
+ * covers most of a large site stays short.
+ */
+export function keyList(keys: readonly string[], max = SENTENCE_KEY_MAX): string {
+  if (keys.length <= max) return keys.join(', ');
+  const more = keys.length - max;
+  return `${keys.slice(0, max).join(', ')} and ${more} more ${more === 1 ? 'project' : 'projects'}`;
+}
+
 /** The summary of FIELD_SCHEMES_REFUSAL (field-model.ts): a change this site's field model does not have. */
 export const FIELD_SCHEMES_REFUSAL_SUMMARY = 'Not judged: this site uses field schemes, so the change does not apply';

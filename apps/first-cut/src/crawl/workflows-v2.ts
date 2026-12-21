@@ -1,25 +1,29 @@
 // The workflows stage's primary path: GET /rest/api/3/workflows/search?expand=values.transitions (paged 50; top-level
 // `statuses[]` collected across pages; this is the only search that returns team-managed workflows), per workflow
 // GET /rest/api/3/workflow/{id}/projectUsages and GET /rest/api/3/workflow/{id}/workflowSchemes (cursor paged; a 404
-// per workflow is a warning) only for a workflow with at least one rule naming a custom field (any other workflow is
-// stored with projectIds and schemeIds empty: no report reads them), and GET /rest/api/3/workflowscheme (paged) for
-// scheme names when such a workflow is in a scheme. The per-workflow loop
+// per workflow is a warning) only for a workflow with at least one rule naming a custom field, or with a transition
+// screen that holds a custom field (or may: transition-screens.ts screensHoldingCustomFields); any other workflow is
+// stored with projectIds and schemeIds empty and projectsRead false: no report reads them. Every workflow keeps the
+// transitions that show a screen (transitionScreens, transition-screens.ts), from the search response itself. Then
+// GET /rest/api/3/workflowscheme (paged) for scheme names when such a workflow is in a scheme. The per-workflow loop
 // checkpoints when the budget runs out, naming the last workflow read (workflows.ts keeps the cursor and the partial
 // arrays); a resume searches again from the start and reads only the workflows the store does not hold yet.
 // Rules here are `{ruleKey, parameters}`; parameters are scanned by rule-scan.ts with root `parameters`.
 // Writes nothing itself: workflows.ts writes what this returns.
 import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
-import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
+import type { WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
 import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
 import type { StageContext } from './stage';
 import { asArr, asObj, bool, collectCursorPages, fetchOpts, idStr, isItemMiss, skipReason, str } from './shared';
+import { showsCustomFieldScreen } from './transition-screens';
+import type { TransitionScreenRec, WorkflowRecWithScreens } from './transition-screens';
 
 const PAGE = 50;
 const SEARCH_PATH = `/rest/api/3/workflows/search${query({ expand: 'values.transitions' })}`;
 type RuleKind = WorkflowRuleRef['ruleKind'];
 
 export interface WorkflowsV2Result {
-  workflows: WorkflowRec[];
+  workflows: WorkflowRecWithScreens[];
   refs: WorkflowRuleRef[];
   /** the id of the last workflow read when the budget ran out with workflows left, else null (then `schemes` is complete) */
   lastId: string | null;
@@ -92,8 +96,11 @@ export async function searchWorkflowsV2(ctx: StageContext, fromIndex = 0): Promi
   return { workflows, statusNames };
 }
 
-function refsOfWorkflow(o: Record<string, unknown>, id: string, name: string, statusNames: Map<string, string>, known: ReadonlySet<string>): { refs: WorkflowRuleRef[]; transitionCount: number } {
+function refsOfWorkflow(
+  o: Record<string, unknown>, id: string, name: string, statusNames: Map<string, string>, known: ReadonlySet<string>,
+): { refs: WorkflowRuleRef[]; transitionCount: number; transitionScreens: TransitionScreenRec[] } {
   const refs: WorkflowRuleRef[] = [];
+  const transitionScreens: TransitionScreenRec[] = [];
   const transitions = asArr(o['transitions']);
   for (const t of transitions) {
     const to = asObj(t);
@@ -107,6 +114,7 @@ function refsOfWorkflow(o: Record<string, unknown>, id: string, name: string, st
     const propScreenId = props === null ? null : idStr(props['jira.fieldscreen.id']);
     const hasScreen = transitionScreen !== null || propScreenId !== null;
     const transitionScreenId = idStr(asObj(transitionScreen?.['parameters'])?.['screenId']) ?? propScreenId;
+    if (hasScreen) transitionScreens.push({ transitionId, transitionName, toStatusName, screenId: transitionScreenId });
     const kinds: [RuleKind, unknown][] = [
       ['condition', to['conditions']],
       ['validator', to['validators']],
@@ -130,10 +138,11 @@ function refsOfWorkflow(o: Record<string, unknown>, id: string, name: string, st
       }
     }
   }
-  return { refs, transitionCount: transitions.length };
+  return { refs, transitionCount: transitions.length, transitionScreens };
 }
 
-async function usageIds(ctx: StageContext, workflowId: string, workflowName: string, what: 'projectUsages' | 'workflowSchemes'): Promise<string[]> {
+/** The ids the usage read lists; null when it failed with an item miss (warned). */
+async function usageIds(ctx: StageContext, workflowId: string, workflowName: string, what: 'projectUsages' | 'workflowSchemes'): Promise<string[] | null> {
   const path = `/rest/api/3/workflow/${encodeURIComponent(workflowId)}/${what}`;
   const listKey = what === 'projectUsages' ? 'projects' : 'workflowSchemes';
   let rows: unknown[];
@@ -142,7 +151,7 @@ async function usageIds(ctx: StageContext, workflowId: string, workflowName: str
   } catch (e) {
     if (!isItemMiss(e)) throw e;
     ctx.warn(`workflows: ${e.status} on ${path}; the ${what === 'projectUsages' ? 'projects' : 'schemes'} using workflow ${workflowName} could not be read`);
-    return [];
+    return null;
   }
   return rows.flatMap((r) => {
     const id = idStr(asObj(r)?.['id']);
@@ -152,11 +161,16 @@ async function usageIds(ctx: StageContext, workflowId: string, workflowName: str
 
 /**
  * Reads every searched workflow whose id is not in `alreadyRead` (the ones an earlier invocation stored), in search
- * order; checkpoints (lastId) when `ctx.outOfTime()` with workflows left.
+ * order; checkpoints (lastId) when `ctx.outOfTime()` with workflows left. `holding` is the set of screens that hold a
+ * custom field (transition-screens.ts screensHoldingCustomFields): a workflow with a transition screen in it (or any
+ * transition screen, when 'unknown') has its projects read. Defaults to no screen (only rule refs decide).
  */
-export async function crawlWorkflowsV2(ctx: StageContext, search: WorkflowsV2Search, known: ReadonlySet<string>, alreadyRead: ReadonlySet<string>, schemeIdsKnown: Iterable<string>): Promise<WorkflowsV2Result> {
+export async function crawlWorkflowsV2(
+  ctx: StageContext, search: WorkflowsV2Search, known: ReadonlySet<string>, alreadyRead: ReadonlySet<string>, schemeIdsKnown: Iterable<string>,
+  holding: ReadonlySet<string> | 'unknown' = new Set<string>(),
+): Promise<WorkflowsV2Result> {
   const { workflows: raw, statusNames } = search;
-  const workflows: WorkflowRec[] = [];
+  const workflows: WorkflowRecWithScreens[] = [];
   const refs: WorkflowRuleRef[] = [];
   const schemeIdsSeen = new Set<string>(schemeIdsKnown);
   const todo = raw.flatMap((r) => {
@@ -167,15 +181,20 @@ export async function crawlWorkflowsV2(ctx: StageContext, search: WorkflowsV2Sea
   for (let i = 0; i < todo.length; i++) {
     const { o, id } = todo[i]!;
     const name = str(o['name']) ?? id;
-    const { refs: wfRefs, transitionCount } = refsOfWorkflow(o, id, name, statusNames, known);
-    // the reports read a workflow's projects and schemes only through a rule ref (src/impact looks a workflow up by a
-    // ref's workflowId), so a workflow with no rule naming a custom field costs no usage call: its lists are left empty
-    const projectIds = wfRefs.length > 0 ? await usageIds(ctx, id, name, 'projectUsages') : [];
-    const schemeIds = wfRefs.length > 0 ? await usageIds(ctx, id, name, 'workflowSchemes') : [];
-    for (const s of schemeIds) schemeIdsSeen.add(s);
+    const { refs: wfRefs, transitionCount, transitionScreens } = refsOfWorkflow(o, id, name, statusNames, known);
+    // the reports read a workflow's projects and schemes through a rule ref (src/impact looks a workflow up by a ref's
+    // workflowId) or through a transition whose screen holds the field, so a workflow with neither a rule naming a
+    // custom field nor a transition screen holding one costs no usage call: its lists are left empty
+    const wanted = wfRefs.length > 0 || showsCustomFieldScreen(transitionScreens, holding);
+    const projectIds = wanted ? await usageIds(ctx, id, name, 'projectUsages') : [];
+    const schemeIds = wanted ? await usageIds(ctx, id, name, 'workflowSchemes') : [];
+    for (const s of schemeIds ?? []) schemeIdsSeen.add(s);
     refs.push(...wfRefs);
     // the newer API has no isDefault flag; Jira's built-in default workflow is the one named "jira"
-    workflows.push({ id, name, isDefault: bool(o['isDefault']) || name === 'jira', schemeIds, projectIds, transitionCount });
+    workflows.push({
+      id, name, isDefault: bool(o['isDefault']) || name === 'jira', schemeIds: schemeIds ?? [], projectIds: projectIds ?? [], transitionCount,
+      transitionScreens, projectsRead: wanted && projectIds !== null,
+    });
     if (i + 1 < todo.length && ctx.outOfTime()) return { workflows, refs, lastId: id, schemes: [] };
   }
 

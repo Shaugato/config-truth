@@ -7,10 +7,13 @@ import { fieldOptions, fieldSummaries, impactOf } from '../../src/impact/engine'
 import type { CrawlStatus, Snapshot, Stage } from '../../src/model/types';
 import { STAGES, emptySnapshot, numericFieldId } from '../../src/model/types';
 import {
-  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, coverageOf, emptyValuesJql, fieldIdOf, mergeAutomationImportPart, parseAutomationImport, parseChange, parseValueCountPayload, toAnswerError, uncountableAnswer,
-  withWorkTypesByScheme,
+  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, idleSchemeUseByField, importAutomationPart, packImpactReport, parseChange, parseValueCountPayload,
+  toAnswerError, uncountableAnswer, withWorkTypesByScheme,
 } from '../../src/resolver-deps';
-import { FIXTURE_BASE_URL, FIXTURE_RUN_ID, FIXTURE_VALUE_COUNTS, fixtureEmptyCount, fixtureJqlCheckErrors, fixtureSnapshot, fixtureStages } from './fixture-snapshot';
+import type { FieldOptionsAnswer } from '../../src/resolver-deps';
+import { memoryKvs } from '../../src/store/kvs';
+import type { KvsLike } from '../../src/store/kvs';
+import { FIXTURE_BASE_URL, FIXTURE_FIELD_DESCRIPTIONS, FIXTURE_RUN_ID, FIXTURE_VALUE_COUNTS, fixtureEmptyCount, fixtureJqlCheckErrors, fixtureSnapshot, fixtureStages } from './fixture-snapshot';
 import type { Transport } from './transport';
 
 /** The note of a fixture count: the resolver's note (VALUE_COUNT_APPROXIMATE_NOTE), marked as the fixture's. */
@@ -30,6 +33,8 @@ export class FixtureBackend {
   current: CrawlStatus | null;
   latest: { runId: string; asOf: string } | null;
   private polls = 0;
+  /** where an import sent in parts waits for its last part, as the resolver's KVS staging does */
+  readonly importStaging: KvsLike = memoryKvs();
   private readonly now: () => Date;
   private readonly pollsPerStage: number;
 
@@ -103,19 +108,22 @@ export class FixtureBackend {
         return coverageOf(this.snapshotOrThrow());
       case 'fields.list': {
         const snap = this.snapshotOrThrow();
-        return { asOf: snap.asOf, fields: fieldSummaries(snap) };
+        return { asOf: snap.asOf, fields: fieldSummaries(snap), idleSchemeUse: idleSchemeUseByField(snap) };
       }
       case 'field.impact': {
         const fieldId = fieldIdOf(payload);
         const change = parseChange((payload as PayloadOf<'field.impact'>).change);
         const snap = this.snapshotOrThrow();
         checkChangeAgainst(snap, change, fieldId);
-        return impactOf(snap, fieldId, change);
+        // as the resolver sends it (the page's useAnswer unpacks it)
+        return packImpactReport(impactOf(snap, fieldId, change));
       }
       case 'field.options': {
         const fieldId = fieldIdOf(payload);
         const snap = this.snapshotOrThrow();
-        return withWorkTypesByScheme(snap, fieldOptions(snap, fieldId), fieldId);
+        const answer: FieldOptionsAnswer = withWorkTypesByScheme(snap, fieldOptions(snap, fieldId), fieldId);
+        // the description the resolver reads live from Jira (the snapshot holds none)
+        return snap.fields.some((f) => f.id === fieldId) ? { ...answer, liveDescription: FIXTURE_FIELD_DESCRIPTIONS[fieldId] ?? null } : answer;
       }
       case 'field.valueCount': {
         const { fieldId, requiredIn } = parseValueCountPayload(payload);
@@ -137,13 +145,20 @@ export class FixtureBackend {
         const count = FIXTURE_VALUE_COUNTS[fieldId] ?? null;
         return { count, approximate: true, jql: plainJql, note: count === null ? 'No count for this field in the fixture.' : FIXTURE_COUNT_NOTE };
       }
-      case 'automation.import': {
-        const next = parseAutomationImport(payload);
-        const merged = mergeAutomationImportPart(this.snapshot.automation, next, this.now().toISOString());
-        this.snapshot.automation = merged.stored;
-        return { importedAt: merged.importedAt, refCount: next.refs.length };
-      }
+      case 'automation.import':
+        return importAutomationPart(
+          {
+            getAutomation: async () => this.snapshot.automation,
+            setAutomation: async (v) => {
+              this.snapshot.automation = v;
+            },
+            staging: this.importStaging,
+            now: () => this.now().toISOString(),
+          },
+          payload,
+        );
       case 'automation.clear':
+        await clearImportStaging(this.importStaging);
         this.snapshot.automation = null;
         return { cleared: true };
       case 'site.info':

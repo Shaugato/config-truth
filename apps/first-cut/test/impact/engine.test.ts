@@ -91,7 +91,9 @@ describe('impactOf: delete', () => {
     expect(effects(report, 'fieldConfigs')).toEqual(['COSMETIC F-10']);
     expect(items(report, 'fieldConfigs')[0]).toMatchObject({ objectId: CONFIG.itsIncident, projectKeys: ['ITS'], what: 'Field configuration "ITS incident fields" makes "Severity" required', consequence: 'Its required/hidden setting disappears with the field' });
     expect(effects(report, 'contexts')).toEqual(['COSMETIC F-10', 'COSMETIC F-10']);
-    expect(items(report, 'contexts')[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every project, all issue types');
+    expect(items(report, 'contexts')[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every project except ITS, which has its own context, all issue types');
+    // Jira puts a project in one context per field: ITS has its own, so the global context reaches the other three
+    expect(items(report, 'contexts')[0]?.projectKeys).toEqual(['APPS', 'PAPI', 'PDASH']);
     expect(items(report, 'contexts')[1]?.what).toBe('Context "Severity for ITS incidents" applies "Severity" to ITS, 1 issue type');
   });
 

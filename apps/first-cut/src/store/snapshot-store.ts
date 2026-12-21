@@ -37,15 +37,17 @@
 //   ct:site:baseUrl                  { baseUrl } of the site, from GET /rest/api/3/serverInfo (independent of runs)
 // Chunk size is measured in UTF-8 bytes (what Forge's 240 KiB value limit counts), not in UTF-16 code units.
 // Personal data: the app stores none. Versions up to 3.3.0 stored each saved filter's owner (ownerAccountId,
-// ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses), and versions up to
-// 3.4.0 stored field, field-scheme and screen descriptions as written (an admin's text can hold an owner's email).
+// ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses), versions up to 3.4.0
+// stored field, field-scheme and screen descriptions as written (an admin's text can hold an owner's email), and
+// versions up to 3.5.0 stored field descriptions with only account-id and email shaped text replaced (a person's name
+// stayed). No description is stored now.
 // Every array read goes through scrubStoredRecords, so such a record is never served. Reads never write (overlapping writers of one
 // array could leave its meta naming chunks another one deleted): the consumer rewrites a published run's arrays scrubbed
 // (scrubRun), and a finished crawl deletes every other run, so what an earlier version stored leaves KVS when the first
 // crawl after the upgrade finishes.
 import type { AutomationImport, AutomationRef, CrawlStatus, Snapshot, Stage, StageMeta } from '../model/types';
 import { STAGES, STAGE_OUTPUTS, emptySnapshot } from '../model/types';
-import { hasAccountIdOrEmail, redactJqlUsers, replaceAccountIdsAndEmails } from '../crawl/jql-redact';
+import { hasAccountIdOrEmail, redactJqlUsers } from '../crawl/jql-redact';
 import type { KvsLike } from './kvs';
 
 export const CHUNK_BYTES = 150_000;
@@ -324,12 +326,10 @@ function scrubBoard(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** A field's description: every account-id or email shaped part becomes "(user)" (src/crawl/fields.ts descriptionOf). */
-function scrubFieldDescription(r: Record<string, unknown>): Record<string, unknown> {
-  return typeof r['description'] === 'string' && hasAccountIdOrEmail(r['description']) ? { ...r, description: replaceAccountIdsAndEmails(r['description']) } : r;
-}
-
-/** A field scheme's or screen's description is not stored (src/crawl/field-schemes.ts parseScheme, screens.ts parseScreen). */
+/**
+ * A field's, field scheme's or screen's description is not stored (src/crawl/fields.ts parseSearchedField,
+ * field-schemes.ts parseScheme, screens.ts parseScreen): an admin's free text can name a person.
+ */
 function dropDescription(r: Record<string, unknown>): Record<string, unknown> {
   return typeof r['description'] === 'string' ? { ...r, description: null } : r;
 }
@@ -337,7 +337,7 @@ function dropDescription(r: Record<string, unknown>): Record<string, unknown> {
 const SCRUBS: Partial<Record<ArrayKey, (r: Record<string, unknown>) => Record<string, unknown>>> = {
   filters: scrubFilter,
   boards: scrubBoard,
-  fields: scrubFieldDescription,
+  fields: dropDescription,
   fieldSchemes: dropDescription,
   screens: dropDescription,
 };
@@ -346,8 +346,7 @@ const SCRUBS: Partial<Record<ArrayKey, (r: Record<string, unknown>) => Record<st
  * The records of one array with the personal data an earlier version stored taken out: a filter keeps only the
  * FilterRec keys (no owner), and filter, quick filter and sub-filter JQL go through redactJqlUsers (account ids, emails
  * and system user clause values become "(user)"); a board's project key or id shaped like an account id becomes null;
- * a field's description has its account-id or email shaped parts replaced by "(user)"; a field scheme's or screen's
- * description becomes null. Other arrays are answered as they are. `changed`: whether any record differs from what was
+ * a field's, field scheme's or screen's description becomes null. Other arrays are answered as they are. `changed`: whether any record differs from what was
  * stored.
  */
 export function scrubStoredRecords(arrayKey: ArrayKey, records: readonly unknown[]): { records: unknown[]; changed: boolean } {

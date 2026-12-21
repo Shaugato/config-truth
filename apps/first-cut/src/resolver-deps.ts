@@ -6,18 +6,24 @@
 //     for a rename the field's current name);
 //   - the error answer (`ERROR_MESSAGES`, `toAnswerError`) and the payload checks (`fieldIdOf`, `parseAutomationImport`,
 //     `mergeAutomationImport`), so the fixture transport refuses and answers exactly as the resolver does;
-//   - `workTypesByScheme`, `workTypeRequiredByScheme`, `liveProjectCount` and `liveProjectKeys`, the additions to the field.options answer (see FieldOptionsAnswer);
+//   - `importAutomationPart`: automation.import, with a file sent in parts staged and stored once at its last part;
+//   - `readLiveFieldDescription`: the field's description, read from Jira for field.options and never stored;
+//   - `workTypesByScheme`, `workTypeRequiredByScheme`, `liveProjectCount`, `liveProjectKeys` and `idleSchemes`, the additions to the field.options answer (see FieldOptionsAnswer);
+//   - `idleSchemeUseByField`, the fields.list answer's idleSchemeUse;
+//   - `packImpactReport` / `unpackImpactReport`: the field.impact answer kept under Forge's 5 MB invoke answer limit;
 //   - `parseValueCountPayload` and `emptyValuesJql`: field.valueCount's optional `requiredIn` scope, which counts the
 //     issues without a value for "Make required in field scheme" with the engine's own JQL.
-import type { AnswerOf, FieldOptions, ImportPart } from './api';
+import type { AnswerOf, FieldOptions, IdleSchemeUse, ImportPart } from './api';
+import { unseenProjectsByScheme } from './crawl/field-schemes';
 import { impactOf } from './impact/engine';
 import { defaultSchemeItem, intersectWorkTypes, requiredForWorkType } from './impact/index';
 import { notCovered } from './impact/text';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from './impact/field-model';
-import type { ChangeSpec } from './impact/types';
+import type { ChangeSpec, Effect, ImpactGroup, ImpactItem, ImpactReport } from './impact/types';
 import type { JiraFetch } from './jira/fetch';
 import type { AutomationImport, AutomationRef, FieldSchemeItem, Snapshot, StageMeta } from './model/types';
 import { STAGES } from './model/types';
+import type { KvsLike } from './store/kvs';
 import type { SnapshotStore } from './store/snapshot-store';
 
 /**
@@ -78,6 +84,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   FORBIDDEN: 'Only Jira admins can use Config Truth.',
   ADMIN_CHECK_FAILED: 'Config Truth could not check that you are a Jira admin. Try again in a moment.',
   STORAGE_BUSY: "Forge refused the app's storage call: the app used up its storage calls for this minute. Wait a minute and try again.",
+  IMPORT_PARTS_MISSING: 'The earlier parts of this import are no longer held (another import started, or the import was cleared), so this file was not imported. Import the file again.',
   INTERNAL: 'Something went wrong inside the app.',
 };
 
@@ -763,6 +770,18 @@ export type FieldOptionsAnswer = FieldOptions & {
    * offer them, and the resolver refuses them. Null when not known (the snapshot does not hold every context of the field).
    */
   unreachedConfigIds: string[] | null;
+  /**
+   * the field's description as Jira holds it now (readLiveFieldDescription): the text, or null when it has none.
+   * Absent when it was not read (the read failed or timed out): the page then shows no description. Read live because
+   * the app stores no description; never stored.
+   */
+  liveDescription?: string | null;
+  /**
+   * the field schemes that hold the field but that no project in the snapshot's project list uses (idleFieldSchemes),
+   * which `fieldSchemes` leaves out: so the page never says the field is in no field scheme when such a scheme holds it.
+   * Empty when no field id was given, or on a site that does not use field schemes.
+   */
+  idleSchemes: IdleFieldScheme[];
 };
 
 export function workTypesByScheme(snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'>): Record<string, string[]> {
@@ -792,7 +811,7 @@ export function workTypeRequiredByScheme(snapshot: Partial<Pick<Snapshot, 'field
 
 /**
  * Adds workTypesByScheme, liveProjectCount, liveProjectKeys and (given the field id) workTypeRequiredByScheme,
- * hasGlobalContext, contextsKnown, unlistedContextProjectIds and unreachedConfigIds to the engine's FieldOptions.
+ * hasGlobalContext, contextsKnown, unlistedContextProjectIds, unreachedConfigIds and idleSchemes to the engine's FieldOptions.
  */
 export function withWorkTypesByScheme(
   snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'> &
@@ -810,6 +829,7 @@ export function withWorkTypesByScheme(
     contextsKnown: fieldId === undefined ? null : snapshot.contexts !== undefined && contextsKnown(snapshot, fieldId),
     unlistedContextProjectIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? [] : unlistedContextProjectIds(snapshot, fieldId),
     unreachedConfigIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? null : unreachedConfigIds(snapshot, fieldId),
+    idleSchemes: fieldId === undefined || options.fieldModel !== 'fieldSchemes' ? [] : idleFieldSchemes(snapshot, fieldId),
   };
 }
 
@@ -975,6 +995,224 @@ export function makeBaseUrlProvider(store: SnapshotStore, jiraFetch: JiraFetch):
   };
 }
 
+// ---------- the field's description, read live ----------
+
+/** How long field.options waits for the field's description before it answers without one. */
+export const DESCRIPTION_READ_MS = 4000;
+
+const CUSTOM_FIELD_ID = /^customfield_\d+$/;
+
+/**
+ * The field's description as Jira holds it now, read when the Field page opens the field: GET
+ * /rest/api/3/field/search?type=custom&id=<fieldId> (scope read:jira-work, a call the crawl already makes as the app).
+ * The app stores no description (an admin's free text can name a person), so it is read live for the page, answered
+ * with field.options, and never written to storage or a log. Answers the text, null when Jira holds none (it sends ""),
+ * and undefined when it was not read: an id that is not a custom field's (Jira then ignores the id filter and lists
+ * every field, so no call is made), a non-2xx answer, a body without that field, a failed call, or no answer within
+ * `timeoutMs`. The answer for the field is picked by its id, never by position.
+ */
+export async function readLiveFieldDescription(jiraFetch: JiraFetch, fieldId: string, timeoutMs: number = DESCRIPTION_READ_MS): Promise<string | null | undefined> {
+  if (!CUSTOM_FIELD_ID.test(fieldId)) return undefined;
+  const read = async (): Promise<string | null | undefined> => {
+    try {
+      const res = await jiraFetch(`/rest/api/3/field/search?type=custom&id=${encodeURIComponent(fieldId)}`, { method: 'GET', headers: { Accept: 'application/json' } });
+      if (res.status < 200 || res.status >= 300) return undefined;
+      const body: unknown = JSON.parse(await res.text());
+      const values = isRecord(body) ? body['values'] : undefined;
+      if (!Array.isArray(values)) return undefined;
+      const field = values.find((v): v is Record<string, unknown> => isRecord(v) && v['id'] === fieldId);
+      if (!field) return undefined;
+      const description = field['description'];
+      if (description === undefined || description === null) return null;
+      if (typeof description !== 'string') return undefined;
+      return description.trim() === '' ? null : description;
+    } catch {
+      return undefined;
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), timeoutMs);
+  });
+  try {
+    return await Promise.race([read(), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+// ---------- automation.import sent in parts: staged, then stored once ----------
+
+/**
+ * The staging index of a multi-part automation import: which import's parts are staged and where. Kept under the
+ * import's own prefix (ct:auto:import:), so Clear import's prefix listing removes whatever a stopped import left.
+ */
+export const IMPORT_STAGING_KEY = 'ct:auto:import:staging';
+/** One staged piece of part `part` of staging generation `gen`. */
+export function importStagingPieceKey(gen: number, part: number, piece: number): string {
+  return `${IMPORT_STAGING_KEY}:g${gen}:${part}:${piece}`;
+}
+/**
+ * UTF-16 code units of a part's JSON per staged value. A code unit is at most 3 UTF-8 bytes once stored (a JSON
+ * escape of the text adds at most one byte to a 1-byte character), so a value stays under 150 KB, well inside Forge's
+ * 240 KiB value limit.
+ */
+export const IMPORT_STAGING_PIECE_UNITS = 50_000;
+/** How many staged values are read or deleted at once. */
+const STAGING_BATCH = 16;
+
+/** The earlier parts of a multi-part import are not staged (another import started, or Clear import removed them). */
+export const IMPORT_PARTS_MISSING = 'IMPORT_PARTS_MISSING';
+
+interface ImportStaging {
+  gen: number;
+  importId: string;
+  count: number;
+  /** the part expected next (the last part is never recorded: it stores the import and removes the staging) */
+  next: number;
+  /** when part 0 arrived: the import time of the whole file */
+  startedAt: string;
+  /** pieces[i]: how many values part i is staged in */
+  pieces: number[];
+}
+
+function stagingOf(v: unknown): ImportStaging | null {
+  if (!isRecord(v)) return null;
+  const { gen, importId, count, next, startedAt, pieces } = v;
+  const isCount = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0;
+  if (!isCount(gen) || typeof importId !== 'string' || !isCount(count) || !isCount(next) || typeof startedAt !== 'string') return null;
+  if (!Array.isArray(pieces) || !pieces.every((p) => p === null || isCount(p))) return null;
+  return { gen, importId, count, next, startedAt, pieces: pieces as number[] };
+}
+
+async function inBatches<T>(items: readonly T[], run: (item: T) => Promise<unknown>): Promise<void> {
+  for (let i = 0; i < items.length; i += STAGING_BATCH) await Promise.all(items.slice(i, i + STAGING_BATCH).map(run));
+}
+
+/** A part's JSON cut into pieces of at most IMPORT_STAGING_PIECE_UNITS code units, never inside a surrogate pair. */
+export function splitForStaging(text: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < text.length; ) {
+    let end = Math.min(text.length, i + IMPORT_STAGING_PIECE_UNITS);
+    const c = text.charCodeAt(end - 1);
+    if (end < text.length && c >= 0xd800 && c <= 0xdbff) end -= 1;
+    out.push(text.slice(i, end));
+    i = end;
+  }
+  return out.length > 0 ? out : [''];
+}
+
+function stagedKeys(s: ImportStaging): string[] {
+  const keys: string[] = [];
+  s.pieces.forEach((n, part) => {
+    for (let j = 0; j < (n ?? 0); j++) keys.push(importStagingPieceKey(s.gen, part, j));
+  });
+  return keys;
+}
+
+async function stagePart(kvs: KvsLike, gen: number, part: number, file: ImportFile): Promise<number> {
+  const pieces = splitForStaging(JSON.stringify({ ruleCount: file.ruleCount, ruleIds: file.ruleIds, refs: file.refs }));
+  await inBatches(pieces.map((piece, j) => [j, piece] as const), ([j, piece]) => kvs.set(importStagingPieceKey(gen, part, j), { piece }));
+  return pieces.length;
+}
+
+async function readStagedPart(kvs: KvsLike, s: ImportStaging, part: number): Promise<ImportFile> {
+  const n = s.pieces[part];
+  if (typeof n !== 'number' || n < 1) throw new Error(IMPORT_PARTS_MISSING);
+  const pieces: string[] = new Array<string>(n);
+  await inBatches(Array.from({ length: n }, (_, j) => j), async (j) => {
+    const v = await kvs.get<{ piece?: unknown }>(importStagingPieceKey(s.gen, part, j));
+    if (typeof v?.piece !== 'string') throw new Error(IMPORT_PARTS_MISSING);
+    pieces[j] = v.piece;
+  });
+  const { ruleCount, ruleIds, refs } = parseAutomationImport(JSON.parse(pieces.join('')));
+  return { ruleCount, ruleIds, refs };
+}
+
+/** Removes a staged import: the index first (so it never names pieces that are gone), then its pieces. */
+export async function clearImportStaging(kvs: KvsLike): Promise<void> {
+  const s = stagingOf(await kvs.get(IMPORT_STAGING_KEY));
+  if (!s) return;
+  await kvs.delete(IMPORT_STAGING_KEY);
+  await inBatches(stagedKeys(s), (key) => kvs.delete(key));
+}
+
+/** What importAutomationPart works on: the stored import, the staging storage and the clock. */
+export interface AutomationImportDeps {
+  getAutomation: () => Promise<StoredAutomationImport | null>;
+  setAutomation: (value: AutomationImport | null) => Promise<void>;
+  /** where the parts of a multi-part import wait for the last one; without it every part is merged into the stored import as it arrives */
+  staging?: KvsLike;
+  /** ISO time */
+  now: () => string;
+}
+
+/**
+ * One automation.import call. A file sent in one call is merged into the stored import at once
+ * (mergeAutomationImportPart). A file sent in parts (Forge takes at most 500 KB per call) is staged part by part and
+ * stored once, when its last part arrives: then the staged parts and the last part are one file, merged into the
+ * stored import exactly as the same file sent in one call (with the first part's time), and the staging is removed.
+ * So each part costs storage in proportion to its own size, not to everything imported so far, and the stored import
+ * changes only when the whole file is in: a file whose import stops part way leaves the stored import as it was.
+ * A part that is not the one the staged import expects (another import's part 0 came in between, or Clear import
+ * ran) is refused with IMPORT_PARTS_MISSING; the part just sent again (a retry after a refused storage call) is taken.
+ * Without `staging` (the local runner), every part is merged as it arrives (mergeAutomationImportPart).
+ */
+export async function importAutomationPart(deps: AutomationImportDeps, payload: unknown): Promise<AnswerOf<'automation.import'>> {
+  const next = parseAutomationImport(payload);
+  const part = next.part;
+  const kvs = deps.staging;
+  if (!part || part.count <= 1 || !kvs) {
+    const merged = mergeAutomationImportPart(await deps.getAutomation(), next, deps.now());
+    await deps.setAutomation(merged.stored);
+    return { importedAt: merged.importedAt, refCount: next.refs.length };
+  }
+  const file: ImportFile = { ruleCount: next.ruleCount, ruleIds: next.ruleIds, refs: next.refs };
+  const was = stagingOf(await kvs.get(IMPORT_STAGING_KEY));
+  if (part.index === 0) {
+    // a new import of a file: whatever an earlier, stopped import staged goes first
+    if (was) {
+      await kvs.delete(IMPORT_STAGING_KEY);
+      await inBatches(stagedKeys(was), (key) => kvs.delete(key));
+    }
+    const gen = (was?.gen ?? 0) + 1;
+    const startedAt = deps.now();
+    const pieces = await stagePart(kvs, gen, 0, file);
+    const s: ImportStaging = { gen, importId: part.importId, count: part.count, next: 1, startedAt, pieces: [pieces] };
+    await kvs.set(IMPORT_STAGING_KEY, s);
+    return { importedAt: startedAt, refCount: next.refs.length };
+  }
+  const expected = was !== null && was.importId === part.importId && was.count === part.count && (part.index === was.next || part.index === was.next - 1);
+  if (!expected || !was) throw new Error(IMPORT_PARTS_MISSING);
+  if (part.index < part.count - 1) {
+    const pieces = await stagePart(kvs, was.gen, part.index, file);
+    const staged = [...was.pieces];
+    staged[part.index] = pieces;
+    await kvs.set(IMPORT_STAGING_KEY, { ...was, next: Math.max(was.next, part.index + 1), pieces: staged });
+    return { importedAt: was.startedAt, refCount: next.refs.length };
+  }
+  // the last part: the staged parts and this one are the file
+  const files: ImportFile[] = [];
+  for (let i = 0; i < part.index; i++) files.push(await readStagedPart(kvs, was, i));
+  files.push(file);
+  const whole: ImportFile = {
+    ruleCount: files.reduce((n, f) => n + f.ruleCount, 0),
+    ruleIds: files.flatMap((f) => f.ruleIds),
+    refs: files.flatMap((f) => f.refs),
+  };
+  const stored = mergeAutomationImport(await deps.getAutomation(), whole, was.startedAt);
+  await deps.setAutomation(stored);
+  // the import is stored; a failure while removing the staging is not the import's (the next part 0 or Clear import
+  // removes it). The pieces go only once the index is gone, so the index never names pieces that are gone.
+  try {
+    await kvs.delete(IMPORT_STAGING_KEY);
+    await inBatches(stagedKeys(was), (key) => kvs.delete(key));
+  } catch {
+    // left for the next part 0, or Clear import's prefix listing
+  }
+  return { importedAt: was.startedAt, refCount: next.refs.length };
+}
+
 /** `20261220T031500Z-k3f9`: the ISO time without punctuation, then 4 random base-36 characters. */
 export function makeRunId(now: Date, random: () => number = Math.random): string {
   const iso = now.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
@@ -982,4 +1220,199 @@ export function makeRunId(now: Date, random: () => number = Math.random): string
   let tail = '';
   for (let i = 0; i < 4; i++) tail += alphabet.charAt(Math.min(alphabet.length - 1, Math.floor(random() * alphabet.length)));
   return `${iso}-${tail}`;
+}
+
+// ---------- field schemes that hold a field but that no listed project uses ----------
+
+/** A field scheme that holds the field and that no project in the snapshot's project list uses. */
+export interface IdleFieldScheme {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  use: IdleSchemeUse;
+}
+
+const IDLE_USE_RANK: Record<IdleSchemeUse, number> = { unseen: 2, maybeUnseen: 1, none: 0 };
+
+/**
+ * IdleSchemeUse of a scheme id, read from the fieldSchemes stage's warnings the way the engine's
+ * SnapshotIndex.unseenSchemeUse reads them ('certain' is 'unseen', 'maybe' is 'maybeUnseen').
+ */
+function idleSchemeUseOf(snapshot: Pick<Snapshot, 'stages'>): (schemeId: string) => IdleSchemeUse {
+  const unseen = unseenProjectsByScheme(snapshot.stages.fieldSchemes?.warnings ?? []);
+  const schemesPerProject = new Map<string, number>();
+  for (const ids of unseen.bySchemeId.values()) for (const p of ids) schemesPerProject.set(p, (schemesPerProject.get(p) ?? 0) + 1);
+  return (schemeId) => {
+    const ids = [...(unseen.bySchemeId.get(schemeId) ?? [])];
+    if (ids.some((p) => schemesPerProject.get(p) === 1)) return 'unseen';
+    return ids.length > 0 || unseen.maybeMore ? 'maybeUnseen' : 'none';
+  };
+}
+
+/**
+ * The field schemes that hold the field but that no project in the snapshot's project list uses (FieldOptions.fieldSchemes
+ * leaves them out), the most used first: a scheme only a project the app cannot see uses, or none. Empty on a snapshot
+ * that is not from a field-schemes site, or that has no project list.
+ */
+export function idleFieldSchemes(snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes'> & Partial<Pick<Snapshot, 'projects'>>, fieldId: string): IdleFieldScheme[] {
+  if (fieldModelOf(snapshot) !== 'fieldSchemes' || !snapshot.projects) return [];
+  const live = new Set(snapshot.projects.map((p) => p.id));
+  const use = idleSchemeUseOf(snapshot);
+  return snapshot.fieldSchemes
+    .filter((s) => s.fieldIds.includes(fieldId) && !s.projectIds.some((p) => live.has(p)))
+    .map((s) => ({ id: s.id, name: s.name, isDefault: s.isDefault, use: use(s.id) }))
+    .sort((a, b) => IDLE_USE_RANK[b.use] - IDLE_USE_RANK[a.use] || a.name.localeCompare(b.name));
+}
+
+/**
+ * The fields.list answer's idleSchemeUse: every field that only schemes with no listed project hold, with the strongest
+ * use among them. Empty on a snapshot that is not from a field-schemes site, or that has no project list.
+ */
+export function idleSchemeUseByField(snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes'> & Partial<Pick<Snapshot, 'projects'>>): Record<string, IdleSchemeUse> {
+  if (fieldModelOf(snapshot) !== 'fieldSchemes' || !snapshot.projects) return {};
+  const live = new Set(snapshot.projects.map((p) => p.id));
+  const use = idleSchemeUseOf(snapshot);
+  const heldByUsed = new Set<string>();
+  const idle = new Map<string, IdleSchemeUse>();
+  for (const s of snapshot.fieldSchemes) {
+    if (s.projectIds.some((p) => live.has(p))) {
+      for (const f of s.fieldIds) heldByUsed.add(f);
+      continue;
+    }
+    const u = use(s.id);
+    for (const f of s.fieldIds) {
+      const was = idle.get(f);
+      if (was === undefined || IDLE_USE_RANK[u] > IDLE_USE_RANK[was]) idle.set(f, u);
+    }
+  }
+  const out: Record<string, IdleSchemeUse> = {};
+  for (const [f, u] of idle) if (!heldByUsed.has(f)) out[f] = u;
+  return out;
+}
+
+// ---------- the field.impact answer, kept under Forge's invoke answer limit ----------
+
+/**
+ * Forge refuses a front-end invoke answer over 5 MB (developer.atlassian.com/platform/forge/limits-invocation). The
+ * field.impact answer is kept under this many bytes of JSON, which leaves room for the bridge's own wrapping.
+ */
+export const IMPACT_ANSWER_BUDGET = 4_500_000;
+
+/** An ImpactItem as field.impact sends it: `projectKeysRef` names its project keys in the answer's projectKeyLists. */
+export type WireImpactItem = ImpactItem & { projectKeysRef?: number };
+
+/** What field.impact left out of a report too large to send: the rows, by effect. The totals and headline still count them. */
+export interface ImpactAnswerTrim {
+  leftOut: Record<Effect, number>;
+  /** the budget the answer was cut to, in bytes of JSON */
+  budget: number;
+}
+
+/**
+ * The field.impact answer as the resolver sends it: an ImpactReport, plus (only for a report over the budget) the
+ * project key lists its items share, and what was left out when that was not enough. unpackImpactReport turns it back
+ * into a plain ImpactReport with `trimmed`.
+ */
+export type ImpactAnswer = Omit<ImpactReport, 'groups'> & {
+  groups: (Omit<ImpactGroup, 'items'> & { items: WireImpactItem[] })[];
+  projectKeyLists?: string[][];
+  trimmed?: ImpactAnswerTrim;
+};
+
+/** An ImpactReport as the page uses it: `trimmed` says which rows field.impact left out to stay under Forge's limit. */
+export type UnpackedImpactReport = ImpactReport & { trimmed?: ImpactAnswerTrim };
+
+/** Bytes of a string once UTF-8 encoded (JSON.stringify escapes a lone surrogate, so a pair is the only 4-byte case). */
+export function utf8Length(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      n += 4;
+      i += 1;
+    } else n += 3;
+  }
+  return n;
+}
+
+const jsonBytes = (v: unknown): number => utf8Length(JSON.stringify(v));
+
+/** A project key list is shared (sent once in projectKeyLists) only when its JSON is longer than this. */
+const SHARED_LIST_MIN_CHARS = 40;
+
+/** The order rows are left out in when a report is still too large: the least serious first. */
+const LEAVE_OUT_ORDER: readonly Effect[] = ['NONE', 'COSMETIC', 'MAY_CHANGE', 'BREAKS'];
+
+/**
+ * The field.impact answer for a report, at most `budget` bytes of JSON. A report within the budget is sent as it is.
+ * A larger one first sends each project key list longer than SHARED_LIST_MIN_CHARS once, in projectKeyLists, with
+ * each item naming its list by index: a filter or rule with no project clause on a field every project has lists every project, and on a
+ * site with many projects that list, repeated per row, is most of the answer. If that is still too large, rows are left
+ * out, least serious first (Unaffected, then Cosmetic, May change, Breaks; never the issues row), from the end of the
+ * report, and `trimmed` counts them; totals and headline keep counting every row.
+ */
+export function packImpactReport(report: ImpactReport, budget: number = IMPACT_ANSWER_BUDGET): ImpactAnswer {
+  if (jsonBytes(report) <= budget) return report;
+  const lists: string[][] = [];
+  const listIndex = new Map<string, number>();
+  const groups = report.groups.map((g) => ({
+    ...g,
+    items: g.items.map((it): WireImpactItem => {
+      const key = JSON.stringify(it.projectKeys);
+      // a short list costs no more inline than its reference
+      if (key.length <= SHARED_LIST_MIN_CHARS) return it;
+      let ref = listIndex.get(key);
+      if (ref === undefined) {
+        ref = lists.length;
+        lists.push(it.projectKeys);
+        listIndex.set(key, ref);
+      }
+      return { ...it, projectKeys: [], projectKeysRef: ref };
+    }),
+  }));
+  const packed: ImpactAnswer = { ...report, groups, projectKeyLists: lists };
+  let size = jsonBytes(packed);
+  if (size <= budget) return packed;
+  // still too large: leave rows out, least serious first, from the end of the report
+  const leftOut: Record<Effect, number> = { BREAKS: 0, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 };
+  const dropped = groups.map(() => new Set<number>());
+  // the `trimmed` record itself, at its largest
+  size += jsonBytes({ trimmed: { leftOut: { BREAKS: 1e9, MAY_CHANGE: 1e9, COSMETIC: 1e9, NONE: 1e9 }, budget } });
+  for (const effect of LEAVE_OUT_ORDER) {
+    for (let gi = groups.length - 1; gi >= 0 && size > budget; gi--) {
+      const items = (groups[gi] as (typeof groups)[number]).items;
+      for (let ii = items.length - 1; ii >= 0 && size > budget; ii--) {
+        const it = items[ii] as WireImpactItem;
+        if (it.effect !== effect || it.objectKind === 'issues') continue;
+        (dropped[gi] as Set<number>).add(ii);
+        leftOut[effect] += 1;
+        size -= jsonBytes(it) + 1;
+      }
+    }
+    if (size <= budget) break;
+  }
+  return {
+    ...packed,
+    groups: groups.map((g, gi) => ({ ...g, items: g.items.filter((_, ii) => !(dropped[gi] as Set<number>).has(ii)) })),
+    trimmed: { leftOut, budget },
+  };
+}
+
+/** The field.impact answer back as a plain ImpactReport (each item with its own project keys), with `trimmed` when rows were left out. */
+export function unpackImpactReport(answer: ImpactAnswer): UnpackedImpactReport {
+  const { projectKeyLists, groups, ...rest } = answer;
+  const lists = Array.isArray(projectKeyLists) ? projectKeyLists : [];
+  return {
+    ...rest,
+    groups: groups.map((g) => ({
+      ...g,
+      items: g.items.map((it): ImpactItem => {
+        const { projectKeysRef, ...item } = it;
+        if (typeof projectKeysRef !== 'number') return item;
+        return { ...item, projectKeys: [...(lists[projectKeysRef] ?? [])] };
+      }),
+    })),
+  };
 }

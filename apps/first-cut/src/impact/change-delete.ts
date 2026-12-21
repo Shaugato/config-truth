@@ -2,19 +2,19 @@
 import { numericFieldId, type FieldRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
 import { linkFor } from './links';
 import { hasLiveProject, isAvailable, type SnapshotIndex } from './index';
-import { byNameClauseUse, emptyClauseUse, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
+import { byNameClauseUse, emptyClauseUse, fieldsUnknownToJql, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
 import { fit, named } from './summary';
 import {
-  andList, automationRuleSubject, automationRules, boardSubject, componentWords, configItemSubject, contextSubject,
+  andList, automationRuleSubject, automationRules, boardFieldUseSubject, boardSubject, componentWords, configItemSubject, contextSubject,
   fieldSchemeSubject, issuesSubject, jqlSources, jqlSourceSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, verdict,
   lowerFirst, upperFirst, workflowInNoLiveProject, workflowProjectIds, workflowUsageUnread, workflowUsageUnreadWhy, usageUnreadWords, automationScopeNotLive, automationScopeNotLiveRow,
-  workflowHiddenProjects,
+  workflowHiddenProjects, automationScopeUnseen, ifScopeLive,
 } from './dependents';
 import type { HiddenProject, JqlSource, Subject } from './dependents';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
 import {
-  BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, TRASHED_RULE_NOTE, jqlUnknownFieldError,
+  BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, TRASHED_RULE_NOTE, jqlUnknownFieldError,
   jqlUnknownSortError, ruleCaseOf, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
 } from './verdicts';
 
@@ -382,10 +382,16 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   // field scheme no longer holds the field are hidden there but still match JQL [E2], and the snapshot cannot see them
   const where = ix.fieldProjectIds(field.id);
   const elsewhere = ix.fieldModel === 'fieldSchemes' && ix.snapshot.projects.some((p) => !p.simplified && !where.includes(p.id));
-  items.push(verdict('data', 'BREAKS', 'F-11',
-    withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field),
-    `Values stop showing and editing at once (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good${elsewhere ? `; ${HIDDEN_VALUES_ELSEWHERE}` : ''}`,
-    'Values stop showing at once, and can be restored from the trash for 60 days'));
+  // a field no field scheme a live project uses holds is already unknown to JQL and its values already hidden [E3, E2d]:
+  // nothing stops showing at once, and validation does not newly fail (fieldsUnknownToJql)
+  const idle = fieldsUnknownToJql(ix)?.has(field.id) === true;
+  items.push(idle
+    ? verdict('data', DELETE_IDLE_DATA_VERDICT.effect, DELETE_IDLE_DATA_VERDICT.rule,
+      withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field), DELETE_IDLE_DATA_VERDICT.consequence, DELETE_IDLE_DATA_VERDICT.summary)
+    : verdict('data', 'BREAKS', 'F-11',
+      withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field),
+      `Values stop showing and editing at once (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good${elsewhere ? `; ${HIDDEN_VALUES_ELSEWHERE}` : ''}`,
+      'Values stop showing at once, and can be restored from the trash for 60 days'));
 
   // one item per JQL text; how it names the field decides what search still returns, and Jira's error quotes that clause.
   // An ORDER BY on the field next to a where clause on it adds the sort error (P1: strict validation reports both);
@@ -394,7 +400,7 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   // a name another custom field also answers to is expected to stay known, meaning that field (splitSharedRefs): a text
   // that names the field only so is 'byNameShared'; elsewhere such a clause is one more clause on another field
   // (jql-scope.ts namesField leaves a shared name out), and the sentence adds a note on it
-  type Named = { form: DeleteJqlCase; gone: string; sortRef: JqlFieldRef | undefined; note: string; kept: string };
+  type Named = { form: DeleteJqlCase; gone: string; sortRef: JqlFieldRef | undefined; note: string; kept: string; idleGone?: string };
   const filtersNamingField = new Map<string, Named>();
   for (const source of jqlSources(ix.jqlRefsOf(field.id))) {
     const subject = jqlSourceSubject(ix, source, field);
@@ -416,6 +422,17 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
       const note = split.shared.length > 0 ? `${sharedNameNote(split.name, split.others, split.many, 'delete')}; ` : '';
       row = { form: how.form, gone: deleteJqlErrors(how, sortRef), sortRef, note, kept: notGroup ? BY_NAME_NOT_GROUP : byIdToo ? BY_NAME_OR_KEPT_BY_ID : BY_NAME_OR_KEPT };
     }
+    if (idle && split.own.length > 0) {
+      // JQL already does not know the field: the delete changes no validation, and what search returns afterwards was
+      // not tested for a field in no field scheme (DELETE_IDLE_JQL_VERDICT)
+      const named = jqlFormOf(split.own)!;
+      const gone = `${row.note}${jqlErrorFor(named.ref)}`;
+      if (source.sourceKind === 'filter') filtersNamingField.set(source.sourceId, { ...row, idleGone: gone });
+      const open = DELETE_IDLE_JQL_VERDICT;
+      const sub = source.sourceKind === 'board_sub_filter';
+      items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, subject, open.consequence(gone, sub), open.summary(sub))));
+      continue;
+    }
     if (source.sourceKind === 'filter') filtersNamingField.set(source.sourceId, row);
     const open = DELETE_JQL_VERDICTS[source.sourceKind][row.form];
     const restore = row.sortRef && ORDER_MAY_CHANGE.has(row.form) ? `${row.note}${DELETE_JQL_ALSO_SORTS(jqlUnknownSortError(clauseAsJiraNamesIt(row.sortRef.asWritten)))}; ${RESTORE_REPAIRS}` : `${row.note}${RESTORE_REPAIRS}`;
@@ -426,18 +443,24 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   for (const board of ix.snapshot.boards) {
     if (board.estimationFieldId === field.id) {
       items.push(verdict('boards', 'BREAKS', 'F-13',
-        boardSubject(ix, board, `Board ${q(board.name)} estimates with ${q(name)}`, `estimationFieldId=${field.id}`),
+        boardFieldUseSubject(ix, board, `Board ${q(board.name)} estimates with ${q(name)}`, `estimationFieldId=${field.id}`, field),
         'The estimation statistic becomes unavailable; sprint commitment and velocity figures on the board stop',
         'Estimates stop: sprint commitment and velocity figures on the board stop'));
     }
     if (board.rankFieldId === field.id) {
       items.push(verdict('boards', 'BREAKS', 'F-13',
-        boardSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(name)}`, `rankFieldId=${field.id}`),
+        boardFieldUseSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(name)}`, `rankFieldId=${field.id}`, field),
         'The board can no longer order its backlog by rank; drag-and-drop ordering stops working',
         'The board can no longer rank its backlog, drag-and-drop ordering stops'));
     }
     const how = board.filterId !== null ? filtersNamingField.get(board.filterId) : undefined;
-    if (board.filterId !== null && how !== undefined) {
+    if (board.filterId !== null && how !== undefined && how.idleGone !== undefined) {
+      const filter = ix.filtersById.get(board.filterId);
+      const open = DELETE_IDLE_JQL_VERDICT;
+      items.push(onDeadProjects(ix, verdict('boards', open.effect, open.rule,
+        boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)}`, filter?.jql ?? null, field),
+        open.consequence(how.idleGone, true), open.summary(true))));
+    } else if (board.filterId !== null && how !== undefined) {
       const filter = ix.filtersById.get(board.filterId);
       const open = DELETE_BOARD_VERDICTS[how.form];
       // the filter's own restore clause, with "its filter's ORDER BY ..." in place of the sort sentence a filter row gets
@@ -493,8 +516,13 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
     const summary = triggers.length > 0
       ? fit(...named(name, (f) => `The rule stops running: its trigger watches ${f}, which is deleted`), 'The rule stops running: its trigger watches a deleted field')
       : 'An action fails or the rule behaves differently: it uses a deleted field';
-    items.push(verdict('automation', 'BREAKS', triggers.length > 0 ? 'F-07' : 'F-08', withNote(automationRuleSubject(ix, rule, field), TRASHED_FIELD_NOTE),
-      `${text.charAt(0).toUpperCase()}${text.slice(1)}`, summary));
+    const row = verdict('automation', 'BREAKS', triggers.length > 0 ? 'F-07' : 'F-08', withNote(automationRuleSubject(ix, rule, field), TRASHED_FIELD_NOTE),
+      `${text.charAt(0).toUpperCase()}${text.slice(1)}`, summary);
+    // scoped only to projects the app cannot see that may be live: said as holding if one is
+    const unseen = automationScopeUnseen(ix, rule.projectIds);
+    items.push(unseen === null ? row : ifScopeLive(row, unseen, triggers.length > 0
+      ? ['the rule stops running: its trigger watches a deleted field', 'the rule stops running']
+      : ['an action fails or the rule behaves differently', 'the rule may fail or behave differently']));
   }
 
   for (const use of ix.screenUsesOf(field.id)) {

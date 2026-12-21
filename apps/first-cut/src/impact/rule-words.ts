@@ -45,3 +45,14 @@ export function ruleTypeLabel(ruleType: string, ruleSubType: string | null = nul
 export function requiresField(ref: WorkflowRuleRef): boolean {
   return isRequiredFieldValidator(ref.ruleKind, ref.ruleType, ref.ruleSubType);
 }
+
+/**
+ * A "Field changed" validator: it passes only when the field is changed during the transition (Jira's REST docs for
+ * `system:validate-field-value`, ruleType `fieldChanged`; legacy FieldChangedValidator).
+ */
+export function isFieldChangedValidator(ref: WorkflowRuleRef): boolean {
+  if (ref.ruleKind !== 'validator') return false;
+  const low = ref.ruleType.toLowerCase();
+  if (low === 'system:validate-field-value') return ref.ruleSubType === 'fieldChanged';
+  return low === 'fieldchangedvalidator' || low.endsWith('.fieldchangedvalidator');
+}

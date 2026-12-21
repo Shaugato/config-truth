@@ -122,7 +122,7 @@ describe('a work-type list is quoted names joined with "and"; "or" only where on
     rt.portalFieldIds = [QF.severity];
     rt.issueTypeId = null;
     const r = impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: JSM_TWO });
-    expect(items(r, 'portal')[0]?.consequence).toBe(`If the request type creates "Submit a request or incident" or "Ask a question" issues, its form loses the field; the crawl did not record its work type`);
+    expect(items(r, 'portal')[0]?.consequence).toMatch(/^If the request type creates "Submit a request or incident" or "Ask a question" issues: the field is no longer available on those issues in ITS, .*; the crawl did not record its work type$/);
   });
 
   it('the scheme row\'s setting and the "only on" stop quote the names', () => {
@@ -141,7 +141,7 @@ describe('a work-type list is quoted names joined with "and"; "or" only where on
   });
 
   it('README and docs/field-schemes.md describe the quoted "and" list', () => {
-    expect(read('README.md')).toContain('work-type names are quoted and joined with "and"');
+    expect(read('README.md')).toContain('Work-type names are quoted and joined with "and"');
     expect(read('docs/field-schemes.md')).toContain('work-type names are quoted and joined with "and"');
   });
 });

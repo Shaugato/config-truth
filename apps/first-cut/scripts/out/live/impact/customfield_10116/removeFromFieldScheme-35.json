@@ -5,13 +5,24 @@
     "kind": "removeFromFieldScheme",
     "schemeId": "35"
   },
-  "asOf": "2026-12-21T10:07:50.427Z",
+  "asOf": "2026-12-21T12:42:59.069Z",
   "totals": {
     "BREAKS": 1,
     "MAY_CHANGE": 0,
     "COSMETIC": 2,
     "NONE": 0
   },
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Removing \"Affected service\" from field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" breaks 1 thing (any values stored in 1 project).",
   "groups": [
     {
       "area": "data",
@@ -79,16 +90,5 @@
         }
       ]
     }
-  ],
-  "notCovered": [
-    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
-    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
-    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
-    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
-    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
-    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
-    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
-    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
-  ],
-  "headline": "Removing \"Affected service\" from field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" breaks 1 thing (any values stored in 1 project)."
+  ]
 }

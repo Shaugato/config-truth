@@ -13,9 +13,11 @@ import type { Answer, MethodName } from '../../src/api';
 import type { Snapshot } from '../../src/model/types';
 import { CONFIG, F, P, quillbrookSnapshot } from '../fixtures/snapshot';
 import { notCovered } from '../../src/impact/text';
+import { impactOf } from '../../src/impact/engine';
+import type { ChangeSpec } from '../../src/impact/types';
 import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, SAME_NAME_REFUSAL } from '../../src/resolver-deps';
 import { readableDates } from '../../ui/src/format';
-import { FX_FIELD, FX_SCHEME } from '../../ui/src/fixture-snapshot';
+import { FX_FIELD, FX_SCHEME, fixtureSnapshot } from '../../ui/src/fixture-snapshot';
 import type { Transport } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
 import type { FixtureBackend } from '../../ui/src/transport-fixture';
@@ -441,6 +443,8 @@ describe.skipIf(!HAS_JSDOM)('Field page, field schemes', () => {
     await waitFor(() => /optional/.test(headline(m)), 'the optional report');
     await act(() => workTypeBox(m, 'Bug').click());
     await waitFor(() => evaluating(m).endsWith('for \u201cBug\u201d'), 'the Bug-only change');
+    // the tick is asked for once the selectors have settled (SELECTION_DEBOUNCE_MS)
+    await waitFor(() => lastImpact(m)?.change['workTypeIds'] !== undefined, 'the Bug-only impact call');
     expect(lastImpact(m)?.change).toEqual({ kind: 'setRequiredInFieldScheme', schemeId: FX_SCHEME.apps, required: false, workTypeIds: ['10015'] });
     await act(() => chip(m.el, 'Remove from field scheme').click());
     await waitFor(() => headline(m).startsWith('Removing'), 'the removal report');
@@ -738,7 +742,7 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     expect(m.backend.snapshot.automation?.ruleCount).toBe(700);
   }, 30000);
 
-  it('when a part fails, the page names the rules that were not imported and says the earlier parts were', async () => {
+  it('when a part before the last fails, the page says nothing of the file was imported (its parts are stored together) and names every rule', async () => {
     const calls: Mounted['calls'] = [];
     const base = createFixtureTransport();
     const storedImport = () => base.backend.snapshot.automation;
@@ -748,7 +752,7 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
       ...base,
       async invoke(method, payload) {
         calls.push({ method, payload });
-        if (method === 'automation.import' && ++n === 2) return { ok: false, error: { code: 'TRANSPORT', message: 'The call to the app failed.' } } as Answer<never>;
+        if (method === 'automation.import' && ++n === 1) return { ok: false, error: { code: 'TRANSPORT', message: 'The call to the app failed.' } } as Answer<never>;
         return base.invoke(method, payload);
       },
       async open() {},
@@ -764,16 +768,17 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     await chooseExport(m, bigExport(700));
     await waitFor(() => importBtn(m)?.textContent === 'Import 2100 references', 'the parsed summary', 15000);
     await act(() => importBtn(m)?.click());
-    await waitFor(() => (el.textContent ?? '').includes('The import failed at part 2'), 'the failure', 15000);
-    const sent = calls.filter((c) => c.method === 'automation.import').map((c) => c.payload as { ruleIds: string[]; refs: unknown[] });
-    const firstRules = sent[0]?.ruleIds.length ?? 0;
+    await waitFor(() => (el.textContent ?? '').includes('The import failed at part 1 of 2'), 'the failure', 15000);
+    expect(calls.filter((c) => c.method === 'automation.import')).toHaveLength(1);
     const text = el.textContent ?? '';
-    expect(text).toContain(`Parts 1 to 1 were imported (${sent[0]?.refs.length ?? 0} references)`);
-    expect(text).toContain(`${700 - firstRules} rules were not imported`);
-    expect(text).toContain(`Escalate S1 incidents ${firstRules + 1}`);
-    expect([...el.querySelectorAll('.warnings li')].map((li) => li.textContent)).not.toContain(`Escalate S1 incidents ${firstRules}`);
-    expect([...el.querySelectorAll('.warnings li')].at(-1)?.textContent).toBe(`and ${700 - firstRules - 20} more`);
-    expect(storedImport()?.ruleIds).toHaveLength(firstRules);
+    expect(text).toContain('Nothing from this file was imported: its parts are added to the import together, when the last one arrives.');
+    expect(text).not.toContain('were imported (');
+    expect(text).toContain('700 rules were not imported');
+    expect([...el.querySelectorAll('.warnings li')].map((li) => li.textContent).slice(0, 2)).toEqual(['Escalate S1 incidents 1', 'Escalate S1 incidents 2']);
+    expect([...el.querySelectorAll('.warnings li')].at(-1)?.textContent).toBe(`and ${700 - 20} more`);
+    expect(text).not.toContain('may or may not');
+    // nothing was staged or stored: the stored import is as it was (none)
+    expect(storedImport()).toBeNull();
   }, 30000);
 });
 
@@ -1681,9 +1686,9 @@ describe.skipIf(!HAS_JSDOM)('the site URL, a running import and the field list s
     expect(m.el.querySelector<HTMLInputElement>('input[type=file]')?.disabled).toBe(true);
     expect(importBtn(m)?.textContent).toBe('Importing…');
     expect(importBtn(m)?.disabled).toBe(true);
-    // the remounted page read the part-way import: it says the count is not final
-    await waitFor(() => importCard(m).includes('rules'), 'the part-way import card', 15000);
-    expect(importCard(m)).toContain('An import is running. These are the rules stored so far; this is read again when the import ends.');
+    // the remounted page read the stored import: the file's first part is only staged, so the card never shows part of it
+    await waitFor(() => /No rules export imported|700 rules/.test(importCard(m)), 'the import card', 15000);
+    expect(importCard(m)).not.toMatch(/\b(?!700 )\d+ rules?\b/);
     await waitFor(() => (m.el.textContent ?? '').includes('Imported 2100 references'), 'the done notice', 15000);
     await waitFor(() => importCard(m).includes('700 rules'), 'the card after the import', 15000);
     expect(importCard(m)).not.toContain('An import is running');
@@ -2441,4 +2446,374 @@ describe.skipIf(!HAS_JSDOM)('field-configuration sites: Hide only where the fiel
     expect(cells.every((c) => c === REACH_NOT_KNOWN)).toBe(true);
     expect(m.el.textContent).not.toContain('No projects');
   });
+});
+
+describe.skipIf(!HAS_JSDOM)('Field page: a burst of picks sends one impact call; the description is read live', () => {
+  const fieldConfigSite = (b: FixtureBackend) => {
+    const snap = quillbrookSnapshot();
+    b.snapshot = snap;
+    b.latest = { runId: snap.runId, asOf: snap.asOf };
+  };
+  const selectProjects = async (m: Mounted, ids: readonly string[]) => {
+    const sel = m.el.querySelector<HTMLSelectElement>('.toolbar select');
+    if (!sel) throw new Error('no project selector');
+    await act(() => {
+      for (const o of [...sel.options]) o.selected = ids.includes(o.value);
+      sel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    });
+  };
+  const stale = (m: Mounted) => m.el.querySelector('.report--stale') !== null;
+
+  it('six picks in Restrict to projects, 40 ms apart, send one field.impact call (the last pick); the report on screen waits dimmed', async () => {
+    const { SELECTION_DEBOUNCE_MS } = await import('../../ui/src/pages/Field');
+    expect(SELECTION_DEBOUNCE_MS).toBeGreaterThanOrEqual(300);
+    const m = await mountPage('field', { fieldId: F.severity, backend: fieldConfigSite });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => chip(m.el, 'Restrict to projects').click());
+    await waitFor(() => headline(m).startsWith('Narrowing') && !stale(m), 'the keep-none report');
+    const before = impactCalls(m, 'narrowContext').length;
+    for (const ids of [[P.ITS], [P.APPS], [P.PAPI], [P.PDASH], [P.ITS, P.APPS], [P.APPS, P.PAPI]]) {
+      await selectProjects(m, ids);
+      await settle(40);
+    }
+    // the picks are shown at once; the report is the previous one, dimmed, until the picks stop
+    expect(evaluating(m)).toContain('APPS');
+    expect(stale(m)).toBe(true);
+    expect(impactCalls(m, 'narrowContext')).toHaveLength(before);
+    await waitFor(() => impactCalls(m, 'narrowContext').length > before && !stale(m), 'the settled report');
+    await settle(SELECTION_DEBOUNCE_MS + 150);
+    const sent = impactCalls(m, 'narrowContext').slice(before).map((c) => [...(c.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds].sort());
+    expect(sent).toEqual([[P.APPS, P.PAPI].sort()]);
+  });
+
+  it('a click on another chip is asked for at once, not after the pause', async () => {
+    const m = await mountPage('field', { fieldId: F.severity, backend: fieldConfigSite });
+    await waitFor(() => headline(m).startsWith('Deleting') && !chip(m.el, 'Remove from screen').disabled, 'the Delete report and the options', 15000);
+    await act(() => chip(m.el, 'Remove from screen').click());
+    await settle(60);
+    expect(impactCalls(m, 'removeFromScreen')).toHaveLength(1);
+  });
+
+  it('ticking work types in a row sends one field.impact call and at most one count of issues without a value', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => chip(m.el, 'Make required in field scheme').click());
+    await waitFor(() => headline(m).startsWith('Making') && !stale(m), 'the requirement report');
+    const boxes = [...m.el.querySelectorAll<HTMLInputElement>('.check-row input')];
+    expect(boxes.length).toBeGreaterThanOrEqual(3);
+    const impactsBefore = impactCalls(m, 'setRequiredInFieldScheme').length;
+    const countsBefore = m.calls.filter((c) => c.method === 'field.valueCount').length;
+    for (const box of boxes.slice(0, 2)) {
+      await act(() => box.click());
+      await settle(30);
+    }
+    await waitFor(() => impactCalls(m, 'setRequiredInFieldScheme').length > impactsBefore && !stale(m), 'the two-work-type report');
+    await settle(800);
+    const sent = impactCalls(m, 'setRequiredInFieldScheme').slice(impactsBefore).map((c) => (c.payload as { change: { workTypeIds?: string[] } }).change.workTypeIds);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toHaveLength(2);
+    expect(m.calls.filter((c) => c.method === 'field.valueCount').length - countsBefore).toBeLessThanOrEqual(1);
+  });
+
+  const snapshotCard = (m: Mounted) => m.el.querySelectorAll('.card')[1]?.textContent ?? '';
+
+  it('the description shown is the one field.options read from Jira, marked as read now; never one a snapshot stored', async () => {
+    const { FIXTURE_FIELD_DESCRIPTIONS } = await import('../../ui/src/fixture-snapshot');
+    const m = await mountPage('field', {
+      fieldId: FX_FIELD.severity,
+      backend: (b) => {
+        for (const f of b.snapshot.fields) f.description = 'Stored text from an earlier crawl';
+      },
+    });
+    await waitFor(() => snapshotCard(m).includes('Description'), 'the description');
+    expect(snapshotCard(m)).toContain(`Description${FIXTURE_FIELD_DESCRIPTIONS[FX_FIELD.severity]} (read from Jira now)`);
+    expect(m.el.textContent).not.toContain('Stored text from an earlier crawl');
+  });
+
+  it('when the description could not be read, the card has no Description row and everything else is shown', async () => {
+    const m = await mountPage('field', {
+      fieldId: FX_FIELD.severity,
+      backend: (b) => {
+        const call = b.call.bind(b);
+        b.call = (async (method: MethodName, payload: unknown) => {
+          const a = await call(method, payload as never);
+          if (method === 'field.options' && a.ok) delete (a.value as { liveDescription?: unknown }).liveDescription;
+          return a;
+        }) as typeof b.call;
+      },
+    });
+    await waitFor(() => /field scheme/.test(lede(m)) && snapshotCard(m).includes('JQL names'), 'the field options and the card');
+    expect(snapshotCard(m)).not.toContain('Description');
+    expect(snapshotCard(m)).toContain('Dependents');
+    expect(chip(m.el, 'Remove from screen').disabled).toBe(false);
+  });
+});
+
+describe.skipIf(!HAS_JSDOM)('Automation page: a part Forge refuses for the storage limit is sent again after a wait', () => {
+  const SEEDED_RULE = (JSON.parse(readFileSync(fileURLToPath(new URL('../../scripts/out/automation-rule.json', import.meta.url)), 'utf8')) as { rule: Record<string, unknown> }).rule;
+  const bigExport = (n: number) => JSON.stringify({ rules: Array.from({ length: n }, (_, i) => ({ ...SEEDED_RULE, uuid: `rule-${String(i).padStart(4, '0')}`, name: `Escalate S1 incidents ${i + 1}` })) });
+  const BUSY = { ok: false, error: { code: 'STORAGE_BUSY', message: "Forge refused the app's storage call: the app used up its storage calls for this minute. Wait a minute and try again." } } as Answer<never>;
+
+  async function mountAutomation(busyCalls: (n: number) => boolean) {
+    const calls: Mounted['calls'] = [];
+    const base = createFixtureTransport();
+    base.backend.snapshot.automation = null;
+    let n = 0;
+    const transport: Transport = {
+      ...base,
+      async invoke(method, payload) {
+        calls.push({ method, payload });
+        if (method === 'automation.import' && busyCalls(++n)) return BUSY;
+        return base.invoke(method, payload);
+      },
+      async open() {},
+    };
+    const el = win.document.createElement('div');
+    win.document.body.appendChild(el);
+    const root = client.createRoot(el);
+    const { AutomationPage } = await import('../../ui/src/pages/Automation');
+    await act(() => root.render(React.createElement(AutomationPage, { transport, storageRetryMs: 300 })));
+    const m: Mounted = { el, calls, unmount: async () => { await act(() => root.unmount()); el.remove(); } };
+    mounted.push(m);
+    await waitFor(() => !(el.textContent ?? '').includes('Loading field names'), 'the field list');
+    const input = el.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('no file input');
+    Object.defineProperty(input, 'files', { value: [new win.File([bigExport(700)], 'automation-rules.json', { type: 'application/json' })], configurable: true });
+    await act(() => { input.dispatchEvent(new win.Event('change', { bubbles: true })); });
+    const importBtn = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.textContent ?? '').startsWith('Import'));
+    await waitFor(() => importBtn()?.textContent === 'Import 2100 references', 'the parsed summary', 15000);
+    await act(() => importBtn()?.click());
+    return { m, backend: base.backend, imports: () => calls.filter((c) => c.method === 'automation.import') };
+  }
+
+  it('STORAGE_BUSY on part 2: the page says it waits, sends part 2 again and the file is imported whole', async () => {
+    const { m, backend, imports } = await mountAutomation((n) => n === 2);
+    await waitFor(() => (m.el.textContent ?? '').includes('Forge refused part 2 of 2: the app used up its storage calls for this minute. It is sent again in a minute.'), 'the wait notice', 15000);
+    await waitFor(() => (m.el.textContent ?? '').includes('Imported 2100 references'), 'the import', 15000);
+    const parts = imports().map((c) => (c.payload as { part?: { index: number } }).part?.index);
+    expect(parts).toEqual([0, 1, 1]);
+    expect(backend.snapshot.automation?.ruleCount).toBe(700);
+    expect(m.el.textContent).not.toContain('The import failed');
+  }, 30000);
+
+  it('the last part refused every time stops the import after two more tries; the page says the file may or may not be in the import (the last part is the storing call)', async () => {
+    const { IMPORT_PART_RETRIES } = await import('../../ui/src/pages/Automation');
+    const { m, backend, imports } = await mountAutomation((n) => n >= 2);
+    await waitFor(() => (m.el.textContent ?? '').includes('The import failed at part 2 of 2'), 'the failure', 15000);
+    expect(imports()).toHaveLength(2 + IMPORT_PART_RETRIES);
+    expect(m.el.textContent).toContain('The last part is where the parts are added to the import together, and this error does not show whether that happened, so the file’s 700 rules may or may not be in the import. Current import above has been read again.');
+    expect(m.el.textContent).toContain('Import the same file again to be sure');
+    expect(m.el.textContent).not.toContain('Nothing from this file was imported');
+    expect(m.el.textContent).not.toContain('were not imported');
+    expect(backend.snapshot.automation).toBeNull();
+  }, 30000);
+
+  it('the last part stores the file and the staging cleanup then fails once: the page says the file was imported, as the card does', async () => {
+    const { IMPORT_STAGING_KEY } = await import('../../src/resolver-deps');
+    const calls: Mounted['calls'] = [];
+    const base = createFixtureTransport();
+    base.backend.snapshot.automation = null;
+    const staging = base.backend.importStaging;
+    const del = staging.delete.bind(staging);
+    let thrown = 0;
+    staging.delete = async (key: string) => {
+      if (key === IMPORT_STAGING_KEY && thrown === 0) {
+        thrown += 1;
+        throw new Error('KVS delete failed');
+      }
+      await del(key);
+    };
+    const transport: Transport = { ...base, invoke: (method, payload) => { calls.push({ method, payload }); return base.invoke(method, payload); }, async open() {} };
+    const el = win.document.createElement('div');
+    win.document.body.appendChild(el);
+    const root = client.createRoot(el);
+    const { AutomationPage } = await import('../../ui/src/pages/Automation');
+    await act(() => root.render(React.createElement(AutomationPage, { transport, storageRetryMs: 300 })));
+    const m: Mounted = { el, calls, unmount: async () => { await act(() => root.unmount()); el.remove(); } };
+    mounted.push(m);
+    await waitFor(() => !(el.textContent ?? '').includes('Loading field names'), 'the field list');
+    const input = el.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('no file input');
+    Object.defineProperty(input, 'files', { value: [new win.File([bigExport(700)], 'automation-rules.json', { type: 'application/json' })], configurable: true });
+    await act(() => { input.dispatchEvent(new win.Event('change', { bubbles: true })); });
+    const importBtn = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.textContent ?? '').startsWith('Import'));
+    await waitFor(() => importBtn()?.textContent === 'Import 2100 references', 'the parsed summary', 15000);
+    await act(() => importBtn()?.click());
+    await waitFor(() => (el.textContent ?? '').includes('Imported 2100 references'), 'the import', 15000);
+    expect(thrown).toBe(1);
+    expect(el.textContent).not.toContain('The import failed');
+    expect(el.textContent).not.toContain('Nothing from this file was imported');
+    const stored = (b: FixtureBackend) => b.snapshot.automation;
+    expect(stored(base.backend)?.ruleCount).toBe(700);
+    expect(stored(base.backend)?.refs).toHaveLength(2100);
+    await waitFor(() => (el.textContent ?? '').includes('700 rules'), 'the Current import card');
+  }, 30000);
+});
+
+describe.skipIf(!HAS_JSDOM)('field schemes no listed project uses: the Field page and the Fields list never say "in no field scheme" for a field such a scheme holds', () => {
+  /** Customer impact moved out of every scheme a project uses, into a scheme whose projects were deleted. */
+  const onlyInIdleScheme = (extra?: (s: Snapshot) => void) => (b: FixtureBackend) => {
+    for (const s of b.snapshot.fieldSchemes) s.fieldIds = s.fieldIds.filter((f) => f !== FX_FIELD.customerImpact);
+    b.snapshot.fieldSchemeItems = b.snapshot.fieldSchemeItems.filter((i) => i.fieldId !== FX_FIELD.customerImpact);
+    b.snapshot.fieldSchemes.push({ id: '2', name: 'Service desk lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [FX_FIELD.customerImpact], reportedFieldsCount: 31 });
+    extra?.(b.snapshot);
+  };
+  const reachCell = (m: Mounted, name: string) => {
+    const row = [...m.el.querySelectorAll('tbody tr')].find((tr) => (tr.querySelector('td')?.textContent ?? '').includes(name));
+    return [...(row?.querySelectorAll('td') ?? [])].map((td) => td.textContent ?? '').find((t) => t.startsWith('No projects') || /project/.test(t)) ?? '';
+  };
+
+  it('a field only in a scheme no project uses: the lede names the scheme, the scheme chips say why they are off, and the Fields list says the same', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.customerImpact, backend: onlyInIdleScheme() });
+    await waitFor(() => /field scheme/.test(lede(m)), 'the field options', 15000);
+    expect(lede(m)).toContain('only in field scheme “Service desk lab field scheme”, which no project uses, so available in no project');
+    expect(lede(m)).not.toContain('in no field scheme');
+    await waitFor(() => chips(m.el).length > 0 && !(m.el.textContent ?? '').includes('Reading which changes apply'), 'the chips', 15000);
+    const remove = chips(m.el).find((b) => (b.textContent ?? '').startsWith('Remove from field scheme'));
+    if (remove) {
+      expect(remove.disabled).toBe(true);
+      expect(remove.title).toBe('Only a field scheme that no project uses holds this field.');
+    }
+    expect(m.el.textContent).not.toContain('No field scheme holds this field.');
+
+    const list = await mountPage('fields', { backend: onlyInIdleScheme() });
+    await waitFor(() => reachCell(list, 'Customer impact') !== '' && !reachCell(list, 'Customer impact').includes('…'), 'the Fields list', 15000);
+    expect(reachCell(list, 'Customer impact')).toBe('No projects (only in field schemes no project uses)');
+  }, 60000);
+
+  it('a scheme only a project the app cannot see uses: "available in no project the app can see", never "in no field scheme"', async () => {
+    const { unseenProjectWarning } = await import('../../src/crawl/field-schemes');
+    const unseen = onlyInIdleScheme((s) => {
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+    });
+    const m = await mountPage('field', { fieldId: FX_FIELD.customerImpact, backend: unseen });
+    await waitFor(() => /field scheme/.test(lede(m)), 'the field options', 15000);
+    expect(lede(m)).toContain('only in field scheme “Service desk lab field scheme”, which a project the app cannot see uses, so available in no project the app can see');
+    const list = await mountPage('fields', { backend: unseen });
+    await waitFor(() => reachCell(list, 'Customer impact') !== '' && !reachCell(list, 'Customer impact').includes('…'), 'the Fields list', 15000);
+    expect(reachCell(list, 'Customer impact')).toBe('No projects the app can see (in a field scheme a project the app cannot see uses)');
+  }, 60000);
+
+  /** The "Field schemes" row of the "In the snapshot" card. */
+  const schemesRow = (m: Mounted) => {
+    const card = [...m.el.querySelectorAll('.card')].find((c) => (c.textContent ?? '').startsWith('In the snapshot'));
+    const dt = [...(card?.querySelectorAll('dt') ?? [])].find((d) => d.textContent === 'Field schemes');
+    return dt?.nextElementSibling?.textContent ?? '';
+  };
+
+  it('the "In the snapshot" card lists a scheme no listed project uses with how it is used, never "none holds it" (none, unseen and maybeUnseen)', async () => {
+    const { unseenProjectWarning } = await import('../../src/crawl/field-schemes');
+    const none = await mountPage('field', { fieldId: FX_FIELD.customerImpact, backend: onlyInIdleScheme() });
+    await waitFor(() => schemesRow(none) !== '', 'the Field schemes row', 15000);
+    expect(schemesRow(none)).toBe('Service desk lab field scheme (used by no project)');
+    expect(schemesRow(none)).not.toContain('none holds it');
+
+    const unseen = await mountPage('field', {
+      fieldId: FX_FIELD.customerImpact,
+      backend: onlyInIdleScheme((s) => {
+        s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+      }),
+    });
+    await waitFor(() => schemesRow(unseen) !== '', 'the Field schemes row', 15000);
+    expect(schemesRow(unseen)).toBe('Service desk lab field scheme (used by a project the app cannot see)');
+
+    const maybe = await mountPage('field', {
+      fieldId: FX_FIELD.customerImpact,
+      backend: onlyInIdleScheme((s) => {
+        s.fieldSchemes.push({ id: '3', name: 'Old lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [], reportedFieldsCount: 0 });
+        s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+        s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '3', name: 'Old lab field scheme' }, '10099', 'LAB'));
+      }),
+    });
+    await waitFor(() => schemesRow(maybe) !== '', 'the Field schemes row', 15000);
+    expect(schemesRow(maybe)).toBe('Service desk lab field scheme (a project the app cannot see may use it)');
+  }, 60000);
+
+  it('the card lists an idle scheme after the schemes a listed project uses, and says "none holds it" only when no scheme holds the field', async () => {
+    const alsoIdle = (b: FixtureBackend) => {
+      b.snapshot.fieldSchemes.push({ id: '2', name: 'Service desk lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [FX_FIELD.customerImpact], reportedFieldsCount: 31 });
+    };
+    const m = await mountPage('field', { fieldId: FX_FIELD.customerImpact, backend: alsoIdle });
+    await waitFor(() => schemesRow(m) !== '', 'the Field schemes row', 15000);
+    expect(schemesRow(m)).toContain('Service desk lab field scheme (used by no project)');
+    expect(schemesRow(m).indexOf('Service desk lab field scheme')).toBeGreaterThan(0);
+
+    const inNone = await mountPage('field', {
+      fieldId: FX_FIELD.customerImpact,
+      backend: (b: FixtureBackend) => {
+        for (const s of b.snapshot.fieldSchemes) s.fieldIds = s.fieldIds.filter((f) => f !== FX_FIELD.customerImpact);
+        b.snapshot.fieldSchemeItems = b.snapshot.fieldSchemeItems.filter((i) => i.fieldId !== FX_FIELD.customerImpact);
+      },
+    });
+    await waitFor(() => schemesRow(inNone) !== '', 'the Field schemes row', 15000);
+    expect(schemesRow(inNone)).toBe('none holds it');
+  }, 60000);
+});
+
+describe.skipIf(!HAS_JSDOM)('Field page: a field.impact answer packed to stay under Forge\'s 5 MB limit', () => {
+  const tiles = (m: Mounted) =>
+    Object.fromEntries([...m.el.querySelectorAll('.total')].map((t) => [t.querySelectorAll('span')[1]?.textContent ?? '', Number(t.querySelector('.total__n')?.textContent ?? 'NaN')]));
+  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
+
+  /** 30 more projects on the APPS field scheme, so Severity's rows list 32 keys (a list worth sending once). */
+  const withProjects = (snap: Snapshot): Snapshot => {
+    const scheme = snap.fieldSchemes.find((x) => x.id === FX_SCHEME.apps);
+    if (!scheme) throw new Error('no APPS scheme');
+    for (let i = 0; i < 30; i++) {
+      const id = String(30000 + i);
+      snap.projects.push({ id, key: `APP${String(i).padStart(3, '0')}`, name: `App ${i}`, typeKey: 'software', simplified: false } as (typeof snap.projects)[number]);
+      snap.projectWorkTypes.push({ projectId: id, workTypeIds: ['10012', '10013'] });
+      scheme.projectIds.push(id);
+    }
+    return snap;
+  };
+  const bigReport = () => impactOf(withProjects(fixtureSnapshot()), FX_FIELD.severity, { kind: 'delete' });
+
+  async function mountWithBudget(budget: (report: ReturnType<typeof impactOf>) => number) {
+    const { packImpactReport } = await import('../../src/resolver-deps');
+    return mountPage('field', {
+      fieldId: FX_FIELD.severity,
+      backend: (b) => {
+        withProjects(b.snapshot);
+      },
+      answer: (method, payload) => {
+        if (method !== 'field.impact') return undefined;
+        const report = impactOf(withProjects(fixtureSnapshot()), FX_FIELD.severity, (payload as { change: ChangeSpec }).change);
+        return { ok: true, value: packImpactReport(report, budget(report)) } as Answer<never>;
+      },
+    });
+  }
+
+  it('shared project key lists: every row shows its own keys, and no notice', async () => {
+    const { packImpactReport } = await import('../../src/resolver-deps');
+    const report = bigReport();
+    const packed = packImpactReport(report, bytes(report) - 1);
+    expect(packed.projectKeyLists?.length).toBeGreaterThan(0);
+    expect(packed.trimmed).toBeUndefined();
+    const m = await mountWithBudget((r) => bytes(r) - 1);
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    // the cells show the first keys and "and N more projects", every key in the title: the keys came back from the shared list
+    const titles = [...m.el.querySelectorAll<HTMLElement>('.table--impact tbody [title]')].map((c) => c.title).filter((t) => t.includes('APP029'));
+    expect(titles.length).toBeGreaterThan(0);
+    expect(titles[0]?.split(', ')).toContain('APPS');
+    expect(m.el.textContent).not.toContain('too large to send');
+    expect(tiles(m)['Breaks']).toBe(report.totals.BREAKS);
+  }, 30000);
+
+  it('rows left out: the notice says how many by effect, and the counts still include them', async () => {
+    const { packImpactReport, unpackImpactReport } = await import('../../src/resolver-deps');
+    const { reportTiles } = await import('../../ui/src/format');
+    const budgetOf = (r: ReturnType<typeof impactOf>) => bytes(packImpactReport(r, bytes(r) - 1)) - 1500;
+    const report = bigReport();
+    const cut = unpackImpactReport(packImpactReport(report, budgetOf(report)));
+    const leftOut = cut.trimmed?.leftOut;
+    expect(leftOut).toBeDefined();
+    const m = await mountWithBudget(budgetOf);
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    expect(m.el.textContent).toContain('This report is too large to send to the page at once (Forge allows 5 MB per answer)');
+    const whole = reportTiles(report).counts;
+    expect(tiles(m)).toMatchObject({ Breaks: whole.BREAKS, 'May change': whole.MAY_CHANGE, Cosmetic: whole.COSMETIC, Unaffected: whole.NONE });
+    const rows = m.el.querySelectorAll('.table--impact tbody tr.impact-row, .table--impact tbody > tr').length;
+    expect(rows).toBeGreaterThan(0);
+  }, 30000);
 });

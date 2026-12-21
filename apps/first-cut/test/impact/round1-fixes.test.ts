@@ -93,9 +93,10 @@ describe('portal wording', () => {
 describe('narrowContext keeping no project', () => {
   it('uses the keep-none verdict for its JQL item', () => {
     const r = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [] });
+    // filter 10600 is `project = ITS AND ...`: its row names only ITS of the dropped projects
     const jql = items(r, 'jql')[0];
     expect(jql).toMatchObject({ effect: NARROW_JQL_KEEP_NONE_VERDICT.effect, rule: NARROW_JQL_KEEP_NONE_VERDICT.rule });
-    expect(jql?.consequence).toBe(NARROW_JQL_KEEP_NONE_VERDICT.consequence('APPS, ITS, PAPI, PDASH', 'Severity'));
+    expect(jql?.consequence).toBe(NARROW_JQL_KEEP_NONE_VERDICT.consequence('ITS', 'Severity'));
   });
 });
 
@@ -108,7 +109,8 @@ describe('open verdicts are read from verdicts.ts', () => {
 
     const narrow = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.APPS, P.PAPI, P.PDASH] });
     expect(items(narrow, 'workflows').map((i) => i.effect)).toEqual([NARROW_VALIDATOR_VERDICTS.off.effect, NARROW_VALIDATOR_VERDICTS.unknown.effect]);
-    expect(items(impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.ITS] }), 'jql')[0]?.consequence).toBe(NARROW_JQL_VERDICT.consequence('APPS, PAPI, PDASH', 'Severity'));
+    // filter 10601 is `project in (ITS, APPS) AND ...`: of the dropped projects it covers only APPS
+    expect(items(impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.ITS] }), 'jql')[1]?.consequence).toBe(NARROW_JQL_VERDICT.consequence('APPS', 'Severity'));
 
     const rename = impactOf(quillbrookSnapshot(), F.severity, { kind: 'rename', newName: 'X' });
     expect(items(rename, 'jql')[0]).toMatchObject({ effect: RENAME_JQL_BY_NAME_VERDICT.effect, rule: RENAME_JQL_BY_NAME_VERDICT.rule });

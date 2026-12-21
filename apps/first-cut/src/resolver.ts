@@ -14,7 +14,13 @@
 // import's summary (coverageFromStatus), not the whole snapshot, to spare Forge's per-installation KVS read quota
 // (4000 read units a minute, one unit per 10 KB read). fields.list, field.options and the "Make required" count read
 // only the arrays their answer is built from (readSnapshotParts with FIELDS_LIST_PARTS, FIELD_OPTIONS_PARTS,
-// REQUIRED_COUNT_PARTS); field.impact reads the whole snapshot, since every change kind can reach any array.
+// REQUIRED_COUNT_PARTS); field.impact reads the whole snapshot, since every change kind can reach any array. An
+// automation export sent in parts is staged part by part and stored once, at its last part (importAutomationPart), so a
+// part's storage cost follows its own size, not the size of everything imported before it.
+//
+// The app stores no field description (an admin's free text can name a person): field.options reads the field's
+// description live from Jira (readLiveFieldDescription) and answers it as `liveDescription`; it is never written to KVS
+// or a log, and a failed read leaves it out and changes nothing else in the answer.
 //
 // No @forge platform import here: `buildResolverDefinitions(deps)` takes the seams, and src/index.ts passes the Forge
 // adapters. @forge/resolver itself is a plain dispatcher (no platform calls), so it runs in tests as it does in Forge.
@@ -29,8 +35,8 @@ import type { KvsLike } from './store/kvs';
 import { StoredValueIncompleteError } from './store/snapshot-store';
 import type { ArrayKey, SnapshotStore } from './store/snapshot-store';
 import {
-  ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, coverageOf, emptyValuesJql, fieldIdOf, jiraAdminCheck, jqlCheckErrorsOf, makeRunId, mergeAutomationImportPart,
-  parseAutomationImport, parseChange, parseValueCountPayload, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote, withWorkTypesByScheme,
+  ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, idleSchemeUseByField, importAutomationPart, jiraAdminCheck, jqlCheckErrorsOf, makeRunId,
+  packImpactReport, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote, withWorkTypesByScheme,
 } from './resolver-deps';
 import type { AdminCheck, FieldOptionsAnswer } from './resolver-deps';
 
@@ -40,6 +46,9 @@ export {
   BAD_REQUEST,
   ERROR_MESSAGES,
   FORBIDDEN,
+  IMPORT_PARTS_MISSING,
+  IMPORT_STAGING_KEY,
+  importAutomationPart,
   jiraAdminCheck,
   FIELD_CONFIGURATIONS_REFUSAL,
   FIELD_NAME_MAX,
@@ -60,6 +69,7 @@ export {
   nameLengthRefusal,
   parseChange,
   parseValueCountPayload,
+  readLiveFieldDescription,
   renameRefusal,
   schemeChangeRefusal,
   schemeLacksFieldForRemoveRefusal,
@@ -101,6 +111,12 @@ export interface ResolverDeps {
    * answer without reading the whole snapshot. Left out (or undefined), snapshot.coverage reads the whole snapshot.
    */
   automationSummary?: () => Promise<AutomationSummary | null | undefined>;
+  /**
+   * Where the parts of an automation import sent in several calls wait for the last one (src/resolver-deps.ts
+   * importAutomationPart, under ct:auto:import:staging): the KVS. Left out (the local runner), each part is merged into
+   * the stored import as it arrives, which reads and rewrites the whole import on every part.
+   */
+  importStaging?: KvsLike;
 }
 
 /** What snapshot.coverage reads of the automation import. */
@@ -308,7 +324,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
     'fields.list': async () => {
       const snap = await readSnapshotParts(FIELDS_LIST_PARTS, { automation: true });
       const fields: FieldSummary[] = fieldSummaries(snap);
-      return { asOf: snap.asOf, fields };
+      return { asOf: snap.asOf, fields, idleSchemeUse: idleSchemeUseByField(snap) };
     },
 
     'field.impact': async (payload) => {
@@ -317,14 +333,16 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       const change = parseChange((payload as Record<string, unknown>)['change']);
       const snap = await snapshotOrThrow();
       checkChangeAgainst(snap, change, fieldId);
-      return impactOf(snap, fieldId, change);
+      // Forge refuses an invoke answer over 5 MB: a report over the budget shares its project key lists, then leaves rows out
+      return packImpactReport(impactOf(snap, fieldId, change));
     },
 
     'field.options': async (payload) => {
       const fieldId = fieldIdOf(payload);
-      const snap = await readSnapshotParts(FIELD_OPTIONS_PARTS, { automation: false });
+      // the description is read from Jira while the snapshot's arrays are read from KVS; it never fails the answer
+      const [snap, liveDescription] = await Promise.all([readSnapshotParts(FIELD_OPTIONS_PARTS, { automation: false }), readLiveFieldDescription(jiraFetch, fieldId)]);
       const answer: FieldOptionsAnswer = withWorkTypesByScheme(snap, fieldOptions(snap, fieldId), fieldId);
-      return answer;
+      return liveDescription === undefined ? answer : { ...answer, liveDescription };
     },
 
     'field.valueCount': async (payload) => {
@@ -378,16 +396,17 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       };
     },
 
-    'automation.import': async (payload) => {
+    'automation.import': async (payload) =>
       // a split export is imported file by file: each file adds its rules, replacing a rule already imported; the parts
-      // of one file sent in several calls are one import (mergeAutomationImportPart)
-      const next = parseAutomationImport(payload);
-      const merged = mergeAutomationImportPart(await store.getAutomation(), next, deps.now().toISOString());
-      await store.setAutomation(merged.stored);
-      return { importedAt: merged.importedAt, refCount: next.refs.length };
-    },
+      // of one file sent in several calls are one import, staged and stored at the last part (importAutomationPart)
+      importAutomationPart(
+        { getAutomation: () => store.getAutomation(), setAutomation: (v) => store.setAutomation(v), ...(deps.importStaging ? { staging: deps.importStaging } : {}), now: () => deps.now().toISOString() },
+        payload,
+      ),
 
     'automation.clear': async () => {
+      // an import still being sent in parts goes too: its next part is then refused, never stored on its own
+      if (deps.importStaging) await clearImportStaging(deps.importStaging);
       await store.setAutomation(null);
       return { cleared: true };
     },

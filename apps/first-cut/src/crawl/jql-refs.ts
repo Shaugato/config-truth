@@ -16,6 +16,8 @@ export interface JqlNamedField {
   id: string;
   name: string;
   clauseNames: readonly string[];
+  /** a custom field's JQL searcher (field/search searcherKey); null or absent: none known (see displayNameClauses) */
+  searcherKey?: string | null;
 }
 
 export interface JqlRefFound {
@@ -264,6 +266,8 @@ export function jqlClauseNames(tok: Token): string[] {
 interface NameIndex {
   /** lower-cased name -> custom field ids that answer to it */
   custom: Map<string, string[]>;
+  /** the custom fields indexed under their display name because Jira gave the app no clause names (displayNameClauses) */
+  byDisplayName: Set<string>;
   /** lower-cased JQL clause names of system fields (`project`, `status`, ...): Jira always reads these as the system field */
   systemClauses: Set<string>;
   /** lower-cased display names of system fields that are not also clause names (`Fix versions`, ...) */
@@ -281,25 +285,115 @@ const norm = (n: string) => n.trim().toLowerCase();
  */
 const written = (n: string) => n.toLowerCase();
 
+/** A name that is a cf[N] or customfield_N spelling (matched by id, never indexed as a name). */
+const isIdShaped = (key: string) => /^cf\s*\[/.test(key) || /^customfield_\d+$/.test(key);
+
+/**
+ * The custom fields JQL is expected to name by their display name although the snapshot holds no clause names for
+ * them: field id -> the display name, trimmed and lower-cased. GET /rest/api/3/field (where clause names come from)
+ * lists a field only when it is used in a project the caller can browse (Jira's OpenAPI text for that call), so a field
+ * used only in projects where the app lacks Browse Projects comes with no clause names, while a user who can browse
+ * those projects can still write `"Release train" = Q1` in a saved filter the app reads. Such a field still has a JQL
+ * searcher in field/search. A field that GET /field lists with no clause names has none (read-only probe on the test
+ * site, 21 Dec 2026: Responders, Status pages and Work item created forms are listed with clauseNames [] and searcherKey
+ * null, and strict jql/parse answers "Field 'Responders' does not exist ..."), so a field with no searcher is left out.
+ * So is a field whose display name a system field (its clause or display name), `project`, a saved-filter clause or
+ * another custom field's clause name answers to, or that is one of JQL's own clauses GET /field does not list
+ * (JQL_OWN_CLAUSES: `text`, `watcher`, `voter`, ...): Jira reads that name as the other one (the same exclusions as
+ * jql-redact.ts jqlUserFieldsOf, which also matches a user field by display name). The display name is the name Jira
+ * gives a searchable custom field as a clause name; its `<name>[<type>]` alias is matched through the bracketed-key
+ * rule (jqlClauseNames), and cf[N] / customfield_N are matched by id as for every field.
+ */
+export function displayNameClauses(fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): Map<string, string> {
+  const taken = new Set<string>(['project', ...FILTER_CLAUSES]);
+  for (const f of systemFields) for (const n of [f.name, ...f.clauseNames]) taken.add(norm(n));
+  for (const f of fields) for (const n of f.clauseNames) taken.add(norm(n));
+  const out = new Map<string, string>();
+  for (const f of fields) {
+    if (f.clauseNames.length > 0 || typeof f.searcherKey !== 'string' || f.searcherKey.trim() === '') continue;
+    const key = norm(f.name);
+    if (key === '' || isIdShaped(key) || taken.has(key) || isJqlOwnClause(key)) continue;
+    out.set(f.id, key);
+  }
+  return out;
+}
+
+/**
+ * JQL's own clause names that GET /rest/api/3/field gives as no field's name or clause name, lower-cased. Jira reads
+ * such a name as its own clause (text search, watcher, voter, issue links, worklogs, entity properties, ...), so a
+ * custom field whose display name is one of them is never matched by that name (displayNameClauses, and
+ * jql-redact.ts jqlUserFieldsOf). Read-only probe on the test site, 21 Dec 2026: GET /rest/api/3/jql/autocompletedata
+ * lists 211 clauses, 98 of them not in GET /field; these are those 98 less the four saved-filter clauses
+ * (FILTER_CLAUSES), the `agentSessions[...]` and `development[...]` keyed forms (their base names are listed custom
+ * fields' clause names), one custom field GET /field leaves out, and the eight entity property clauses
+ * (`issue.property`, `watcher.property`, ...), which isJqlOwnClause matches as any name ending in `.property`. Strict
+ * jql/parse accepts each as a clause. The issue link clauses (`issueBlocks`, `workItemIsCausedBy`, ...) are those of
+ * Jira's default link types.
+ */
+export const JQL_OWN_CLAUSES: ReadonlySet<string> = new Set(
+  [
+    'text', 'textFields', 'watcher', 'voter', 'worklogAuthor', 'worklogComment', 'worklogDate',
+    'issueLinkType', 'workItemLinkType', 'linkedIssue', 'linkedWorkItem',
+    'issueBlocks', 'issueIsBlockedBy', 'issueCauses', 'issueIsCausedBy', 'issueClones', 'issueIsClonedBy',
+    'issueDuplicates', 'issueIsDuplicatedBy', 'issueRelatesTo',
+    'workItemBlocks', 'workItemIsBlockedBy', 'workItemCauses', 'workItemIsCausedBy', 'workItemClones',
+    'workItemIsClonedBy', 'workItemDuplicates', 'workItemIsDuplicatedBy', 'workItemRelatesTo',
+    'parentProject', 'parentEpic', 'projectType', 'spaceType', 'hierarchyLevel', 'issueFormsVersion',
+    'atlasGoalKeys', 'atlasGoalStatuses', 'atlasProjectKey', 'atlasProjectStatus',
+    'buildName', 'buildState', 'deploymentEnvironmentName', 'deploymentEnvironmentType', 'deploymentName', 'deploymentState',
+    'flagDisabledRollout', 'flagEnabled', 'flagEnabledRollout', 'flagKey', 'flagName',
+    'codingLoopId', 'codingLoopState',
+    'journeyId', 'journeyParentOfTypeId', 'journeyTypeId', 'journeyTypeVersion', 'journeyWorkItemId',
+    'change-control-type', 'change-gating-type', 'channel-identifier', 'channel-name',
+    'request-channel-type', 'request-last-activity-time', 'sd-kb-shared',
+    'jsd-linked-incident-ids', 'jsm-new-issue', 'jsm-primary-incident-issue-id', 'jsm-system-incident-id',
+    'a4j-incident-creation-deduplication-alias',
+  ].map((n) => n.toLowerCase()),
+);
+
+/** Whether a lower-cased, trimmed name is one of JQL's own clauses that GET /field does not list (JQL_OWN_CLAUSES). */
+export function isJqlOwnClause(key: string): boolean {
+  return JQL_OWN_CLAUSES.has(key) || key.endsWith('.property');
+}
+
+/** The note on a reference matched by display name (displayNameClauses). */
+export const BY_DISPLAY_NAME_NOTE =
+  'GET /rest/api/3/field gave the app no JQL names for this field (it lists only fields used in a project the app can browse), so it was matched by its display name';
+
 /**
  * A custom field is indexed under its JQL clause names (from GET /rest/api/3/field), which are exactly the names Jira's
  * JQL accepts for it; the display name from field/search can differ (customfield_10042 is "Project" there, but its
- * clause names are cf[10042] and Project[AtlassianProject]). A field with no clause names is not indexed at all: Jira
- * gives none to the fields JQL cannot search (on the test site Design, Vulnerability, Responders; strict jql/parse answers
- * "Field 'Design' does not exist ..."), so a name in JQL never refers to it.
+ * clause names are cf[10042] and Project[AtlassianProject]). A field with no clause names is indexed under its display
+ * name when displayNameClauses gives it one (a field GET /field leaves out for the app), and otherwise not at all: Jira
+ * gives no clause names to a listed field JQL cannot search (on the test site Responders, Status pages), so a name
+ * that only such a field has names nothing Jira can resolve. A field GET /field leaves out because no project uses it
+ * (on the test site Design, in no field scheme; strict jql/parse answers "Field 'Design' does not exist ...") is
+ * indexed by display name too: JQL that writes that name means no other field, as its cf[N] form, already a
+ * reference, means no other field, and both forms match the same (no issue for `is EMPTY` [P3]), so the field's own
+ * reports list both. The engine does not count that display name as a name the field answers to when it asks which
+ * field a name will mean after a rename (src/impact/jql-scope.ts jqlNamesOf, fieldsUnknownToJql): Jira does not know
+ * the field in JQL.
  */
 function indexNames(fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): NameIndex {
   const custom = new Map<string, string[]>();
   const ownClauses = new Map<string, Set<string>>();
+  const add = (key: string, id: string) => {
+    const ids = custom.get(key) ?? [];
+    if (!ids.includes(id)) ids.push(id);
+    custom.set(key, ids);
+  };
   for (const f of fields) {
     ownClauses.set(f.id, new Set(f.clauseNames.map(norm)));
     for (const n of f.clauseNames) {
       const key = norm(n);
-      if (key === '' || /^cf\s*\[/.test(key) || /^customfield_\d+$/.test(key)) continue;
-      const ids = custom.get(key) ?? [];
-      if (!ids.includes(f.id)) ids.push(f.id);
-      custom.set(key, ids);
+      if (key === '' || isIdShaped(key)) continue;
+      add(key, f.id);
     }
+  }
+  const byDisplayName = new Set<string>();
+  for (const [id, key] of displayNameClauses(fields, systemFields)) {
+    add(key, id);
+    byDisplayName.add(id);
   }
   const systemClauses = new Set<string>();
   const systemNames = new Set<string>();
@@ -308,7 +402,7 @@ function indexNames(fields: readonly JqlNamedField[], systemFields: readonly Jql
     const key = norm(f.name);
     if (key !== '' && !systemClauses.has(key)) systemNames.add(key);
   }
-  return { custom, systemClauses, systemNames, ownClauses };
+  return { custom, byDisplayName, systemClauses, systemNames, ownClauses };
 }
 
 /**
@@ -344,8 +438,11 @@ function refsOfName(text: string, quoted: boolean, idForm: boolean, asWritten: s
   if (!ids) return [];
   if (idx.systemNames.has(key)) ids = ids.filter((id) => idx.ownClauses.get(id)?.has(key) === true);
   if (ids.length === 0) return [];
-  const note = ids.length > 1 ? `the name belongs to ${ids.length} custom fields; Jira resolves which one the query means` : undefined;
-  return ids.map((fieldId) => (note ? { fieldId, form: 'NAME', asWritten, place, note } : { fieldId, form: 'NAME', asWritten, place }));
+  const shared = ids.length > 1 ? `the name belongs to ${ids.length} custom fields; Jira resolves which one the query means` : null;
+  return ids.map((fieldId) => {
+    const notes = [shared, idx.byDisplayName.has(fieldId) ? BY_DISPLAY_NAME_NOTE : null].filter((n): n is string => n !== null);
+    return notes.length > 0 ? { fieldId, form: 'NAME', asWritten, place, note: notes.join('; ') } : { fieldId, form: 'NAME', asWritten, place };
+  });
 }
 
 

@@ -6,12 +6,12 @@ import type {
 } from '../model/types';
 import type { Area, Effect, ImpactItem } from './types';
 import { linkFor } from './links';
-import { defaultSchemeItem, type ScreenChain, type SnapshotIndex } from './index';
+import { defaultSchemeItem, isAvailable, type ScreenChain, type SnapshotIndex } from './index';
 import { jqlCoverIds, jqlProjectScope } from './jql-scope';
 import { ruleKindWord, ruleTypeLabel } from './rule-words';
 import { isInheritedRef, viaFilters } from '../crawl/filter-inclusions';
 import { TRASHED_EMPTY_BOARD_NONE } from './verdicts';
-import { fit } from './summary';
+import { fit, keyList } from './summary';
 
 /** An ImpactItem before its verdict. */
 export type Subject = Pick<ImpactItem, 'objectKind' | 'objectId' | 'objectName' | 'projectKeys' | 'what' | 'link' | 'evidence'>;
@@ -99,27 +99,40 @@ export function hasOptions(field: FieldRec): boolean {
   return field.schemaType === 'array' && (field.schemaItems === 'option' || field.schemaItems === 'option-with-child');
 }
 
+/**
+ * Where a context applies. Jira lets a project sit in only one context of a field, so a global context covers only the
+ * live projects that no project-specific context of the same field maps; `ids` are the projects it covers (every
+ * recorded project for a global context, less those), `scope` says it in words ('every project', 'every project except
+ * PDASH, which has its own context', 'APPS, ITS', 'no project').
+ */
+export function contextReach(ix: SnapshotIndex, ctx: ContextRec, field: FieldRec): { ids: string[]; scope: string } {
+  if (!ctx.isGlobalContext) return { ids: distinct(ctx.projectIds), scope: listKeys(ix.projectKeys(ctx.projectIds)) };
+  const own = new Set(ix.contextsOf(field.id).filter((c) => c.id !== ctx.id && !c.isGlobalContext).flatMap((c) => c.projectIds).filter((p) => ix.projectsById.has(p)));
+  const ids = ix.snapshot.projects.map((p) => p.id).filter((p) => !own.has(p));
+  if (own.size === 0) return { ids, scope: 'every project' };
+  const keys = ix.projectKeys(own);
+  return { ids, scope: `every project except ${keyList(keys)}, which ${keys.length === 1 ? 'has its own context' : 'have their own contexts'}` };
+}
+
 export function contextSubject(ix: SnapshotIndex, ctx: ContextRec, field: FieldRec): Subject {
   const types = ctx.isAnyIssueType ? 'all issue types' : `${ctx.issueTypeIds.length} issue type${ctx.issueTypeIds.length === 1 ? '' : 's'}`;
   const evidence = `global=${ctx.isGlobalContext}; projects=${ctx.projectIds.join(',') || '-'}; issueTypes=${ctx.issueTypeIds.join(',') || 'any'}`;
   const link = linkFor({ kind: 'context', fieldId: field.id });
+  const { ids, scope } = contextReach(ix, ctx, field);
   if (ix.fieldModel === 'fieldSchemes') {
     // a context is where the options (for option fields) and the default-value setting are kept; the field schemes
     // decide where the field is available. The crawl does not read default values, so the row names the setting the
     // context holds, never a value (on the test site no seeded context has one)
     const available = new Set(ix.fieldProjectIds(field.id));
-    const reach = ctx.isGlobalContext ? [...available] : ctx.projectIds.filter((p) => available.has(p));
-    const scope = ctx.isGlobalContext ? 'every project' : listKeys(ix.projectKeys(ctx.projectIds));
+    const reach = ids.filter((p) => available.has(p));
     const holds = hasOptions(field) ? 'the options and default-value setting' : 'the default-value setting';
     return {
       objectKind: 'context', objectId: ctx.id, objectName: ctx.name, projectKeys: ix.projectKeys(reach), link, evidence,
       what: `Context ${q(ctx.name)} holds ${holds} of ${q(field.name)} for ${scope}, ${types} (field schemes decide where the field is available)`,
     };
   }
-  const keys = ctx.isGlobalContext ? ix.snapshot.projects.map((p) => p.key) : ix.projectKeys(ctx.projectIds);
-  const scope = ctx.isGlobalContext ? 'every project' : listKeys(keys);
   return {
-    objectKind: 'context', objectId: ctx.id, objectName: ctx.name, projectKeys: keys, link, evidence,
+    objectKind: 'context', objectId: ctx.id, objectName: ctx.name, projectKeys: ix.projectKeys(ids), link, evidence,
     what: `Context ${q(ctx.name)} applies ${q(field.name)} to ${scope}, ${types}`,
   };
 }
@@ -364,7 +377,7 @@ function dropKeys(text: string, keys: string, by: string): string {
  * (no condition, no project keys), tried after the row's summary and before the generic last resort, so a long summary
  * keeps saying what happens ("If a project uses this workflow, Reopen may leave issues without a required value").
  */
-export function ifWorkflowUsed(item: ImpactItem, ref: WorkflowRuleRef, keys: readonly string[], fieldName: string, why: UsageUnread, outcomes: readonly string[] = []): ImpactItem {
+export function ifWorkflowUsed(item: ImpactItem, ref: Pick<WorkflowRuleRef, 'workflowName' | 'transitionName'>, keys: readonly string[], fieldName: string, why: UsageUnread, outcomes: readonly string[] = []): ImpactItem {
   const list = keys.join(', ');
   const W = q(ref.workflowName);
   const effect: Effect = item.effect === 'BREAKS' ? 'MAY_CHANGE' : item.effect;
@@ -418,7 +431,7 @@ export function hiddenLabels(hidden: readonly HiddenProject[]): string {
  * same condition, or "(project not visible)". `outcomes`: shorter forms of the row's own outcome, as ifWorkflowUsed's.
  * `schemeName`: the field scheme the change is on (quoted), null for a change on no field scheme.
  */
-export function ifHiddenLive(item: ImpactItem, ref: WorkflowRuleRef, hidden: readonly HiddenProject[], fieldName: string, outcomes: readonly string[] = [], schemeName: string | null = null): ImpactItem {
+export function ifHiddenLive(item: ImpactItem, ref: Pick<WorkflowRuleRef, 'workflowName' | 'transitionName'>, hidden: readonly HiddenProject[], fieldName: string, outcomes: readonly string[] = [], schemeName: string | null = null): ImpactItem {
   const one = hidden.length === 1;
   const label = hiddenLabels(hidden);
   const W = q(ref.workflowName);
@@ -490,7 +503,7 @@ export function requestTypeSubject(rt: RequestTypeRec, field: FieldRec, ix?: Sna
   const required = rt.requiredFieldIds.includes(field.id);
   const hidden = !rt.portalFieldIds.includes(field.id) && rt.hiddenFieldIds.includes(field.id);
   const holds = rt.portalFieldIds.includes(field.id) || rt.hiddenFieldIds.includes(field.id);
-  const how = required ? 'as a required field' : hidden ? 'hidden, with a preset value' : 'as an optional field';
+  const how = required ? 'as a required field' : hidden ? 'as a hidden field with a preset value' : 'as an optional field';
   const portal = onPortal(rt);
   const form = portal ? 'its portal form' : 'its request form';
   // only the missing group was read; which channels (email, agents) use the form is not
@@ -522,18 +535,41 @@ function automationKeys(ix: SnapshotIndex, projectIds: readonly string[]): { key
   return { keys, linkKeys: projectIds.length === 1 ? keys : ix.projectKeys(projectIds) };
 }
 
-/** The note on a rule scoped to projects the fieldSchemes stage warned about: the app cannot see them. */
-function automationUnseenNote(ix: SnapshotIndex, projectIds: readonly string[]): string | null {
-  const unseen = distinct(projectIds).filter((p) => !ix.projectsById.has(p)).map((p) => ix.unseenProjectKey(p)).filter((k): k is string => k !== null);
-  return unseen.length === 0 ? null : `${andList([...unseen].sort())} ${unseen.length === 1 ? 'is a project' : 'are projects'} the app cannot see (see Not covered)`;
+/**
+ * The ids of a rule's scope that the app did not record and that may still be live (unrecordedProject 'unknown': a
+ * field-configuration site, or a fieldSchemes stage that did not finish or did not keep all its warnings, where nothing
+ * tells a deleted project from one the app cannot browse). A project the fieldSchemes stage warned about is left out:
+ * it has a key and its own note.
+ */
+function automationUnknownIds(ix: SnapshotIndex, projectIds: readonly string[]): string[] {
+  return distinct(projectIds).filter((p) => !ix.projectsById.has(p) && ix.unseenProjectKey(p) === null && unrecordedProject(ix, p) === 'unknown');
 }
 
 /**
- * A rule scoped to projects (not global) none of which is live: it runs in no live project. A project the fieldSchemes
- * stage warned about is not known to be dead (Jira lists it on a field scheme as not deleted), so it keeps the rule in.
+ * The note on a rule scoped to projects the app cannot see: those the fieldSchemes stage warned about, by key, and any
+ * other id that may be live (automationUnknownIds), as reachKeys says it for JQL.
+ */
+function automationUnseenNote(ix: SnapshotIndex, projectIds: readonly string[]): string | null {
+  const unseen = distinct(projectIds).filter((p) => !ix.projectsById.has(p)).map((p) => ix.unseenProjectKey(p)).filter((k): k is string => k !== null);
+  const unknown = automationUnknownIds(ix, projectIds);
+  // "also" only when the scope holds a project the row already names (recorded, or warned about with a key)
+  const alsoNamed = projectIds.some((p) => ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null);
+  const notes = [
+    ...(unseen.length === 0 ? [] : [`${andList([...unseen].sort())} ${unseen.length === 1 ? 'is a project' : 'are projects'} the app cannot see (see Not covered)`]),
+    ...(unknown.length === 0 ? [] : [`it is ${alsoNamed ? 'also ' : ''}scoped to ${unknown.length === 1 ? 'project' : 'projects'} ${andList(unknown)}, which the app cannot see`]),
+  ];
+  return notes.length === 0 ? null : notes.join('; ');
+}
+
+/**
+ * A rule scoped to projects (not global) none of which is live: it runs in no live project. Only ids known not to be
+ * live count (unrecordedProject 'notLive': a field-schemes snapshot whose fieldSchemes stage finished and kept all its
+ * warnings, which would have warned about a project a field scheme lists as not deleted). A project the fieldSchemes
+ * stage warned about, and an id nothing tells from a project the app cannot browse ('unknown'), keep the rule in
+ * (automationScopeUnseen gives the row then).
  */
 export function automationScopeNotLive(ix: SnapshotIndex, projectIds: readonly string[]): boolean {
-  return projectIds.length > 0 && !projectIds.some((p) => ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null);
+  return projectIds.length > 0 && projectIds.every((p) => !ix.projectsById.has(p) && ix.unseenProjectKey(p) === null && unrecordedProject(ix, p) === 'notLive');
 }
 
 /** The sentence and summary of a rule whose scope holds no live project (automationScopeNotLive): nothing changes. */
@@ -542,6 +578,39 @@ export function automationScopeNotLiveRow(projectIds: readonly string[]): { cons
     consequence: `Nothing changes: the rule is scoped only to ${projectIds.length === 1 ? 'project' : 'projects'} ${[...new Set(projectIds)].join(', ')}, none of them a live project, so it runs in no live project`,
     summary: "Not affected: no live project is in this rule's scope",
   };
+}
+
+/**
+ * The ids of a rule's scope when it is scoped (not global) to no project the app can see or was warned about, but to
+ * at least one id that may be live (automationUnknownIds); null otherwise. Its row is then said as holding if one of
+ * them is live (ifScopeLive).
+ */
+export function automationScopeUnseen(ix: SnapshotIndex, projectIds: readonly string[]): string[] | null {
+  if (projectIds.length === 0 || projectIds.some((p) => ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null)) return null;
+  const unknown = automationUnknownIds(ix, projectIds);
+  return unknown.length === 0 ? null : unknown;
+}
+
+/**
+ * An automation rule's row when its scope holds only projects the app cannot see that may be live (automationScopeUnseen),
+ * as ifHiddenLive does for workflows: `item` is the row the rule gets if they were live. The sentence opens "If project
+ * 10777 is live, " and closes with what is known of it; BREAKS becomes MAY_CHANGE (other effects stay); the summary
+ * carries the condition, or "(project not visible)"; the row names and counts no project. `outcomes`: shorter forms of
+ * the row's own summary, tried before the generic last resort.
+ */
+export function ifScopeLive(item: ImpactItem, ids: readonly string[], outcomes: readonly string[] = []): ImpactItem {
+  const one = ids.length === 1;
+  const label = `${one ? 'project' : 'projects'} ${andList([...ids])}`;
+  const cond = one ? `If ${label} is live` : `If any of ${label} is live`;
+  const effect: Effect = item.effect === 'BREAKS' ? 'MAY_CHANGE' : item.effect;
+  const consequence = `${cond}, ${lowerFirst(item.consequence)}; the rule is scoped only to ${label}, which the app cannot see: ${one ? 'it' : 'they'} may be deleted or archived, or the app may lack Browse permission there, so whether ${one ? 'it is' : 'they are'} live is not known`;
+  const summary = /^Not affected\b/.test(item.summary)
+    ? fit(item.summary, 'Not affected, whichever project the rule runs in')
+    : fit(...[item.summary, ...outcomes].map((o) => `${cond}, ${lowerFirst(o)}`), ...[item.summary, ...outcomes].map((o) => `${upperFirst(o)} (project not visible)`),
+      effect === 'NONE' ? 'Nothing stops working, whichever project the rule runs in'
+        : effect === 'COSMETIC' ? 'A visible change if a project the app cannot see is live'
+          : 'May change if a project the app cannot see is live');
+  return { ...item, effect, projectKeys: [], consequence, summary };
 }
 
 export function automationSubject(ix: SnapshotIndex, ref: AutomationRef, field: FieldRec): Subject {
@@ -854,21 +923,43 @@ function openCoverIds(ix: SnapshotIndex, board: BoardRec, field: FieldRec, quick
  */
 export function boardReachIds(ix: SnapshotIndex, board: BoardRec, field?: FieldRec, quickFilterId: string | null = null): string[] {
   const cover = field === undefined ? null : openCoverIds(ix, board, field, quickFilterId);
-  if (cover === null) return boardProjectIds(board);
-  return distinct([...(board.projectId !== null ? [board.projectId] : []), ...cover]);
+  // the board shows only what its filter, sub-filter and quick filter all match: a project one of them rules out
+  // (`project != X`) is not reached, even when the board is located there
+  const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
+  const quick = quickFilterId === null ? null : board.quickFilters.find((f) => f.id === quickFilterId)?.jql ?? null;
+  const excluded = excludedIds(ix, [filter?.jql, board.subFilterJql, quick]);
+  const ids = cover === null ? boardProjectIds(board) : distinct([...(board.projectId !== null ? [board.projectId] : []), ...cover]);
+  return ids.filter((p) => !excluded.has(p));
+}
+
+/**
+ * The project ids an AND-ed negated project clause of any of these AND-ed JQL texts rules out (`project != X`,
+ * `project not in (X)`, `NOT project = X`; jqlProjectScope): the texts together return no issue from them.
+ */
+function excludedIds(ix: SnapshotIndex, texts: readonly (string | null | undefined)[]): Set<string> {
+  const out = new Set<string>();
+  for (const t of texts) {
+    if (t === null || t === undefined || t.trim() === '') continue;
+    const scope = jqlProjectScope(ix, t);
+    if (scope.kind === 'any') for (const id of scope.excluded ?? []) out.add(id);
+  }
+  return out;
 }
 
 /**
  * The projects a filter reaches for one field: those of the boards built on it, the projects it is shared with, the
  * projects its project clause names, and, when it names no project, the projects it can return issues from
  * (jqlCoverIds). The same rule as boardReachIds, so a filter's reach never depends on whether a board is built on it.
+ * A project its where clause rules out (`project != X`) is never reached, not even through sharing or a board's
+ * location: the filter returns no issue from it.
  */
 export function filterProjectIds(ix: SnapshotIndex, filter: FilterRec, field?: FieldRec): string[] {
   const boards = ix.boardsByFilterId.get(filter.id) ?? [];
   const scope = jqlProjectScope(ix, filter.jql);
   const named = scope.kind === 'set' ? scope.ids : [];
   const open = field !== undefined && scope.kind === 'any' ? (jqlCoverIds(ix, filter.jql, field) ?? []) : [];
-  return distinct([...boards.flatMap((b) => boardReachIds(ix, b, field)), ...(filter.sharedProjectIds ?? []), ...named, ...open]);
+  const excluded = excludedIds(ix, [filter.jql]);
+  return distinct([...boards.flatMap((b) => boardReachIds(ix, b, field)), ...(filter.sharedProjectIds ?? []), ...named, ...open]).filter((p) => !excluded.has(p));
 }
 
 /**
@@ -891,7 +982,7 @@ export function reachKeys(ix: SnapshotIndex, ids: readonly string[]): { keys: st
   }
   const notes = [
     ...(unseen.length === 0 ? [] : [`${andList([...unseen].sort())} ${unseen.length === 1 ? 'is a project' : 'are projects'} the app cannot see (see Not covered)`]),
-    ...(unknown.length === 0 ? [] : [`it also reaches ${unknown.length === 1 ? 'project' : 'projects'} ${andList(unknown)}, which the app cannot see`]),
+    ...(unknown.length === 0 ? [] : [`it ${shown.length > 0 ? 'also ' : ''}reaches ${unknown.length === 1 ? 'project' : 'projects'} ${andList(unknown)}, which the app cannot see`]),
   ];
   return { keys: ix.projectKeys(shown), note: notes.length === 0 ? null : notes.join('; ') };
 }
@@ -912,13 +1003,24 @@ export const BOARD_OPEN_NOTE = `${BOARD_OPEN_LEAD}, so the board can show issues
 export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[]): string =>
   `${BOARD_OPEN_LEAD}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)`;
 
+/**
+ * Said after a narrowed note when the board's location is among the row's projects (boardReachIds keeps it) but not
+ * among those named as where the field is available: why the row names it.
+ */
+const locatedNote = (ix: SnapshotIndex, board: BoardRec, ids: readonly string[], named: readonly string[]): string => {
+  const loc = board.projectId;
+  if (loc === null || named.includes(loc) || !ids.includes(loc)) return '';
+  const key = ix.projectKey(loc);
+  return `; the board is located in ${key}, so the row names ${key} too`;
+};
+
 /** The note on a board whose filter names no project, for one field; null when its filter limits the projects. */
 function boardOpenNote(ix: SnapshotIndex, board: BoardRec, field?: FieldRec): string | null {
   if (openFilterOf(ix, board) === null) return null;
   const cover = field === undefined ? null : openCoverIds(ix, board, field);
   if (cover === null) return BOARD_OPEN_NOTE;
   const every = ix.snapshot.projects.every((p) => cover.includes(p.id));
-  return every ? BOARD_OPEN_NOTE : boardOpenNarrowNote(field!.name, ix.projectKeys(cover));
+  return every ? BOARD_OPEN_NOTE : `${boardOpenNarrowNote(field!.name, ix.projectKeys(cover))}${locatedNote(ix, board, boardReachIds(ix, board, field), cover)}`;
 }
 
 export function boardSubject(ix: SnapshotIndex, board: BoardRec, what: string, evidence: string | null, field?: FieldRec): Subject {
@@ -929,8 +1031,37 @@ export function boardSubject(ix: SnapshotIndex, board: BoardRec, what: string, e
     objectKind: 'board',
     objectId: board.id,
     objectName: board.name,
-    projectKeys: ids.length > 0 ? reach.keys : board.projectKey ? [board.projectKey] : [],
+    // a board whose location its own JQL rules out (boardReachIds) does not fall back to its location's key
+    projectKeys: ids.length > 0 || board.projectId !== null ? reach.keys : board.projectKey ? [board.projectKey] : [],
     what: withReachNote(note !== null ? `${what}; ${note}` : what, reach.note),
+    link: linkFor({ kind: 'board', boardId: board.id }),
+    evidence,
+  };
+}
+
+/**
+ * A board that uses the field for every issue it shows (it estimates or ranks with it): when its filter names no
+ * project, the crawl stores every project as the board's projects (src/crawl/boards.ts), but only issues in projects
+ * where the field is available (or may be: availabilityIn 'unknown') can hold a value in it. The row then names the
+ * board's location and those projects, and says so. Otherwise, or when the field is available in every project the
+ * board shows, boardSubject (without the field: the board's own project list).
+ */
+export function boardFieldUseSubject(ix: SnapshotIndex, board: BoardRec, what: string, evidence: string | null, field: FieldRec): Subject {
+  const base = boardReachIds(ix, board);
+  if (openFilterOf(ix, board) === null) return boardSubject(ix, board, what, evidence);
+  // a project the app did not record: whether the field is available there is not known, so it is kept
+  const held = base.filter((p) => !ix.projectsById.has(p) || isAvailable(ix.availabilityIn(field.id, p)) !== false);
+  if (held.length === base.length) return boardSubject(ix, board, what, evidence);
+  const ids = distinct([...(board.projectId !== null && base.includes(board.projectId) ? [board.projectId] : []), ...held]);
+  const reach = reachKeys(ix, ids);
+  const heldKeys = reachKeys(ix, held).keys;
+  const note = `${BOARD_OPEN_LEAD}, so the board can show issues from every project, but ${q(field.name)} is available only in ${heldKeys.length === 0 ? 'no project' : keyList(heldKeys)}${locatedNote(ix, board, ids, held)}`;
+  return {
+    objectKind: 'board',
+    objectId: board.id,
+    objectName: board.name,
+    projectKeys: ids.length > 0 || board.projectId !== null ? reach.keys : board.projectKey ? [board.projectKey] : [],
+    what: withReachNote(`${what}; ${note}`, reach.note),
     link: linkFor({ kind: 'board', boardId: board.id }),
     evidence,
   };
@@ -1018,7 +1149,8 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
       objectKind: 'quickFilter',
       objectId: `${board.id}/${source.subId ?? ''}`,
       objectName: `${name} (board ${q(board.name)})`,
-      projectKeys: ids.length > 0 ? reach.keys : board.projectKey ? [board.projectKey] : [],
+      // a board whose location its own JQL rules out (boardReachIds) does not fall back to its location's key
+    projectKeys: ids.length > 0 || board.projectId !== null ? reach.keys : board.projectKey ? [board.projectKey] : [],
       what: withReachNote(`Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`, reach.note),
       link: linkFor({ kind: 'board', boardId: board.id }),
       evidence: quick?.jql ?? first,

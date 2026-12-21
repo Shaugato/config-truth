@@ -308,7 +308,7 @@ describe('delete x a by-name clause under a NOT over a group follows three-value
 
   it('README records the NOT-group probe', () => {
     const readme = read('README.md');
-    expect(readme).toContain('- P3 NOT-group probe (read-only');
+    expect(readme).toContain('- P3 NOT-group probe (section P3c');
     expect(readme).toContain('an OR group under a NOT, such as `project = APPS AND NOT (Severity = "S1 Critical" OR priority = Highest)`');
     expect(readme).not.toContain('A NOT over a group holding such\n  a clause was not tried');
   });

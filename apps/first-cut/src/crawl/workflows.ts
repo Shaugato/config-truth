@@ -3,7 +3,8 @@
 // transitions,transitions.rules,statuses,schemes,projects (paged, 50 per page; classicPath); 401/403 skip the stage.
 // Every rule configuration (conditions, also nested conditionsTree, validators, post functions) goes through
 // rule-scan.ts. Writes `workflows`, `workflowSchemes`,
-// `workflowRuleRefs`. Cursor (newer API only): `<seq>:<id of the last workflow read>`; a resume searches again from the
+// `workflowRuleRefs`; every workflow record also carries the transitions that show a screen and whether its projects were
+// read (transition-screens.ts). Cursor (newer API only): `<seq>:<id of the last workflow read>`; a resume searches again from the
 // start, reads every workflow the store does not hold yet, and drops stored workflows (and their refs) no longer listed.
 import { JiraHttpError, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
@@ -12,6 +13,8 @@ import type { RuleLike } from './rule-scan';
 import type { StageContext, StageResult, StageRunner } from './stage';
 import { asArr, asObj, bool, fetchOpts, idStr, mergeByKey, seqCursor, skipReason, str } from './shared';
 import { crawlWorkflowsV2, searchWorkflowsV2 } from './workflows-v2';
+import { screensHoldingCustomFields } from './transition-screens';
+import type { TransitionScreenRec, WorkflowRecWithScreens } from './transition-screens';
 
 const PAGE = 50;
 const PATH = `/rest/api/3/workflow/search${query({ expand: 'transitions,transitions.rules,statuses,schemes,projects' })}`;
@@ -37,7 +40,7 @@ export function collectRules(node: unknown, out: RuleLike[] = []): RuleLike[] {
 export function parseWorkflow(
   raw: unknown,
   knownFieldIds: ReadonlySet<string>,
-): { workflow: WorkflowRec; schemes: WorkflowSchemeRec[]; refs: WorkflowRuleRef[] } | null {
+): { workflow: WorkflowRecWithScreens; schemes: WorkflowSchemeRec[]; refs: WorkflowRuleRef[] } | null {
   const o = asObj(raw);
   if (!o) return null;
   const idObj = asObj(o['id']);
@@ -63,6 +66,7 @@ export function parseWorkflow(
   }
 
   const refs: WorkflowRuleRef[] = [];
+  const transitionScreens: TransitionScreenRec[] = [];
   const transitions = asArr(o['transitions']);
   for (const t of transitions) {
     const to = asObj(t);
@@ -74,6 +78,7 @@ export function parseWorkflow(
     const screen = asObj(to['screen']);
     const hasScreen = screen !== null;
     const transitionScreenId = screen === null ? null : idStr(screen['id']);
+    if (hasScreen) transitionScreens.push({ transitionId, transitionName, toStatusName, screenId: transitionScreenId });
     const rules = asObj(to['rules']);
     if (!rules) continue;
     const kinds: [RuleKind, unknown[]][] = [
@@ -102,7 +107,8 @@ export function parseWorkflow(
   }
 
   return {
-    workflow: { id, name, isDefault: bool(o['isDefault']), schemeIds: schemes.map((s) => s.id), projectIds, transitionCount: transitions.length },
+    // expand=projects lists the workflow's projects with the search itself
+    workflow: { id, name, isDefault: bool(o['isDefault']), schemeIds: schemes.map((s) => s.id), projectIds, transitionCount: transitions.length, transitionScreens, projectsRead: true },
     schemes,
     refs,
   };
@@ -154,6 +160,23 @@ async function classicPath(ctx: StageContext, known: ReadonlySet<string>): Promi
   return { done: true, count: workflows.length };
 }
 
+/**
+ * The screens that hold a custom field, for deciding which workflows' projects to read (screensHoldingCustomFields):
+ * the screens stage's field uses, or 'unknown' when that stage did not finish or could not list some field's screens.
+ * The screens stage runs before this one but is not one of its needs: a failed screens stage must not skip workflows.
+ */
+async function holdingScreens(ctx: StageContext): Promise<ReadonlySet<string> | 'unknown'> {
+  const meta = ctx.stages?.screens;
+  if (meta !== undefined && meta.status !== 'done') return 'unknown';
+  let uses: { screenId: string }[];
+  try {
+    uses = await ctx.read('screenFieldUses');
+  } catch {
+    return 'unknown';
+  }
+  return screensHoldingCustomFields(uses, meta?.status, meta?.warnings);
+}
+
 export const workflowsStage: StageRunner = {
   stage: 'workflows',
   needs: ['fields'],
@@ -175,7 +198,7 @@ export const workflowsStage: StageRunner = {
     }));
     const previous = stored.filter((w) => listed.has(w.id));
     if (previous.length < stored.length) ctx.log(`workflows: ${stored.filter((w) => !listed.has(w.id)).map((w) => w.name).join(', ')} no longer listed since the checkpoint; dropped`);
-    const v2 = await crawlWorkflowsV2(ctx, search, known, new Set(previous.map((w) => w.id)), previous.flatMap((w) => w.schemeIds));
+    const v2 = await crawlWorkflowsV2(ctx, search, known, new Set(previous.map((w) => w.id)), previous.flatMap((w) => w.schemeIds), await holdingScreens(ctx));
     const workflows = mergeByKey(previous, v2.workflows, (w) => w.id);
     const redone = new Set(v2.workflows.map((w) => w.id));
     const kept = new Set(previous.map((w) => w.id));

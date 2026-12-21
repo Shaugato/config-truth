@@ -11,14 +11,16 @@
 // Saved-filter clauses (`filter = 10052`, `savedFilter in (...)`, ...) are followed once every filter is read (the
 // invocation that reads the last page): each filter also gets the rows of the filters it includes, transitively,
 // written `filter = 10052 -> Severity` (filter-inclusions.ts); a clause naming a filter that was not read is a warning.
+// A custom field GET /rest/api/3/field does not list for the app (used only in projects it cannot browse) is matched by
+// its display name (jql-refs.ts displayNameClauses); the rows so matched are logged.
 import { query } from '../jira/fetch';
 import type { FilterRec, JqlFieldRef } from '../model/types';
 import { inheritedFilterRefs, isInheritedRef } from './filter-inclusions';
-import { findJqlFieldRefs } from './jql-refs';
+import { displayNameClauses, findJqlFieldRefs } from './jql-refs';
 import { NO_USER_FIELDS, jqlUserFieldsOf, redactJqlUsers } from './jql-redact';
 import type { JqlUserFields } from './jql-redact';
 import type { JqlNamedField } from './jql-refs';
-import type { StageRunner } from './stage';
+import type { StageContext, StageRunner } from './stage';
 import { asArr, asObj, idStr, mergeByKey, num, pageFromCursor, seqCursor, str } from './shared';
 
 const PAGE = 100;
@@ -86,6 +88,21 @@ function refsOfFilter(f: FilterRec, fields: readonly JqlNamedField[], systemFiel
   }));
 }
 
+/**
+ * Logs the by-name rows that rest on a field's display name because GET /rest/api/3/field gave the app no clause names
+ * for it (displayNameClauses): which fields, and how many rows.
+ */
+export function logDisplayNameRefs(ctx: Pick<StageContext, 'log'>, stage: string, refs: readonly JqlFieldRef[], fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): void {
+  const byName = displayNameClauses(fields, systemFields);
+  if (byName.size === 0) return;
+  const counts = new Map<string, number>();
+  for (const r of refs) if (r.form === 'NAME' && byName.has(r.fieldId)) counts.set(r.fieldId, (counts.get(r.fieldId) ?? 0) + 1);
+  if (counts.size === 0) return;
+  const names = new Map(fields.map((f) => [f.id, f.name]));
+  const list = [...counts].map(([id, n]) => `${names.get(id) ?? id} (${id}): ${n}`).join(', ');
+  ctx.log(`${stage}: JQL names fields that GET /rest/api/3/field does not list for the app, matched by display name: ${list}`);
+}
+
 export const filtersStage: StageRunner = {
   stage: 'filters',
   needs: ['fields'],
@@ -124,7 +141,9 @@ export const filtersStage: StageRunner = {
     const filters = mergeByKey(existing, added, (f) => f.id);
     // inherited rows are recomputed from the direct ones once every filter is read
     const kept = existingRefs.filter((r) => !isInheritedRef(r) && (r.sourceKind !== 'filter' || !seen.has(r.sourceId)));
-    const direct = [...kept, ...added.flatMap((f) => refsOfFilter(f, fields, systemFields))];
+    const fresh = added.flatMap((f) => refsOfFilter(f, fields, systemFields));
+    logDisplayNameRefs(ctx, 'filters', fresh, fields, systemFields);
+    const direct = [...kept, ...fresh];
     const inherited = page.nextStartAt === null ? inheritedFilterRefs(filters, direct, { warn: (t) => ctx.warn(t), log: (t) => ctx.log(t) }) : [];
     await ctx.write('filters', filters);
     await ctx.write('jqlFieldRefs', [...direct, ...inherited]);

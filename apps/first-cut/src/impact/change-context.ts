@@ -2,16 +2,16 @@
 // field-schemes site contexts no longer limit projects (docs/field-schemes.md 3.d), and the resolver refuses the change.
 import type { FieldRec, WorkflowRuleRef } from '../model/types';
 import { FIELD_SCHEMES_REFUSAL } from './field-model';
-import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, named } from './summary';
+import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, keyList, named } from './summary';
 import type { SnapshotIndex } from './index';
 import {
-  automationRuleSubject, automationRules, boardProjectIds, boardSubject, componentWords, contextSubject, isEditOrCreateAction,
+  automationRuleSubject, automationRules, boardProjectIds, boardSubject, componentWords, contextReach, contextSubject, isEditOrCreateAction,
   issuesSubject, q, requestTypeSubject, ruleRefSubject, verdict, ifWorkflowUsed, ruleHitOf,
 } from './dependents';
 import { jqlTextItems } from './change-screen';
 import { requiresField } from './rule-words';
 import type { ImpactItem } from './types';
-import { NARROW_JQL_KEEP_NONE_VERDICT, NARROW_JQL_VERDICT, NARROW_VALIDATOR_VERDICTS, RULE_NOT_RUN } from './verdicts';
+import { FORM_LOSES_FIELD_VERDICT, formHoldOf, JQL_OUTSIDE_CHANGE, NARROW_JQL_KEEP_NONE_VERDICT, NARROW_JQL_VERDICT, NARROW_VALIDATOR_VERDICTS, RULE_NOT_RUN } from './verdicts';
 
 /**
  * Short forms of a rule row's outcome, for ifWorkflowUsed when the row's own summary does not fit with its condition
@@ -63,9 +63,9 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
   const lostKeys = ix.projectKeys(lost);
 
   for (const ctx of ix.contextsOf(field.id)) {
-    const scope = ctx.isGlobalContext ? 'every project' : ix.projectKeys(ctx.projectIds).join(', ') || 'no project';
+    const scope = contextReach(ix, ctx, field).scope;
     items.push(verdict('contexts', 'COSMETIC', 'F-10', contextSubject(ix, ctx, field),
-      `The context covers ${scope} today; after the change the field is available only in ${ix.projectKeys(keepProjectIds).join(', ') || 'no project'}`,
+      `Today the context covers ${scope}; after the change the field is available only in ${keyList(ix.projectKeys(keepProjectIds)) || 'no project'}`,
       keepProjectIds.length === 0 ? 'The field is then available in no project'
         : fit(`The field is then available only in ${ix.projectKeys(keepProjectIds).join(', ')}`, 'The field is then available only in the projects kept')));
   }
@@ -80,8 +80,10 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
 
   for (const rt of ix.requestTypesOf(field.id)) {
     if (!lostSet.has(rt.projectId)) continue;
-    items.push(verdict('portal', 'BREAKS', 'F-12', requestTypeSubject(rt, field, ix),
-      `The field is no longer available in ${rt.projectKey}; the request type form loses it`, 'The request type form loses the field'));
+    // the JSM form was not tested, and a REST create setting a field the project no longer has was refused only on a
+    // field-schemes site [E2] (FORM_LOSES_FIELD_VERDICT)
+    const lost = FORM_LOSES_FIELD_VERDICT(`in ${rt.projectKey}`, field.id, formHoldOf(rt, field.id), false);
+    items.push(verdict('portal', 'BREAKS', 'F-12', requestTypeSubject(rt, field, ix), lost.consequence, lost.summary));
   }
 
   for (const ref of ix.ruleRefsOf(field.id)) {
@@ -131,10 +133,24 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
           : fit(`The rule may stop firing or read nothing ${where}`, 'The rule may stop firing or read nothing there')));
   }
 
-  // one item per JQL text, and one per board built on such a filter
+  // one item per JQL text, and one per board built on such a filter: each names only the dropped projects its JQL can
+  // return issues from (jqlCoverIds); one that covers none of them returns what it did while some project keeps the
+  // field (with none kept, whether JQL still knows the field was not tested, so the row stays MAY_CHANGE)
   if (lost.length > 0) {
-    const open = keep.size === 0 ? NARROW_JQL_KEEP_NONE_VERDICT : NARROW_JQL_VERDICT;
-    items.push(...jqlTextItems(ix, field, open.effect, open.rule, open.consequence(lostKeys.join(', '), field.name), open.summary(lostKeys.join(', '))));
+    items.push(...jqlTextItems(ix, field, lost, (hit, cover, board, use) => {
+      const keys = keyList(hit === null || hit.length === 0 ? lostKeys : ix.projectKeys(hit));
+      if (keep.size === 0) {
+        const open = NARROW_JQL_KEEP_NONE_VERDICT;
+        const outside = hit !== null && hit.length === 0;
+        return { effect: open.effect, rule: open.rule, consequence: open.consequence(keys, field.name, outside, use), summary: open.summary(keys, outside, use) };
+      }
+      if (hit !== null && hit.length === 0 && cover !== null) {
+        const outside = JQL_OUTSIDE_CHANGE(board, ix.projectKeys(cover), lostKeys, `, ${lost.length === 1 ? 'the project that loses' : 'the projects that lose'} the field`);
+        return { effect: 'NONE', rule: NARROW_JQL_VERDICT.rule, consequence: outside.consequence, summary: outside.summary };
+      }
+      const open = NARROW_JQL_VERDICT;
+      return { effect: open.effect, rule: open.rule, consequence: open.consequence(keys, field.name, use), summary: open.summary(keys, use) };
+    }));
   }
   return items;
 }

@@ -68,7 +68,7 @@ describe('rename x a validator says its own error message may keep the old name'
       expect(row).toMatchObject({ effect: 'COSMETIC', rule: 'F-05', summary: RENAME_VALIDATOR_SUMMARY, consequence: RENAME_VALIDATOR_CONSEQUENCE });
       expect(row?.summary).toBe('Nothing stops working, a custom error message may still say the old name');
       expect(row?.summary).not.toContain('Shows the new name');
-      expect(row?.consequence).toContain("a custom error message on the validator that spells the field's name keeps the old name (error messages are not read)");
+      expect(row?.consequence).toContain("a custom error message on the validator that spells the field's name keeps the old name (the app does not keep validator error messages)");
       expect(summaryFits(row!.summary)).toBe(true);
     }
   });

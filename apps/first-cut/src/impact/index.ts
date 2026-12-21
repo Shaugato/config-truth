@@ -336,7 +336,12 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
 
   const fieldWorkTypesIn = (fieldId: string, projectId: string): string[] | 'all' => {
     if (fieldModel === 'fieldSchemes') return workTypesBy(schemeByProject.get(projectId), fieldId, projectId);
-    const contexts = (contextsByField.get(fieldId) ?? []).filter((c) => c.isGlobalContext || c.projectIds.includes(projectId));
+    // Jira puts a project in one context of a field: a context that lists the project is the one that applies there, and
+    // the global context covers only the projects no project-specific context lists (contextReach in dependents.ts
+    // reads it the same way)
+    const all = contextsByField.get(fieldId) ?? [];
+    const own = all.filter((c) => !c.isGlobalContext && c.projectIds.includes(projectId));
+    const contexts = own.length > 0 ? own : all.filter((c) => c.isGlobalContext);
     if (contexts.length === 0) return [];
     if (contexts.some((c) => c.isAnyIssueType)) return 'all';
     return distinct(contexts.flatMap((c) => c.issueTypeIds));

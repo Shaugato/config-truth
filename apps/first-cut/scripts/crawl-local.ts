@@ -28,8 +28,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { FieldOptions, FieldSummary } from '../src/api';
 import type { CrawlEvent } from '../src/crawl/consumer';
-import type { ChangeSpec, ImpactReport } from '../src/impact/types';
+import type { ChangeSpec } from '../src/impact/types';
 import type { JiraFetch } from '../src/jira/fetch';
+import type { UnpackedImpactReport } from '../src/resolver-deps';
 import type { CrawlStatus, FieldRec, Snapshot, Stage, StageMeta } from '../src/model/types';
 import type { ResolverMethods } from '../src/resolver';
 import type { KvsLike } from '../src/store/kvs';
@@ -469,6 +470,8 @@ export async function writeOutputs(r: LocalCrawlResult, outDir: string, opts: { 
     if (dup.length > 0) md.push(`More than one custom field has the name: ${dup.join(', ')} (each is reported).`, '');
   }
 
+  // field.impact shares long project key lists (and leaves rows out) in an answer over Forge's 5 MB limit: unpack it
+  const { unpackImpactReport } = await import('../src/resolver-deps');
   let notCoveredShown = false;
   for (const field of targets) {
     const dir = `impact/${safeName(field.id)}`;
@@ -499,14 +502,16 @@ export async function writeOutputs(r: LocalCrawlResult, outDir: string, opts: { 
     md.push(`Field model ${opt.fieldModel ?? '-'}; field schemes ${schemeLine.join(', ') || '-'}.`, '');
 
     for (const pc of plannedChanges(field, opt)) {
-      const answer = await r.methods['field.impact']({ fieldId: field.id, change: pc.change });
+      const packed = await r.methods['field.impact']({ fieldId: field.id, change: pc.change });
+      const answer: Answered<UnpackedImpactReport> = packed.ok ? { ok: true, value: unpackImpactReport(packed.value) } : packed;
       out(`${dir}/${pc.file}`, valueOr(answer));
       md.push(`### ${pc.label}`, '');
       if (!answer.ok) {
         md.push(`Error ${answer.error.code}: ${answer.error.message}`, '');
         continue;
       }
-      const rep: ImpactReport = answer.value;
+      const rep: UnpackedImpactReport = answer.value;
+      if (rep.trimmed !== undefined) md.push(`Rows left out to stay under the answer limit: ${JSON.stringify(rep.trimmed.leftOut)}.`, '');
       if (!notCoveredShown) {
         notCoveredShown = true;
         md.splice(md.indexOf('## Coverage'), 0, '## Not covered (from the first impact report)', '', ...rep.notCovered.map((n) => `- ${oneLine(n)}`), '');

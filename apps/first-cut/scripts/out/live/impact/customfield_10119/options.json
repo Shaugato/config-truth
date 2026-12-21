@@ -168,5 +168,7 @@
   "hasGlobalContext": true,
   "contextsKnown": true,
   "unlistedContextProjectIds": [],
-  "unreachedConfigIds": null
+  "unreachedConfigIds": null,
+  "idleSchemes": [],
+  "liveDescription": "Filled in at the post-incident review."
 }

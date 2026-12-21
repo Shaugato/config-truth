@@ -1,12 +1,12 @@
 {
-  "runId": "20261221T100731Z-3ina",
-  "asOf": "2026-12-21T10:07:50.427Z",
+  "runId": "20261221T124245Z-69s4",
+  "asOf": "2026-12-21T12:42:59.069Z",
   "stages": {
     "projects": {
       "stage": "projects",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:31.384Z",
-      "finishedAt": "2026-12-21T10:07:31.664Z",
+      "startedAt": "2026-12-21T12:42:45.005Z",
+      "finishedAt": "2026-12-21T12:42:45.270Z",
       "count": 4,
       "calls": 1,
       "warnings": [],
@@ -15,8 +15,8 @@
     "fields": {
       "stage": "fields",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:31.664Z",
-      "finishedAt": "2026-12-21T10:07:32.183Z",
+      "startedAt": "2026-12-21T12:42:45.270Z",
+      "finishedAt": "2026-12-21T12:42:45.820Z",
       "count": 70,
       "calls": 3,
       "warnings": [],
@@ -25,8 +25,8 @@
     "contexts": {
       "stage": "contexts",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:32.183Z",
-      "finishedAt": "2026-12-21T10:07:38.977Z",
+      "startedAt": "2026-12-21T12:42:45.821Z",
+      "finishedAt": "2026-12-21T12:42:52.244Z",
       "count": 73,
       "calls": 72,
       "warnings": [],
@@ -35,18 +35,18 @@
     "screens": {
       "stage": "screens",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:38.977Z",
-      "finishedAt": "2026-12-21T10:07:44.673Z",
+      "startedAt": "2026-12-21T12:42:52.244Z",
+      "finishedAt": "2026-12-21T12:42:53.787Z",
       "count": 45,
-      "calls": 74,
+      "calls": 19,
       "warnings": [],
       "error": null
     },
     "fieldSchemes": {
       "stage": "fieldSchemes",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:44.673Z",
-      "finishedAt": "2026-12-21T10:07:46.067Z",
+      "startedAt": "2026-12-21T12:42:53.788Z",
+      "finishedAt": "2026-12-21T12:42:55.026Z",
       "count": 5,
       "calls": 16,
       "warnings": [
@@ -57,8 +57,8 @@
     "fieldConfigs": {
       "stage": "fieldConfigs",
       "status": "skipped",
-      "startedAt": "2026-12-21T10:07:46.067Z",
-      "finishedAt": "2026-12-21T10:07:46.068Z",
+      "startedAt": "2026-12-21T12:42:55.027Z",
+      "finishedAt": "2026-12-21T12:42:55.028Z",
       "count": 0,
       "calls": 0,
       "warnings": [
@@ -69,8 +69,8 @@
     "workflows": {
       "stage": "workflows",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:46.068Z",
-      "finishedAt": "2026-12-21T10:07:47.148Z",
+      "startedAt": "2026-12-21T12:42:55.028Z",
+      "finishedAt": "2026-12-21T12:42:56.177Z",
       "count": 22,
       "calls": 8,
       "warnings": [],
@@ -79,8 +79,8 @@
     "filters": {
       "stage": "filters",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:47.148Z",
-      "finishedAt": "2026-12-21T10:07:47.409Z",
+      "startedAt": "2026-12-21T12:42:56.177Z",
+      "finishedAt": "2026-12-21T12:42:56.382Z",
       "count": 15,
       "calls": 1,
       "warnings": [],
@@ -89,8 +89,8 @@
     "boards": {
       "stage": "boards",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:47.409Z",
-      "finishedAt": "2026-12-21T10:07:49.596Z",
+      "startedAt": "2026-12-21T12:42:56.382Z",
+      "finishedAt": "2026-12-21T12:42:58.323Z",
       "count": 5,
       "calls": 17,
       "warnings": [],
@@ -99,8 +99,8 @@
     "requestTypes": {
       "stage": "requestTypes",
       "status": "done",
-      "startedAt": "2026-12-21T10:07:49.596Z",
-      "finishedAt": "2026-12-21T10:07:50.427Z",
+      "startedAt": "2026-12-21T12:42:58.323Z",
+      "finishedAt": "2026-12-21T12:42:59.069Z",
       "count": 4,
       "calls": 6,
       "warnings": [],
@@ -150,7 +150,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "[CHART] Date of First Response[Date of first response]",
         "cf[10027]",
@@ -169,7 +169,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "cf[10028]",
         "[CHART] Time in Status[Time in Status]",
@@ -188,7 +188,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Enter when the change actually ended.",
+      "description": null,
       "clauseNames": [
         "Actual end[Time stamp]",
         "cf[10009]",
@@ -207,7 +207,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Enter when the change actually started.",
+      "description": null,
       "clauseNames": [
         "Actual start[Time stamp]",
         "cf[10008]",
@@ -226,7 +226,7 @@
       "lastUsedAt": "2026-12-20T14:30:33.296+1100",
       "screensCount": 1,
       "contextsCount": 1,
-      "description": "The service or system the incident touches.",
+      "description": null,
       "clauseNames": [
         "cf[10116]",
         "Affected service[Short text]",
@@ -245,7 +245,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Link agent sessions to work items",
+      "description": null,
       "clauseNames": [
         "AgentSessions",
         "cf[10026]"
@@ -263,7 +263,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Provides search options for Jira approvals information. This custom field is created programmatically and required by Jira.",
+      "description": null,
       "clauseNames": [
         "Approvals",
         "Approvals[Approvals]",
@@ -282,7 +282,7 @@
       "lastUsedAt": null,
       "screensCount": 5,
       "contextsCount": 1,
-      "description": "Contains groups of users needed for approval. This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "Approver groups[Group Picker (multiple groups)]",
         "cf[10068]",
@@ -301,7 +301,7 @@
       "lastUsedAt": null,
       "screensCount": 5,
       "contextsCount": 1,
-      "description": "Contains users needed for approval. This custom field was created by Jira.",
+      "description": null,
       "clauseNames": [
         "Approvers[User Picker (multiple users)]",
         "cf[10003]",
@@ -320,7 +320,7 @@
       "lastUsedAt": null,
       "screensCount": 1,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "Budget[Number]",
         "cf[10121]",
@@ -339,7 +339,7 @@
       "lastUsedAt": null,
       "screensCount": 1,
       "contextsCount": 3,
-      "description": "Choose a category using a popup picker window.",
+      "description": null,
       "clauseNames": [
         "Category[Category]",
         "cf[10120]"
@@ -357,7 +357,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Choose the reason for the change request",
+      "description": null,
       "clauseNames": [
         "Change reason",
         "Change reason[Dropdown]",
@@ -376,7 +376,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "cf[10006]",
         "Change risk",
@@ -395,7 +395,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "Change type[Dropdown]",
         "cf[10005]",
@@ -414,7 +414,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "ct-seed-lab-a-created-to-resolution",
         "cf[10072]"
@@ -432,7 +432,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10075]",
         "ct-seed-lab-b-in-progress-to-resolved"
@@ -450,7 +450,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "ct-seed-lab-c-assigned-to-public-reply",
         "cf[10076]"
@@ -468,7 +468,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "ct-seed-lab-d-customer-to-public-reply",
         "cf[10077]"
@@ -486,7 +486,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10078]",
         "ct-seed-lab-e-due-date-window"
@@ -504,7 +504,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10073]",
         "ct-seed-lab-f-created-to-closed"
@@ -522,7 +522,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "ct-seed-lab-g-business-hours",
         "cf[10074]"
@@ -540,7 +540,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10079]",
         "ct-seed-sla-it-time-to-first-response"
@@ -558,7 +558,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10080]",
         "ct-seed-sla-it-time-to-resolution"
@@ -576,7 +576,7 @@
       "lastUsedAt": "2026-12-20T14:30:33.296+1100",
       "screensCount": 1,
       "contextsCount": 1,
-      "description": "How many customers notice.",
+      "description": null,
       "clauseNames": [
         "Customer impact[Dropdown]",
         "cf[10115]",
@@ -595,7 +595,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Custom field that stores design information for JQL",
+      "description": null,
       "clauseNames": []
     },
     {
@@ -610,7 +610,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Includes development summary panel information used in JQL",
+      "description": null,
       "clauseNames": [
         "cf[10000]",
         "development"
@@ -628,7 +628,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Relative effort agreed in planning.",
+      "description": null,
       "clauseNames": [
         "Effort points[Number]",
         "Effort points",
@@ -647,7 +647,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Epic Color field for Jira Software use only.",
+      "description": null,
       "clauseNames": [
         "cf[10013]",
         "Epic Color"
@@ -665,7 +665,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Choose an epic to assign this issue to.",
+      "description": null,
       "clauseNames": [
         "cf[10014]",
         "Epic Link"
@@ -683,7 +683,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Provide a short name to identify this epic.",
+      "description": null,
       "clauseNames": [
         "Epic Name",
         "cf[10011]"
@@ -701,7 +701,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Epic Status field for Jira Software use only.",
+      "description": null,
       "clauseNames": [
         "Epic Status",
         "cf[10012]"
@@ -719,7 +719,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Allows to flag issues with impediments.",
+      "description": null,
       "clauseNames": [
         "Flagged",
         "Flagged[Checkboxes]",
@@ -738,7 +738,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Link focus areas to work items",
+      "description": null,
       "clauseNames": [
         "cf[10039]",
         "Focus Areas",
@@ -757,7 +757,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Link goals to work items",
+      "description": null,
       "clauseNames": [
         "Goals",
         "Goals[Goals]",
@@ -776,7 +776,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "Impact",
         "cf[10004]",
@@ -795,7 +795,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The assigned team member managing the incident end-to-end, from response through resolution.",
+      "description": null,
       "clauseNames": [
         "Incident manager[User Picker (single user)]",
         "cf[10044]",
@@ -814,7 +814,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "cf[10017]",
         "Issue color"
@@ -832,7 +832,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The number of locked forms on the work item",
+      "description": null,
       "clauseNames": [
         "cf[10033]",
         "Locked forms"
@@ -850,7 +850,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The number of open forms on the work item",
+      "description": null,
       "clauseNames": [
         "Open forms",
         "cf[10032]"
@@ -868,7 +868,7 @@
       "lastUsedAt": null,
       "screensCount": 5,
       "contextsCount": 1,
-      "description": "Stores the organizations that are associated with a Service Desk customer portal requests. This custom field is created programmatically and required by Service Desk.",
+      "description": null,
       "clauseNames": [
         "cf[10002]",
         "Organizations"
@@ -886,7 +886,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "",
+      "description": null,
       "clauseNames": [
         "Parent Link",
         "cf[10018]"
@@ -904,7 +904,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Add a project to work items to track progress and share updates more easily.",
+      "description": null,
       "clauseNames": [
         "cf[10042]",
         "Project[AtlassianProject]"
@@ -922,7 +922,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Key of project overview connected via Atlassian Home for Jira Cloud",
+      "description": null,
       "clauseNames": [
         "Project overview key",
         "cf[10045]"
@@ -940,7 +940,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Status of project overview connected via Atlassian Home for Jira Cloud",
+      "description": null,
       "clauseNames": [
         "cf[10046]",
         "Project overview status"
@@ -958,7 +958,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Global rank field for Jira Software use only.",
+      "description": null,
       "clauseNames": [
         "cf[10019]",
         "Rank"
@@ -976,7 +976,7 @@
       "lastUsedAt": null,
       "screensCount": 5,
       "contextsCount": 1,
-      "description": "The language which a request was raised in.",
+      "description": null,
       "clauseNames": [
         "Request language",
         "cf[10069]"
@@ -994,7 +994,7 @@
       "lastUsedAt": null,
       "screensCount": 5,
       "contextsCount": 1,
-      "description": "Stores the users that are participants in requests raised via the portal. This custom field is created programmatically and required by service space.",
+      "description": null,
       "clauseNames": [
         "Request participants",
         "cf[10036]"
@@ -1012,7 +1012,7 @@
       "lastUsedAt": null,
       "screensCount": 9,
       "contextsCount": 1,
-      "description": "Holds information about which Service Desk was used to create a ticket. This custom field is created programmatically and must not be modified.",
+      "description": null,
       "clauseNames": [
         "Request Type",
         "cf[10010]"
@@ -1030,7 +1030,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Add responders to an incident.",
+      "description": null,
       "clauseNames": []
     },
     {
@@ -1045,7 +1045,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Filled in at the post-incident review.",
+      "description": null,
       "clauseNames": [
         "Root cause",
         "Root cause[Short text]",
@@ -1064,7 +1064,7 @@
       "lastUsedAt": null,
       "screensCount": 5,
       "contextsCount": 1,
-      "description": "Stores request feedback in service space requests. This custom field is created programmatically and required by service space.",
+      "description": null,
       "clauseNames": [
         "cf[10037]",
         "Satisfaction"
@@ -1082,7 +1082,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Stores request feedback date in service space requests. This custom field is created programmatically and required by service space.",
+      "description": null,
       "clauseNames": [
         "Satisfaction date",
         "cf[10038]"
@@ -1100,7 +1100,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Sentiment is determined by content in the issue and latest comments from the customer. Content quality may vary",
+      "description": null,
       "clauseNames": [
         "cf[10024]",
         "Sentiment"
@@ -1118,7 +1118,7 @@
       "lastUsedAt": "2026-12-20T14:30:33.296+1100",
       "screensCount": 1,
       "contextsCount": 1,
-      "description": "How badly the incident hurts the business: S1 is an outage, S4 a cosmetic defect.",
+      "description": null,
       "clauseNames": [
         "cf[10114]",
         "Severity",
@@ -1137,7 +1137,7 @@
       "lastUsedAt": null,
       "screensCount": 12,
       "contextsCount": 1,
-      "description": "Jira Software sprint field",
+      "description": null,
       "clauseNames": [
         "cf[10020]",
         "Sprint"
@@ -1155,7 +1155,7 @@
       "lastUsedAt": null,
       "screensCount": 16,
       "contextsCount": 1,
-      "description": "Allows the planned start date for a piece of work to be set.",
+      "description": null,
       "clauseNames": [
         "cf[10015]",
         "Start date",
@@ -1174,7 +1174,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Statuspages linked with the incident",
+      "description": null,
       "clauseNames": []
     },
     {
@@ -1189,7 +1189,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Measurement of complexity and/or size of a requirement.",
+      "description": null,
       "clauseNames": [
         "cf[10016]",
         "Story point estimate"
@@ -1207,7 +1207,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 2,
-      "description": "Measurement of complexity and/or size of a requirement.",
+      "description": null,
       "clauseNames": [
         "cf[10067]",
         "Story Points[Number]",
@@ -1226,7 +1226,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The number of submitted forms on the work item",
+      "description": null,
       "clauseNames": [
         "cf[10034]",
         "Submitted forms"
@@ -1244,7 +1244,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The targeted end date. This custom field is created and required by Advanced Roadmaps for Jira.",
+      "description": null,
       "clauseNames": [
         "cf[10023]",
         "Target end"
@@ -1262,7 +1262,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The release the fix is planned for.",
+      "description": null,
       "clauseNames": [
         "Target release date[Date]",
         "cf[10118]",
@@ -1281,7 +1281,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The targeted start date. This custom field is created and required by Advanced Roadmaps for Jira.",
+      "description": null,
       "clauseNames": [
         "Target start",
         "cf[10022]"
@@ -1299,7 +1299,7 @@
       "lastUsedAt": null,
       "screensCount": 23,
       "contextsCount": 1,
-      "description": "Associates a team to an issue. You can use this field to search and filter issues by team.",
+      "description": null,
       "clauseNames": [
         "Team[Team]",
         "cf[10001]",
@@ -1318,7 +1318,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10071]",
         "Time to first response"
@@ -1336,7 +1336,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "This custom field was created by Jira Service Management.",
+      "description": null,
       "clauseNames": [
         "cf[10070]",
         "Time to resolution"
@@ -1354,7 +1354,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "The total number of forms on the work item",
+      "description": null,
       "clauseNames": [
         "cf[10031]",
         "Total forms"
@@ -1372,7 +1372,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Custom field that stores vulnerability information for JQL",
+      "description": null,
       "clauseNames": []
     },
     {
@@ -1387,7 +1387,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "Jira system field that displays the category of work a specific work item belongs to.",
+      "description": null,
       "clauseNames": [
         "cf[10035]",
         "Work category"
@@ -1405,7 +1405,7 @@
       "lastUsedAt": null,
       "screensCount": 0,
       "contextsCount": 1,
-      "description": "UUIDs of forms associated with this work item at creation",
+      "description": null,
       "clauseNames": []
     }
   ],
@@ -5610,7 +5610,40 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 10
+      "transitionCount": 10,
+      "transitionScreens": [
+        {
+          "transitionId": "701",
+          "transitionName": "Close Issue",
+          "toStatusName": "Closed",
+          "screenId": "2"
+        },
+        {
+          "transitionId": "2",
+          "transitionName": "Close Issue",
+          "toStatusName": "Closed",
+          "screenId": "3"
+        },
+        {
+          "transitionId": "3",
+          "transitionName": "Reopen Issue",
+          "toStatusName": "Reopened",
+          "screenId": "2"
+        },
+        {
+          "transitionId": "5",
+          "transitionName": "Resolve Issue",
+          "toStatusName": "Resolved",
+          "screenId": "3"
+        },
+        {
+          "transitionId": "21",
+          "transitionName": "Build Passed",
+          "toStatusName": "Resolved",
+          "screenId": "3"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "1cfdf185-e271-415b-a21c-886e4cd2e6ab",
@@ -5618,7 +5651,34 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 7
+      "transitionCount": 7,
+      "transitionScreens": [
+        {
+          "transitionId": "701",
+          "transitionName": "Close Issue",
+          "toStatusName": "Closed",
+          "screenId": "2"
+        },
+        {
+          "transitionId": "2",
+          "transitionName": "Close Issue",
+          "toStatusName": "Closed",
+          "screenId": "3"
+        },
+        {
+          "transitionId": "3",
+          "transitionName": "Reopen Issue",
+          "toStatusName": "Reopened",
+          "screenId": "2"
+        },
+        {
+          "transitionId": "5",
+          "transitionName": "Resolve Issue",
+          "toStatusName": "Resolved",
+          "screenId": "3"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "dc7a0e7a-a25e-400a-a4f2-c5c45a8c7495",
@@ -5626,7 +5686,22 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 6
+      "transitionCount": 6,
+      "transitionScreens": [
+        {
+          "transitionId": "31",
+          "transitionName": "ct-seed-reject-bug",
+          "toStatusName": "ct-seed-sw-rejected",
+          "screenId": "10003"
+        },
+        {
+          "transitionId": "51",
+          "transitionName": "ct-seed-fix-verified",
+          "toStatusName": "ct-seed-sw-done",
+          "screenId": "10003"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "d286153f-0a80-4ecf-8084-6172a70e4416",
@@ -5638,7 +5713,16 @@
       "projectIds": [
         "10003"
       ],
-      "transitionCount": 8
+      "transitionCount": 8,
+      "transitionScreens": [
+        {
+          "transitionId": "51",
+          "transitionName": "ct-seed-resolve",
+          "toStatusName": "ct-seed-it-resolved",
+          "screenId": "10003"
+        }
+      ],
+      "projectsRead": true
     },
     {
       "id": "4324be2e-65c1-45b3-89d1-49e483759ef2",
@@ -5646,7 +5730,16 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 8
+      "transitionCount": 8,
+      "transitionScreens": [
+        {
+          "transitionId": "51",
+          "transitionName": "ct-seed-lab-resolve",
+          "toStatusName": "ct-seed-lab-resolved",
+          "screenId": "10003"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "5961cf88-b936-49c9-bcc4-522621604952",
@@ -5654,7 +5747,16 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [
+        {
+          "transitionId": "31",
+          "transitionName": "ct-seed-m4-finish",
+          "toStatusName": "ct-seed-m4-done",
+          "screenId": "10003"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "fb5a442c-2d11-4d5b-a415-05a3af83e9d5",
@@ -5666,7 +5768,22 @@
       "projectIds": [
         "10000"
       ],
-      "transitionCount": 8
+      "transitionCount": 8,
+      "transitionScreens": [
+        {
+          "transitionId": "81",
+          "transitionName": "ct-seed-wont-do",
+          "toStatusName": "ct-seed-sw-done",
+          "screenId": "10003"
+        },
+        {
+          "transitionId": "61",
+          "transitionName": "ct-seed-mark-done",
+          "toStatusName": "ct-seed-sw-done",
+          "screenId": "10003"
+        }
+      ],
+      "projectsRead": true
     },
     {
       "id": "be981f1e-bfc7-408b-aac5-4cc21d2fa775",
@@ -5674,7 +5791,16 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [
+        {
+          "transitionId": "121",
+          "transitionName": "Resolved",
+          "toStatusName": "Done",
+          "screenId": "10016"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "ffa0221c-fde1-4781-914a-22e2bd90f23e",
@@ -5682,7 +5808,28 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 6
+      "transitionCount": 6,
+      "transitionScreens": [
+        {
+          "transitionId": "41",
+          "transitionName": "Pending",
+          "toStatusName": "Pending",
+          "screenId": "10018"
+        },
+        {
+          "transitionId": "11",
+          "transitionName": "Start progress",
+          "toStatusName": "Work in progress",
+          "screenId": "10017"
+        },
+        {
+          "transitionId": "61",
+          "transitionName": "Mark as done",
+          "toStatusName": "Done",
+          "screenId": "10019"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "d1fe1687-8f02-45f9-8081-74194302353c",
@@ -5690,7 +5837,16 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [
+        {
+          "transitionId": "121",
+          "transitionName": "Resolved",
+          "toStatusName": "Done",
+          "screenId": "10022"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "7f3cec2a-36b5-4bda-b62b-4b8ca0e39f84",
@@ -5698,7 +5854,28 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 6
+      "transitionCount": 6,
+      "transitionScreens": [
+        {
+          "transitionId": "41",
+          "transitionName": "Pending",
+          "toStatusName": "Pending",
+          "screenId": "10024"
+        },
+        {
+          "transitionId": "11",
+          "transitionName": "Start progress",
+          "toStatusName": "Work in progress",
+          "screenId": "10023"
+        },
+        {
+          "transitionId": "61",
+          "transitionName": "Mark as done",
+          "toStatusName": "Done",
+          "screenId": "10025"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "253a8edd-782e-48b0-a78b-5c561de36088",
@@ -5706,7 +5883,22 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 8
+      "transitionCount": 8,
+      "transitionScreens": [
+        {
+          "transitionId": "131",
+          "transitionName": "Resolved",
+          "toStatusName": "Done",
+          "screenId": "10058"
+        },
+        {
+          "transitionId": "121",
+          "transitionName": "Resolved",
+          "toStatusName": "Done",
+          "screenId": "10058"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "fff291c6-b7fc-4c61-b0a7-a16097b871b3",
@@ -5714,7 +5906,28 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 6
+      "transitionCount": 6,
+      "transitionScreens": [
+        {
+          "transitionId": "41",
+          "transitionName": "Pending",
+          "toStatusName": "Pending",
+          "screenId": "10057"
+        },
+        {
+          "transitionId": "11",
+          "transitionName": "Start progress",
+          "toStatusName": "Work in progress",
+          "screenId": "10061"
+        },
+        {
+          "transitionId": "61",
+          "transitionName": "Mark as done",
+          "toStatusName": "Done",
+          "screenId": "10059"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "f9e39db7-2701-4413-a796-bc47ab5eaf8a",
@@ -5722,7 +5935,16 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [
+        {
+          "transitionId": "121",
+          "transitionName": "Resolved",
+          "toStatusName": "Done",
+          "screenId": "10060"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "jira",
@@ -5730,7 +5952,34 @@
       "isDefault": true,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 7
+      "transitionCount": 7,
+      "transitionScreens": [
+        {
+          "transitionId": "701",
+          "transitionName": "Close Issue",
+          "toStatusName": "Closed",
+          "screenId": "2"
+        },
+        {
+          "transitionId": "5",
+          "transitionName": "Resolve Issue",
+          "toStatusName": "Resolved",
+          "screenId": "3"
+        },
+        {
+          "transitionId": "2",
+          "transitionName": "Close Issue",
+          "toStatusName": "Closed",
+          "screenId": "3"
+        },
+        {
+          "transitionId": "3",
+          "transitionName": "Reopen Issue",
+          "toStatusName": "Reopened",
+          "screenId": "2"
+        }
+      ],
+      "projectsRead": false
     },
     {
       "id": "78ff8ca8-0670-40f2-b037-85cc3909b77a",
@@ -5738,7 +5987,9 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 7
+      "transitionCount": 7,
+      "transitionScreens": [],
+      "projectsRead": false
     },
     {
       "id": "c99cf0d4-1660-47ef-8f48-4573ce890500",
@@ -5751,7 +6002,16 @@
         "10036",
         "10039"
       ],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [
+        {
+          "transitionId": "21",
+          "transitionName": "Start work",
+          "toStatusName": "In Progress",
+          "screenId": "10062"
+        }
+      ],
+      "projectsRead": true
     },
     {
       "id": "52002060-c905-4673-9457-2ab988d8b9c7",
@@ -5759,7 +6019,9 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 5
+      "transitionCount": 5,
+      "transitionScreens": [],
+      "projectsRead": false
     },
     {
       "id": "20ae489f-d4bb-4f25-b8fc-3229ee261e27",
@@ -5767,7 +6029,9 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [],
+      "projectsRead": false
     },
     {
       "id": "78c624d7-1594-4c27-ae24-188abbeb69d5",
@@ -5775,7 +6039,9 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [],
+      "projectsRead": false
     },
     {
       "id": "c6077761-0927-4191-8ca9-8cd52ae1d0be",
@@ -5783,7 +6049,9 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [],
+      "projectsRead": false
     },
     {
       "id": "d62bc821-9d00-44d2-bb2c-1fece882eb35",
@@ -5791,7 +6059,9 @@
       "isDefault": false,
       "schemeIds": [],
       "projectIds": [],
-      "transitionCount": 4
+      "transitionCount": 4,
+      "transitionScreens": [],
+      "projectsRead": false
     }
   ],
   "workflowSchemes": [

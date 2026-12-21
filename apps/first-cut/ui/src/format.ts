@@ -1,11 +1,12 @@
 // Pure helpers for the page: labels, times, sorting, the crawl trace and the "not covered" list. No React, no DOM,
 // so test/ui/format.test.ts runs them in plain vitest.
-import type { AnswerOf, FieldOptions, FieldSummary } from '../../src/api';
+import type { AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse } from '../../src/api';
 import type { ChangeSpec, Effect, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { FieldModel } from '../../src/impact/field-model';
 import { fieldModelOf } from '../../src/impact/field-model';
 import type { CrawlStatus, FieldRec, Stage, StageMeta } from '../../src/model/types';
 import { STAGES } from '../../src/model/types';
+import type { ImpactAnswerTrim, UnpackedImpactReport } from '../../src/resolver-deps';
 
 export const STAGE_LABEL: Record<Stage, string> = {
   projects: 'Projects',
@@ -125,14 +126,28 @@ export function fieldTypeLabel(field: Pick<FieldRec, 'typeKey' | 'schemaType'>):
 }
 
 /**
+ * Why a field on a field-schemes site reaches no project, for its Reach cell: an IdleSchemeUse when only field schemes
+ * no listed project uses hold it (the fields.list answer's idleSchemeUse), 'workTypes' when a scheme a project uses
+ * holds it only for work types those projects do not use, and undefined when no field scheme holds it.
+ */
+export type NoReachReason = IdleSchemeUse | 'workTypes';
+
+/**
  * The Reach column of the fields list: the engine's FieldSummary.projectReach. On a field-schemes site the engine counts
  * the projects whose field scheme holds the field (for the work types those projects use) and gives -1 when that is
- * every project; elsewhere it counts the projects the field's contexts reach, -1 for a global context.
+ * every project; elsewhere it counts the projects the field's contexts reach, -1 for a global context. `noReach` says
+ * why a field-schemes field reaches no project (see NoReachReason).
  */
-export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfigurations'): string {
+export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfigurations', noReach?: NoReachReason): string {
   if (model === 'fieldSchemes') {
     if (projectReach < 0) return 'All projects (field schemes)';
-    if (projectReach === 0) return 'No projects (in no field scheme)';
+    if (projectReach === 0) {
+      if (noReach === 'none') return 'No projects (only in field schemes no project uses)';
+      if (noReach === 'unseen') return 'No projects the app can see (in a field scheme a project the app cannot see uses)';
+      if (noReach === 'maybeUnseen') return 'No projects the app can see (only in field schemes no project the app can see uses)';
+      if (noReach === 'workTypes') return 'No projects (its field schemes hold it only for work types their projects do not use)';
+      return 'No projects (in no field scheme)';
+    }
     return `${plural(projectReach, 'project')} (field schemes)`;
   }
   if (projectReach < 0) return 'All projects (global context)';
@@ -481,8 +496,60 @@ export function schemeOptionLabel(s: SchemeOption, kind: SchemeKind, workTypeNam
   return `${s.name}${s.isDefault ? ' (default)' : ''} · ${keys} · ${block && block !== 'does not hold the field' ? `${state} · ${block}` : state}`;
 }
 
-/** The chip's reason when no scheme can take the change. */
-export function noSchemeReason(schemes: readonly SchemeOption[], kind: SchemeKind): string {
+/** A field scheme that holds the field but that no listed project uses (the field.options answer's idleSchemes). */
+export type IdleScheme = { name: string; use: IdleSchemeUse };
+
+/** The strongest use among idle schemes: a project the app cannot see uses one, may use one, or none uses any. */
+function idleUse(idle: readonly IdleScheme[]): IdleSchemeUse | null {
+  if (idle.length === 0) return null;
+  if (idle.some((s) => s.use === 'unseen')) return 'unseen';
+  return idle.some((s) => s.use === 'maybeUnseen') ? 'maybeUnseen' : 'none';
+}
+
+/** How many scheme names a sentence lists before "and N more". */
+const SCHEME_NAME_MAX = 3;
+
+/** “A”, “A” and “B”, or “A”, “B”, “C” and 2 more. */
+function schemeNamesText(idle: readonly IdleScheme[]): string {
+  const names = idle.slice(0, SCHEME_NAME_MAX).map((s) => `“${s.name}”`);
+  const more = idle.length - names.length;
+  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The Field page's reach phrase for a field that no scheme a listed project uses holds, when some field scheme still
+ * holds it (idleSchemes): which schemes, and whether a project the app cannot see uses one. Null when there is none
+ * (the field is in no field scheme).
+ */
+export function idleSchemesPhrase(idle: readonly IdleScheme[]): string | null {
+  const use = idleUse(idle);
+  if (use === null) return null;
+  const one = idle.length === 1;
+  const where = `only in field scheme${one ? '' : 's'} ${schemeNamesText(idle)}`;
+  if (use === 'none') return `${where}, which no project uses, so available in no project`;
+  if (use === 'unseen') {
+    return one
+      ? `${where}, which a project the app cannot see uses, so available in no project the app can see`
+      : `${where}, which no project the app can see uses (a project the app cannot see uses at least one of them), so available in no project the app can see`;
+  }
+  return `${where}, which no project the app can see uses (a project the app cannot see may use ${one ? 'it' : 'one of them'}), so available in no project the app can see`;
+}
+
+/** How an idle field scheme is used, for the Field page's "Field schemes" row: "used by no project" and the like. */
+export function idleSchemeUseNote(use: IdleSchemeUse): string {
+  if (use === 'unseen') return 'used by a project the app cannot see';
+  if (use === 'maybeUnseen') return 'a project the app cannot see may use it';
+  return 'used by no project';
+}
+
+/** The chip's reason when no scheme can take the change. `idle`: the schemes no listed project uses that hold the field. */
+export function noSchemeReason(schemes: readonly SchemeOption[], kind: SchemeKind, idle: readonly IdleScheme[] = []): string {
+  if (!schemes.some((s) => s.holdsField)) {
+    const use = idleUse(idle);
+    if (use === 'none') return `Only ${idle.length === 1 ? 'a field scheme that no project uses holds' : 'field schemes that no project uses hold'} this field.`;
+    if (use !== null) return `Only ${idle.length === 1 ? 'a field scheme that no project the app can see uses holds' : 'field schemes that no project the app can see uses hold'} this field.`;
+  }
   if (schemes.length === 0) return 'The snapshot lists no field scheme with a live project.';
   if (!schemes.some((s) => s.holdsField)) return 'No field scheme holds this field.';
   return kind === 'removeFromFieldScheme'
@@ -740,8 +807,9 @@ export function isWithoutValueRow(it: Pick<ImpactItem, 'effect' | 'area' | 'rule
  * issues-without-a-value rows (`withoutValue` says how many there are, for the tile's caption), so the tile under the
  * headline never shows a different number from the headline.
  */
-export function reportTiles(report: Pick<ImpactReport, 'groups'>): { counts: Record<Effect, number>; withoutValue: number } {
-  const counts: Record<Effect, number> = { BREAKS: 0, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 };
+export function reportTiles(report: Pick<UnpackedImpactReport, 'groups' | 'trimmed'>): { counts: Record<Effect, number>; withoutValue: number } {
+  // rows the resolver left out of a report too large to send (packImpactReport) still count
+  const counts: Record<Effect, number> = { ...(report.trimmed?.leftOut ?? { BREAKS: 0, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 }) };
   let withoutValue = 0;
   for (const g of report.groups) {
     for (const it of g.items) {
@@ -764,4 +832,16 @@ export function keysColumnClass(report: Pick<ImpactReport, 'groups'>, liveProjec
   let longest = 0;
   for (const g of report.groups) for (const it of g.items) longest = Math.max(longest, rowKeysText(it.projectKeys, liveProjectKeys).text.length);
   return longest <= 10 ? 'report--keys-s' : longest <= 32 ? 'report--keys-m' : '';
+}
+
+/**
+ * The notice over a report the resolver cut to stay under Forge's 5 MB answer limit (packImpactReport): how many rows
+ * are not shown, by effect, and that the counts include them. Null when nothing was left out.
+ */
+export function trimmedNotice(trim: ImpactAnswerTrim | undefined): string | null {
+  if (!trim) return null;
+  const parts = EFFECTS.filter((e) => trim.leftOut[e] > 0).map((e) => `${trim.leftOut[e].toLocaleString('en-US')} ${EFFECT_LABEL[e]}`);
+  const n = EFFECTS.reduce((t, e) => t + trim.leftOut[e], 0);
+  if (n === 0) return null;
+  return `This report is too large to send to the page at once (Forge allows 5 MB per answer), so ${n.toLocaleString('en-US')} ${n === 1 ? 'row is' : 'rows are'} not shown: ${parts.join(', ')}. The least serious rows were left out first. The counts above include them.`;
 }

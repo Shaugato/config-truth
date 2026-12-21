@@ -173,5 +173,7 @@
   "hasGlobalContext": true,
   "contextsKnown": true,
   "unlistedContextProjectIds": [],
-  "unreachedConfigIds": null
+  "unreachedConfigIds": null,
+  "idleSchemes": [],
+  "liveDescription": "How badly the incident hurts the business: S1 is an outage, S4 a cosmetic defect."
 }

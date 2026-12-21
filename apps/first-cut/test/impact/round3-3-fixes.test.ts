@@ -133,7 +133,7 @@ describe('an `is EMPTY` clause is not limited to the projects that hold the fiel
     const r = impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps });
     const f = items(r, 'jql').find((i) => i.objectId === '10098');
     expect(f).toMatchObject({ effect: 'NONE', rule: 'F-29' });
-    expect(f?.consequence).toBe('The JQL stays valid and still matches any values stored in APPS, although the field is hidden there');
+    expect(f?.consequence).toBe("The JQL stays valid, and its clauses on the field match the same issues in APPS as before, although the field is hidden there (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)");
     expect([...(f?.projectKeys ?? [])].sort()).toEqual(['APPS', 'ITS', 'PAPI', 'PDASH']);
     const board = items(r, 'boards').find((i) => i.objectId === QBOARD.incident);
     expect(board).toMatchObject({ effect: 'NONE', rule: 'F-29' });

@@ -62,3 +62,20 @@ describe('Severity optional in scheme 36: the Reopen clearing row names the fiel
     expect(readme).toContain('"Transition T in KEYS still requires F through its validator; "');
   });
 });
+
+describe('Severity optional in scheme 36 for "Bug" only: the Reopen (clears-field) row', () => {
+  it('says only the "Bug" issues stop lacking a required value; the scheme still requires the field on the other work types', () => {
+    const reopen = transition(optional([WT.bug]), '41');
+    expect(reopen).toMatchObject({ effect: 'NONE', rule: 'FS-02', projectKeys: ['APPS'] });
+    expect(reopen.consequence).toBe('Transition "Reopen" in APPS has a post function that clears "Severity" (it sets the field to empty; the transition was not run): the field scheme no longer requires the field there on "Bug" issues (which work type uses which workflow was not read), so the "Bug" issues it moves no longer lack a value the scheme requires; on the other work types there the scheme still requires the field, so the issues of those work types it moves still end up without a required value, as before');
+    expect(reopen.summary).toBe('Reopen still clears Severity, which some work types no longer require');
+    expect(summaryFits(reopen.summary)).toBe(true);
+  });
+
+  it('every work type the field is required on made optional: the unqualified sentence stays', () => {
+    const reopen = transition(optional([WT.task, WT.subtask, WT.story, WT.bug, WT.epic]), '41');
+    expect(reopen.consequence).toContain('so the issues it moves no longer lack a value the scheme requires');
+    expect(reopen.consequence).not.toContain('still requires the field');
+    expect(reopen.summary).toBe('Reopen still clears Severity, which the field scheme no longer requires');
+  });
+});

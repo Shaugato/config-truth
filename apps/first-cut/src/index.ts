@@ -27,6 +27,7 @@ export const handler = buildResolverDefinitions({
   now: () => new Date(),
   baseUrl: () => siteBaseUrl(store(), forgeJiraFetch()),
   automationSummary: automationSummaryOf(forgeKvs()),
+  importStaging: forgeKvs(),
 });
 
 /** The part of the @forge/events AsyncEvent the consumer reads: the body it was pushed with, and retryContext on a re-delivery. */

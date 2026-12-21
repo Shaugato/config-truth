@@ -8,7 +8,7 @@ import { jqlCoverIds, jqlProjectScope } from '../../src/impact/jql-scope';
 import { summaryFits } from '../../src/impact/summary';
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { Snapshot } from '../../src/model/types';
-import { QF, QFILTER, QP, QS, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
+import { QBOARD, QF, QFILTER, QP, QS, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
 
 const all = (r: ImpactReport): ImpactItem[] => r.groups.flatMap((g) => g.items);
 
@@ -86,5 +86,32 @@ describe('delete and rename: a filter that rules APPS out neither names nor coun
   it('rename', () => {
     const row = decoyRow(s, { kind: 'rename', newName: 'Incident severity' });
     expect(row.projectKeys).toEqual(['ITS']);
+  });
+});
+
+describe('a filter shared with the project its JQL rules out, with a board located there', () => {
+  /** Filter 10052 (shared with ITS and APPS; board 42 is located in APPS) rewritten to rule APPS out. */
+  function openS1NotApps(): Snapshot {
+    const s = fs();
+    const jql = 'project != APPS AND Severity = "S1 Critical" AND statusCategory != Done';
+    s.filters = s.filters.map((f) => (f.id === QFILTER.openS1 ? { ...f, jql } : f));
+    return s;
+  }
+  const row = (r: ImpactReport, kind: string, id: string): ImpactItem => all(r).find((i) => i.objectKind === kind && i.objectId === id)!;
+
+  it('removeFromFieldScheme 36: the filter and board 42 say they do not cover APPS, and neither names APPS', () => {
+    const r = impactOf(openS1NotApps(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps });
+    const filter = row(r, 'filter', QFILTER.openS1);
+    expect(filter).toMatchObject({ effect: 'NONE', rule: 'F-29', projectKeys: ['ITS'] });
+    expect(filter.consequence).toBe('The JQL stays valid and covers only ITS, not APPS, so what it returns does not change');
+    const board = row(r, 'board', QBOARD.incident);
+    expect(board.projectKeys).toEqual(['ITS']);
+  });
+
+  it('delete: the BREAKS rows count ITS only, not APPS', () => {
+    const r = impactOf(openS1NotApps(), QF.severity, { kind: 'delete' });
+    expect(row(r, 'filter', QFILTER.openS1)).toMatchObject({ effect: 'BREAKS', projectKeys: ['ITS'] });
+    expect(row(r, 'board', QBOARD.incident).projectKeys).toEqual(['ITS']);
+    expect(row(r, 'board', QBOARD.incident).projectKeys).not.toContain('APPS');
   });
 });

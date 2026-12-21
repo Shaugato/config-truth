@@ -173,5 +173,7 @@
   "hasGlobalContext": true,
   "contextsKnown": true,
   "unlistedContextProjectIds": [],
-  "unreachedConfigIds": null
+  "unreachedConfigIds": null,
+  "idleSchemes": [],
+  "liveDescription": "The service or system the incident touches."
 }

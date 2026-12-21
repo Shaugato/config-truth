@@ -31,7 +31,7 @@
 import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import type { BoardRec, FilterRec, JqlFieldRef, ProjectRec } from '../model/types';
 import { filterLookup, inheritedBoardRefs } from './filter-inclusions';
-import { parseFilter } from './filters';
+import { logDisplayNameRefs, parseFilter } from './filters';
 import type { InclusionNotes, InclusionTargets } from './filter-inclusions';
 import { findJqlFieldRefs, jqlProjectSet } from './jql-refs';
 import type { IncludedFilters, JqlFilterInclusion, JqlNamedField } from './jql-refs';
@@ -312,7 +312,9 @@ export const boardsStage: StageRunner = {
       const redone = new Set(added.map((b) => b.id));
       const kept = existingRefs.filter((r) => r.sourceKind === 'filter' || (listedIds.has(r.sourceId) && !redone.has(r.sourceId)));
       await ctx.write('boards', boards);
-      await ctx.write('jqlFieldRefs', [...kept, ...added.flatMap((b) => refsOfBoard(b, refInputs))]);
+      const fresh = added.flatMap((b) => refsOfBoard(b, refInputs));
+      logDisplayNameRefs(ctx, 'boards', fresh, fields, systemFields);
+      await ctx.write('jqlFieldRefs', [...kept, ...fresh]);
       const last = added[added.length - 1];
       return done || !last ? ({ done: true, count: boards.length } as const) : ({ done: false, cursor: seqCursor(ctx.cursor, last.id), count: boards.length } as const);
     };

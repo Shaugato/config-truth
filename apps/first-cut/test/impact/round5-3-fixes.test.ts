@@ -112,7 +112,9 @@ describe('the rename F-16 clash matches other custom fields by JQL clause names 
   it('a custom field that shows the new name only as its display name (no system field has it) gets a smart-value row, not a JQL one', () => {
     const s = fs();
     const sev = s.fields.find((f) => f.id === QF.severity)!;
-    s.fields.push({ ...sev, id: 'customfield_10900', name: 'Impact level', clauseNames: [] });
+    // no clause names and no JQL searcher (as Jira lists Responders): JQL cannot name it. With a searcher the crawl
+    // matches it by display name, so it is a JQL clash (test/impact/unlisted-field-jql-names.test.ts)
+    s.fields.push({ ...sev, id: 'customfield_10900', name: 'Impact level', clauseNames: [], searcherKey: null });
     const r = impactOf(s, QF.severity, { kind: 'rename', newName: 'Impact level' });
     const row = all(r).find((i) => i.objectId === 'customfield_10900')!;
     expect(row.effect).toBe('MAY_CHANGE');
@@ -164,7 +166,7 @@ describe('delete or rename of a field whose name another custom field shares', (
     const r = impactOf(sharedSeverity(), QF.severity, { kind: 'delete' });
     const filter = one(r, 'filter', QFILTER.openS1)[0]!;
     expect(`${filter.effect} ${filter.rule}`).toBe('MAY_CHANGE F-06');
-    expect(filter.consequence).toBe(`The filter's JQL names the field only by a name another custom field also has: "Severity" is also a JQL name of "Severity" (customfield_10999), so once this field is in the trash that name is expected to mean that field only, and the JQL to stay valid; which field Jira matched for the name before was not read, so what it returns may change (not tested: no two custom fields on the test site share a name); restoring the field from the trash within 60 days repairs it`);
+    expect(filter.consequence).toBe(`The filter's JQL names the field only by a name another custom field also has: "Severity" is also a JQL name of "Severity" (customfield_10999), so once this field is in the trash that name is expected to mean that field only, and the JQL to stay valid; which field Jira matched for the name before was not read, so what it returns may change (not tested); restoring the field from the trash within 60 days repairs it`);
     expect(filter.summary).toBe('The name is shared with another field: results may change (not tested)');
     const board = one(r, 'board', QBOARD.incident)[0]!;
     expect(`${board.effect} ${board.rule}`).toBe('MAY_CHANGE F-06');

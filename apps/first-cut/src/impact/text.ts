@@ -3,6 +3,7 @@ import type { Snapshot, Stage, StageMeta } from '../model/types';
 import { fieldModelOf } from './field-model';
 import type { ChangeSpec, Effect, ImpactItem } from './types';
 import { andList, q } from './dependents';
+import { transitionsOnScreens } from '../crawl/transition-screens';
 
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -256,7 +257,8 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
   if (change?.kind === 'setRequiredInFieldScheme' && change.required && makesRequired(items)) {
     const createActions = (auto as { createActions?: unknown } | null)?.createActions;
     if (!Array.isArray(createActions)) lines.push(CREATE_ACTIONS_LINE);
-    lines.push(TRANSITION_SCREENS_LINE);
+    // a snapshot whose workflow records list every transition that shows a screen covers them all
+    if (transitionsOnScreens(snapshot.workflows) === null) lines.push(TRANSITION_SCREENS_LINE);
   }
   return lines;
 }

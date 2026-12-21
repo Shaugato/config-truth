@@ -8,7 +8,7 @@ import { STAGE_OUTPUTS, emptySnapshot } from '../src/model/types';
 import type { AutomationRef, Snapshot } from '../src/model/types';
 import { VALUE_COUNT_APPROXIMATE_NOTE, VALUE_COUNT_RETRY, configHidesFieldRefusal, configLacksFieldRefusal, contextsReadIn, emptyValuesJql, withWorkTypesByScheme, jqlCheckErrorsOf, makeRunId, narrowContextRefusal, siteBaseUrl, unsupportedJqlNote, valueCountNoteAsksRetry, valueCountStatusNote, workTypesByScheme } from '../src/resolver-deps';
 import { notCovered } from '../src/impact/text';
-import { fieldOptions, fieldSummaries } from '../src/impact/engine';
+import { fieldOptions, fieldSummaries, impactOf } from '../src/impact/engine';
 import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, schemeLacksFieldRefusal } from '../src/resolver';
 import { ADMIN_CHECK_FAILED, FORBIDDEN, jiraAdminCheck, screenLacksFieldRefusal } from '../src/resolver';
 import { readFileSync } from 'node:fs';
@@ -24,9 +24,11 @@ import type { FieldOptionsAnswer, ResolverDeps } from '../src/resolver';
 import { AUTOMATION_META_KEY, automationSummaryOf } from '../src/resolver';
 import { coverageOf } from '../src/resolver-deps';
 import type { KvsLike } from '../src/store/kvs';
-import { FIXTURE_VALUE_COUNTS, FX_FIELD, FX_SCHEME, fixtureJqlCheckErrors, fixtureSnapshot } from '../ui/src/fixture-snapshot';
+import { FIXTURE_FIELD_DESCRIPTIONS, FIXTURE_VALUE_COUNTS, FX_FIELD, FX_SCHEME, fixtureJqlCheckErrors, fixtureSnapshot } from '../ui/src/fixture-snapshot';
+import { IMPORT_PARTS_MISSING, IMPORT_STAGING_KEY, idleSchemeUseByField, packImpactReport, readLiveFieldDescription, splitForStaging, unpackImpactReport } from '../src/resolver-deps';
+import type { ImpactAnswer } from '../src/resolver-deps';
 import { memoryKvs } from '../src/store/kvs';
-import { CONFIG, F, P, quillbrookSnapshot } from './fixtures/snapshot';
+import { CONFIG, F, FILTER, P, quillbrookSnapshot } from './fixtures/snapshot';
 import { SnapshotStore } from '../src/store/snapshot-store';
 import type { ArrayKey } from '../src/store/snapshot-store';
 
@@ -83,6 +85,7 @@ function harness(o: { fetch?: JiraFetch; now?: Date; baseUrl?: string | null } =
     now: () => o.now ?? NOW,
     baseUrl: async () => (o.baseUrl === undefined ? 'https://example.atlassian.net' : o.baseUrl),
     random: () => 0.5,
+    importStaging: kvs,
   };
   return { kvs, store, enqueued, deps, methods: buildResolverMethods(deps) };
 }
@@ -931,8 +934,8 @@ describe('a multi-part automation import is one import', () => {
     const parts = planImportBatches(file);
     expectOk(await h2.methods['automation.import']({ ...(parts[0] as (typeof parts)[number]).payload, part: { importId: 'stopped', index: 0, count: parts.length } }));
     expect((await h2.store.getAutomation())?.importedAt).toBe('2026-12-19T00:00:00.000Z');
-    // a part out of order (or of another import) is merged as a file of its own: the time stays
-    expectOk(await h2.methods['automation.import']({ ...(parts[2] as (typeof parts)[number]).payload, part: { importId: 'stopped', index: 2, count: parts.length } }));
+    // a part out of order (or of another import) is refused: the parts before it are not all held, so nothing is stored
+    expectError(await h2.methods['automation.import']({ ...(parts[2] as (typeof parts)[number]).payload, part: { importId: 'stopped', index: 2, count: parts.length } }), 'IMPORT_PARTS_MISSING');
     expect((await h2.store.getAutomation())?.importedAt).toBe('2026-12-19T00:00:00.000Z');
     // a one-call import that replaces every stored rule clears the leftover state and moves the time
     h2.deps.now = () => new Date('2026-12-21T00:00:00.000Z');
@@ -1997,7 +2000,7 @@ describe('KVS reads: fields.list, field.options and the Make-required count read
       const whole = await h.store.readSnapshot();
       if (!whole) throw new Error('no snapshot');
       h.read.length = 0;
-      expect(expectOk(await h.methods['fields.list']({}))).toEqual({ asOf: whole.asOf, fields: fieldSummaries(whole) });
+      expect(expectOk(await h.methods['fields.list']({}))).toEqual({ asOf: whole.asOf, fields: fieldSummaries(whole), idleSchemeUse: idleSchemeUseByField(whole) });
       const listRead = arraysRead(h.read, snap.runId);
       for (const k of ['filters', 'workflows', 'workflowSchemes', 'screens', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields', 'fieldConfigs', 'fieldConfigSchemes', 'workTypes']) expect(listRead.has(k), k).toBe(false);
       for (const f of whole.fields) {
@@ -2081,5 +2084,474 @@ describe('KVS reads: fields.list, field.options and the Make-required count read
     expect(switched).toBe(true);
     expect(list.asOf).toBe(b.asOf);
     expect(list.fields.every((f) => f.field.name.endsWith('(new)'))).toBe(true);
+  });
+});
+
+describe('automation.import sent in parts: each part costs storage for its own size, and the file is stored once', () => {
+  /** A KVS that counts Forge's units: one per 10 KB read or written (at least one), and one per delete. */
+  function meteredKvs() {
+    const inner = memoryKvs();
+    const units = { read: 0, write: 0 };
+    const unitsOf = (json: string | undefined) => Math.max(1, Math.ceil(Buffer.byteLength(json ?? '', 'utf8') / 10240));
+    const kvs: KvsLike & { map: Map<string, string> } = {
+      map: inner.map,
+      async get<T>(key: string) {
+        units.read += unitsOf(inner.map.get(key));
+        return inner.get<T>(key);
+      },
+      async set(key, value) {
+        units.write += unitsOf(JSON.stringify(value));
+        await inner.set(key, value);
+      },
+      async delete(key) {
+        units.write += 1;
+        await inner.delete(key);
+      },
+      async listKeys(prefix) {
+        return inner.listKeys(prefix);
+      },
+    };
+    return { kvs, units };
+  }
+  const refsFor = (rules: number, perRule: number) => {
+    const ruleIds: string[] = [];
+    const refs: AutomationRef[] = [];
+    for (let i = 0; i < rules; i++) {
+      const ruleId = `01900000-0000-7000-8000-${String(i).padStart(12, '0')}`;
+      ruleIds.push(ruleId);
+      for (let j = 0; j < perRule; j++) {
+        refs.push({
+          ruleId, ruleName: `Escalate incident rule ${i + 1}`, state: 'ENABLED', componentKind: 'action', componentType: 'jira.issue.edit', fieldId: `customfield_${10114 + j}`,
+          form: 'NAME', asWritten: 'Severity', path: `components[${j}].value.operations[0].field.value`, projectIds: ['10036'],
+        });
+      }
+    }
+    return { ruleCount: rules, ruleIds, refs };
+  };
+
+  it('6,000 rules with 4 references each: every part but the last writes about its own size, and the whole import stays inside one minute of Forge\'s limits', async () => {
+    const { kvs, units } = meteredKvs();
+    const store = new SnapshotStore(kvs);
+    const methods = buildResolverMethods({ ...harness().deps, store, importStaging: kvs, now: () => NOW });
+    const file = refsFor(6000, 4);
+    const parts = planImportBatches(file);
+    expect(parts.length).toBeGreaterThan(15);
+    const perPart: { read: number; write: number; bytes: number }[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const payload = { ...(parts[i] as (typeof parts)[number]).payload, part: { importId: 'big-file', index: i, count: parts.length } };
+      const before = { ...units };
+      expectOk(await methods['automation.import'](payload));
+      perPart.push({ read: units.read - before.read, write: units.write - before.write, bytes: Buffer.byteLength(JSON.stringify(payload), 'utf8') });
+    }
+    const stored = await store.getAutomation();
+    expect(stored?.ruleCount).toBe(6000);
+    expect(stored?.ruleIds).toHaveLength(6000);
+    expect(stored?.refs).toHaveLength(24000);
+    // the same file sent in one call stores the same import
+    expect(stored).toEqual(mergeAutomationImport(null, file, NOW.toISOString()));
+    // no staged value is left
+    expect([...kvs.map.keys()].filter((k) => k.startsWith(IMPORT_STAGING_KEY))).toEqual([]);
+    const importUnits = [...kvs.map.entries()].filter(([k]) => k.startsWith('ct:auto:import')).reduce((n, [, v]) => n + Math.max(1, Math.ceil(Buffer.byteLength(v, 'utf8') / 10240)), 0);
+    // a staged part writes its own size (a handful of values) plus the small index, never what earlier parts sent
+    // (a staged piece holds the part's JSON as a string, so its quotes are escaped once more: up to a quarter larger)
+    for (const p of perPart.slice(0, -1)) {
+      expect(p.write).toBeLessThanOrEqual(Math.ceil((p.bytes * 1.25) / 10240) + 8);
+      expect(p.read).toBeLessThanOrEqual(4);
+    }
+    // the last part reads the staged parts once and writes the import once
+    const last = perPart.at(-1)!;
+    expect(last.write).toBeLessThanOrEqual(importUnits * 1.3 + 200);
+    const total = perPart.reduce((t, p) => ({ read: t.read + p.read, write: t.write + p.write }), { read: 0, write: 0 });
+    // measured: 20 parts, the stored import 777 units; 935 read and 1,861 written in all, the last part 916 and 930
+    // about twice the file in writes (staged, then stored), not the square of the parts (10,131 write units before)
+    expect(total.write).toBeLessThan(importUnits * 2.6 + 300);
+    expect(total.write).toBeLessThan(4000);
+    expect(total.read).toBeLessThan(4000);
+  }, 60000);
+
+  it('a file whose import stops part way leaves the stored import as it was; its next part 0 starts again', async () => {
+    const h = harness();
+    expectOk(await h.methods['automation.import']({ ruleCount: 1, ruleIds: ['earlier'], refs: [] }));
+    const before = await h.store.getAutomation();
+    const parts = planImportBatches(refsFor(1500, 4));
+    expect(parts.length).toBeGreaterThan(2);
+    for (let i = 0; i < 2; i++) expectOk(await h.methods['automation.import']({ ...(parts[i] as (typeof parts)[number]).payload, part: { importId: 'stopped', index: i, count: parts.length } }));
+    expect(await h.store.getAutomation()).toEqual(before);
+    // a new import of the file: the stopped one's staged values go, and its own parts are stored whole
+    for (let i = 0; i < parts.length; i++) expectOk(await h.methods['automation.import']({ ...(parts[i] as (typeof parts)[number]).payload, part: { importId: 'again', index: i, count: parts.length } }));
+    const stored = await h.store.getAutomation();
+    expect(stored?.ruleCount).toBe(1501);
+    expect(stored?.refs).toHaveLength(6000);
+    expect([...h.kvs.map.keys()].filter((k) => k.startsWith(IMPORT_STAGING_KEY))).toEqual([]);
+  });
+
+  it('a part sent again after a refused storage call is taken, and the file is stored whole; a part of another import is refused', async () => {
+    const inner = memoryKvs();
+    let refuseNext = false;
+    const kvs: KvsLike = {
+      ...inner,
+      async set(key, value) {
+        if (refuseNext && key.startsWith(IMPORT_STAGING_KEY)) {
+          refuseNext = false;
+          throw Object.assign(new Error('Too many requests'), { code: 'TOO_MANY_REQUESTS', responseDetails: { status: 429 } });
+        }
+        await inner.set(key, value);
+      },
+    };
+    const store = new SnapshotStore(kvs);
+    const methods = buildResolverMethods({ ...harness().deps, store, importStaging: kvs });
+    const file = refsFor(1500, 4);
+    const parts = planImportBatches(file);
+    const send = (i: number, importId = 'retried') => methods['automation.import']({ ...(parts[i] as (typeof parts)[number]).payload, part: { importId, index: i, count: parts.length } });
+    expectOk(await send(0));
+    refuseNext = true;
+    expectError(await send(1), 'STORAGE_BUSY');
+    // a part of another import in between is refused, and changes nothing
+    expectError(await send(1, 'other'), IMPORT_PARTS_MISSING);
+    expectOk(await send(1));
+    // the same part again (its answer was lost) is taken too
+    expectOk(await send(1));
+    for (let i = 2; i < parts.length; i++) expectOk(await send(i));
+    expect(await store.getAutomation()).toEqual(mergeAutomationImport(null, file, NOW.toISOString()));
+    expect(ERROR_MESSAGES[IMPORT_PARTS_MISSING]).toBe('The earlier parts of this import are no longer held (another import started, or the import was cleared), so this file was not imported. Import the file again.');
+  });
+
+  it('Clear import while a file is being sent removes its staged parts; the next part is refused and stores nothing', async () => {
+    const h = harness();
+    const parts = planImportBatches(refsFor(1500, 4));
+    const send = (i: number) => h.methods['automation.import']({ ...(parts[i] as (typeof parts)[number]).payload, part: { importId: 'cleared', index: i, count: parts.length } });
+    expectOk(await send(0));
+    expectOk(await send(1));
+    expect([...h.kvs.map.keys()].some((k) => k.startsWith(IMPORT_STAGING_KEY))).toBe(true);
+    expectOk(await h.methods['automation.clear']({}));
+    expect([...h.kvs.map.keys()].filter((k) => k.startsWith('ct:auto:'))).toEqual([]);
+    expectError(await send(2), IMPORT_PARTS_MISSING);
+    expect(await h.store.getAutomation()).toBeNull();
+  });
+
+  it('a staged value stays under 150 KB of UTF-8 and never splits a character', () => {
+    const text = JSON.stringify({ refs: Array.from({ length: 30000 }, (_, i) => ({ ruleName: `Régle d’escalade ${i} 🚨 “S1”`, path: 'components[0].value' })) });
+    const pieces = splitForStaging(text);
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(pieces.join('')).toBe(text);
+    for (const p of pieces) {
+      expect(Buffer.byteLength(JSON.stringify({ piece: p }), 'utf8')).toBeLessThanOrEqual(150_000);
+      const last = p.charCodeAt(p.length - 1);
+      expect(last >= 0xd800 && last <= 0xdbff).toBe(false);
+    }
+  });
+
+  it('the fixture transport stages the parts the same way: a failed part leaves the stored import as it was', async () => {
+    const tr = createFixtureTransport();
+    tr.backend.snapshot.automation = null;
+    const parts = planImportBatches(refsFor(1500, 4));
+    const a = await tr.invoke('automation.import', { ...(parts[0] as (typeof parts)[number]).payload, part: { importId: 'fx', index: 0, count: parts.length } } as never);
+    expect(a.ok).toBe(true);
+    expect(tr.backend.snapshot.automation).toBeNull();
+  });
+
+  it('src/index.ts gives the resolver the KVS for staging', () => {
+    const src = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8');
+    expect(src).toContain('importStaging: forgeKvs()');
+  });
+});
+
+describe('field.options reads the field\'s description live from Jira and never stores it', () => {
+  const LIVE = 'Owner: Priya Raman (priya.raman@example.com). Ask before changing the options.';
+  const searchPath = (id: string) => `/rest/api/3/field/search?type=custom&id=${id}`;
+  function describingJira(answer: (path: string) => { status: number; body: unknown } | 'throw') {
+    const calls: string[] = [];
+    const fetch: JiraFetch = async (path) => {
+      calls.push(path);
+      const a = answer(path);
+      if (a === 'throw') throw new Error('socket hang up');
+      const text = typeof a.body === 'string' ? a.body : JSON.stringify(a.body);
+      return { status: a.status, headers: { get: () => null }, text: async () => text };
+    };
+    return { fetch, calls };
+  }
+  const liveAnswer = (path: string) =>
+    path === searchPath('customfield_10031')
+      ? { status: 200, body: { total: 1, values: [{ id: 'customfield_10031', name: 'Severity', description: LIVE }] } }
+      : { status: 404, body: {} };
+
+  it('answers the description Jira holds now, not one a snapshot stored, from GET field/search filtered to the field id', async () => {
+    const jira = describingJira(liveAnswer);
+    const h = harness({ fetch: jira.fetch });
+    const snap = await writeSnapshot(h.store);
+    // a snapshot written by an earlier version, with a description stored in the field record
+    await h.store.writeArray(snap.runId, 'fields', snap.fields.map((f) => ({ ...f, description: 'Stored text from an earlier crawl' })));
+    const opts = expectOk(await h.methods['field.options']({ fieldId: 'customfield_10031' })) as FieldOptionsAnswer;
+    expect(opts.liveDescription).toBe(LIVE);
+    expect(jira.calls).toEqual([searchPath('customfield_10031')]);
+  });
+
+  it('an empty description is null ("none" on the page); a failed read leaves liveDescription out and the rest of the answer as it is', async () => {
+    const empty = describingJira(() => ({ status: 200, body: { values: [{ id: 'customfield_10031', description: '' }] } }));
+    const h0 = harness({ fetch: empty.fetch });
+    await writeSnapshot(h0.store);
+    expect((expectOk(await h0.methods['field.options']({ fieldId: 'customfield_10031' })) as FieldOptionsAnswer).liveDescription).toBeNull();
+
+    const reference = harness();
+    await writeSnapshot(reference.store);
+    const plain = expectOk(await reference.methods['field.options']({ fieldId: 'customfield_10031' }));
+    expect('liveDescription' in plain).toBe(false);
+    const failures: ((path: string) => { status: number; body: unknown } | 'throw')[] = [
+      () => ({ status: 500, body: 'oops' }),
+      () => ({ status: 403, body: {} }),
+      () => ({ status: 200, body: 'not json' }),
+      () => ({ status: 200, body: { total: 0, values: [] } }),
+      // Jira ignores an id filter it cannot use and lists other fields: never another field's description
+      () => ({ status: 200, body: { values: [{ id: 'customfield_10027', description: 'Another field' }] } }),
+      () => ({ status: 200, body: { values: [{ id: 'customfield_10031', description: { type: 'doc' } }] } }),
+      () => 'throw',
+    ];
+    for (const fail of failures) {
+      const h = harness({ fetch: describingJira(fail).fetch });
+      await writeSnapshot(h.store);
+      const a = expectOk(await h.methods['field.options']({ fieldId: 'customfield_10031' }));
+      expect('liveDescription' in a).toBe(false);
+      expect(a).toEqual(plain);
+    }
+  });
+
+  it('a read that takes longer than the limit is dropped; an id that is not a custom field\'s is never sent', async () => {
+    const slow: JiraFetch = () => new Promise(() => {});
+    expect(await readLiveFieldDescription(slow, 'customfield_10031', 20)).toBeUndefined();
+    const jira = describingJira(liveAnswer);
+    expect(await readLiveFieldDescription(jira.fetch, 'summary')).toBeUndefined();
+    expect(await readLiveFieldDescription(jira.fetch, 'customfield_10031,customfield_10032')).toBeUndefined();
+    expect(jira.calls).toEqual([]);
+    expect(await readLiveFieldDescription(jira.fetch, 'customfield_10031')).toBe(LIVE);
+  });
+
+  it('nothing is written to storage or a log: field.options makes no KVS write, and the text is in no stored value', async () => {
+    const jira = describingJira(liveAnswer);
+    const h = harness({ fetch: jira.fetch });
+    await writeSnapshot(h.store);
+    const before = new Map(h.kvs.map);
+    const writes: string[] = [];
+    const origSet = h.kvs.set.bind(h.kvs);
+    const origDelete = h.kvs.delete.bind(h.kvs);
+    h.kvs.set = async (key, value) => {
+      writes.push(key);
+      await origSet(key, value);
+    };
+    h.kvs.delete = async (key) => {
+      writes.push(key);
+      await origDelete(key);
+    };
+    const logged: unknown[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => {
+      const orig = console[k];
+      console[k] = (...args: unknown[]) => {
+        logged.push(...args);
+      };
+      return () => {
+        console[k] = orig;
+      };
+    });
+    try {
+      const opts = expectOk(await h.methods['field.options']({ fieldId: 'customfield_10031' })) as FieldOptionsAnswer;
+      expect(opts.liveDescription).toBe(LIVE);
+    } finally {
+      for (const restore of spies) restore();
+    }
+    expect(writes).toEqual([]);
+    expect(h.kvs.map).toEqual(before);
+    expect([...h.kvs.map.values()].some((v) => v.includes('Priya'))).toBe(false);
+    expect(JSON.stringify(logged)).not.toContain('Priya');
+  });
+
+  it('the fixture snapshot stores no description; the fixture transport answers the seeded descriptions as the live read', async () => {
+    expect(fixtureSnapshot().fields.every((f) => f.description === null)).toBe(true);
+    expect(fixtureSnapshot().screens.every((s) => s.description === null)).toBe(true);
+    expect(fixtureSnapshot().fieldSchemes.every((s) => s.description === null)).toBe(true);
+    const tr = createFixtureTransport();
+    const a = await tr.invoke('field.options', { fieldId: FX_FIELD.severity });
+    expect(a.ok && (a.value as FieldOptionsAnswer).liveDescription).toBe(FIXTURE_FIELD_DESCRIPTIONS[FX_FIELD.severity]);
+  });
+});
+
+describe('field.impact answer size: kept under Forge\'s 5 MB invoke answer limit', () => {
+  /** quillbrookSnapshot with `projects` more projects and `filters` more filters shared with logged-in users that name Severity with no project clause. */
+  function bigSite(projects: number, filters: number): Snapshot {
+    const snap = quillbrookSnapshot();
+    for (let i = 0; i < projects; i++) snap.projects.push({ id: String(20000 + i), key: `TEAM${i}`, name: `Team ${i}`, typeKey: 'software', simplified: false });
+    const base = snap.filters.find((f) => f.id === FILTER.openSev1);
+    const baseRef = snap.jqlFieldRefs.find((r) => r.sourceId === FILTER.openSev1);
+    if (!base || !baseRef) throw new Error('no Open Sev-1 filter in the fixture');
+    for (let i = 0; i < filters; i++) {
+      const id = String(50000 + i);
+      snap.filters.push({ ...base, id, name: `Team filter ${i}`, jql: 'Severity = "Sev-1" AND resolution = EMPTY ORDER BY created DESC', sharing: 'loggedin', sharedProjectIds: [] });
+      snap.jqlFieldRefs.push({ ...baseRef, sourceId: id });
+    }
+    return snap;
+  }
+  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
+
+  it('1000 projects and 1000 unscoped filters naming a global field: the Delete answer is under 5 MB and unpacks to the engine report', async () => {
+    const h = harness();
+    const snap = bigSite(1000, 1000);
+    await storeSnapshot(h.store, snap);
+    const answer = await h.methods['field.impact']({ fieldId: F.severity, change: { kind: 'delete' } });
+    expect(bytes(answer)).toBeLessThan(5_000_000);
+    const wire = expectOk(answer) as ImpactAnswer;
+    // the project lists were shared, not cut: every row is there with every key
+    expect(wire.trimmed).toBeUndefined();
+    expect(wire.projectKeyLists?.length).toBeGreaterThan(0);
+    const engine = impactOf(snap, F.severity, { kind: 'delete' });
+    expect(bytes(engine)).toBeGreaterThan(5_000_000);
+    expect(unpackImpactReport(wire)).toEqual(engine);
+  }, 60000);
+
+  it('a report within the budget is sent exactly as the engine made it', async () => {
+    const h = harness();
+    const snap = quillbrookSnapshot();
+    await storeSnapshot(h.store, snap);
+    const a = expectOk(await h.methods['field.impact']({ fieldId: F.severity, change: { kind: 'delete' } })) as ImpactAnswer;
+    expect(a).toEqual(impactOf(snap, F.severity, { kind: 'delete' }));
+    expect('projectKeyLists' in a).toBe(false);
+  });
+
+  it('still too large once the lists are shared: rows are left out least serious first, counted in trimmed; totals and the issues row stay', () => {
+    const report = impactOf(bigSite(50, 300), F.severity, { kind: 'delete' });
+    const full = bytes(report);
+    // just under the whole report: the lists are shared and nothing is left out
+    const shared = packImpactReport(report, full - 1);
+    expect(shared.trimmed).toBeUndefined();
+    expect(bytes(shared)).toBeLessThan(full);
+    // a little under the shared size: some rows must go
+    const budget = bytes(shared) - 3000;
+    const cut = packImpactReport(report, budget);
+    expect(bytes(cut)).toBeLessThanOrEqual(budget);
+    const left = cut.trimmed?.leftOut;
+    expect(left).toBeDefined();
+    const unpacked = unpackImpactReport(cut);
+    expect(unpacked.totals).toEqual(report.totals);
+    expect(unpacked.headline).toBe(report.headline);
+    const shown = unpacked.groups.flatMap((g) => g.items);
+    const all = report.groups.flatMap((g) => g.items);
+    for (const e of ['BREAKS', 'MAY_CHANGE', 'COSMETIC', 'NONE'] as const) {
+      expect(shown.filter((i) => i.effect === e).length + (left?.[e] ?? 0)).toBe(all.filter((i) => i.effect === e).length);
+    }
+    // a more serious effect loses rows only once every less serious row is gone
+    const order = ['NONE', 'COSMETIC', 'MAY_CHANGE', 'BREAKS'] as const;
+    for (let k = 1; k < order.length; k++) {
+      if ((left?.[order[k] as (typeof order)[number]] ?? 0) > 0) for (const less of order.slice(0, k)) expect(shown.some((i) => i.effect === less && i.objectKind !== 'issues')).toBe(false);
+    }
+    expect(shown.filter((i) => i.objectKind === 'issues')).toEqual(all.filter((i) => i.objectKind === 'issues'));
+    // every row still shown has its own project keys back
+    for (const it of shown) expect(all).toContainEqual(it);
+  });
+});
+
+describe('a multi-part import whose last part was stored is not answered as failed when the staging cleanup fails', () => {
+  const refsFor = (rules: number) => {
+    const ruleIds: string[] = [];
+    const refs: AutomationRef[] = [];
+    for (let i = 0; i < rules; i++) {
+      const ruleId = `rule-${i}`;
+      ruleIds.push(ruleId);
+      for (let j = 0; j < 3; j++) {
+        refs.push({ ruleId, ruleName: `Escalate incident rule ${i + 1}`, state: 'ENABLED', componentKind: 'action', componentType: 'jira.issue.edit', fieldId: `customfield_${10114 + j}`, form: 'NAME', asWritten: 'Severity', path: `components[${j}].value.operations[0].field.value`, projectIds: ['10036'] });
+      }
+    }
+    return { ruleCount: rules, ruleIds, refs };
+  };
+
+  for (const failure of [
+    { name: 'a plain storage error, once', err: () => new Error('KVS write failed'), times: 1 },
+    { name: 'the storage limit, every time', err: () => Object.assign(new Error('Too many requests'), { code: 'TOO_MANY_REQUESTS', responseDetails: { status: 429 } }), times: Infinity },
+  ]) {
+    it(`the staging index delete fails (${failure.name}): the last part answers ok, the file is stored once, and the next import starts clean`, async () => {
+      const inner = memoryKvs();
+      let failures = 0;
+      let storedWrites = 0;
+      const kvs: KvsLike = {
+        ...inner,
+        async set(key, value) {
+          if (key === 'ct:auto:import') storedWrites += 1;
+          await inner.set(key, value);
+        },
+        async delete(key) {
+          if (key === IMPORT_STAGING_KEY && failures < failure.times) {
+            failures += 1;
+            throw failure.err();
+          }
+          await inner.delete(key);
+        },
+      };
+      const store = new SnapshotStore(kvs);
+      const methods = buildResolverMethods({ ...harness().deps, store, importStaging: kvs, now: () => NOW });
+      const file = refsFor(700);
+      const parts = planImportBatches(file);
+      expect(parts.length).toBeGreaterThan(1);
+      for (let i = 0; i < parts.length; i++) expectOk(await methods['automation.import']({ ...(parts[i] as (typeof parts)[number]).payload, part: { importId: 'cleanup', index: i, count: parts.length } }));
+      expect(await store.getAutomation()).toEqual(mergeAutomationImport(null, file, NOW.toISOString()));
+      expect(storedWrites).toBe(1);
+      // the index the failed delete left still names every piece it lists (the pieces go only once the index is gone)
+      const index = inner.map.get(IMPORT_STAGING_KEY);
+      if (index !== undefined) {
+        const s = JSON.parse(index) as { gen: number; pieces: number[] };
+        s.pieces.forEach((n, part) => {
+          for (let j = 0; j < n; j++) expect(inner.map.has(`${IMPORT_STAGING_KEY}:g${s.gen}:${part}:${j}`)).toBe(true);
+        });
+      }
+    });
+  }
+});
+
+describe('field schemes no listed project uses: field.options idleSchemes and fields.list idleSchemeUse', () => {
+  /** The fixture with Customer impact moved out of every scheme a project uses, into scheme 2 (its projects deleted). */
+  function onlyInIdleScheme(extra?: (s: Snapshot) => void): Snapshot {
+    const snap = fixtureSnapshot();
+    for (const s of snap.fieldSchemes) s.fieldIds = s.fieldIds.filter((f) => f !== FX_FIELD.customerImpact);
+    snap.fieldSchemeItems = snap.fieldSchemeItems.filter((i) => i.fieldId !== FX_FIELD.customerImpact);
+    snap.fieldSchemes.push({ id: '2', name: 'Service desk lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [FX_FIELD.customerImpact], reportedFieldsCount: 31 });
+    extra?.(snap);
+    return snap;
+  }
+
+  it('a field only in a scheme no project uses: idleSchemes names it with use none; fields.list marks the field; the engine options leave it out', async () => {
+    const h = harness();
+    const snap = onlyInIdleScheme();
+    await storeSnapshot(h.store, snap);
+    const opts = expectOk(await h.methods['field.options']({ fieldId: FX_FIELD.customerImpact })) as FieldOptionsAnswer;
+    expect(opts.fieldSchemes.some((s) => s.id === '2')).toBe(false);
+    expect(opts.fieldSchemes.some((s) => s.holdsField)).toBe(false);
+    expect(opts.idleSchemes).toEqual([{ id: '2', name: 'Service desk lab field scheme', isDefault: false, use: 'none' }]);
+    const list = expectOk(await h.methods['fields.list']({}));
+    expect(list.idleSchemeUse).toEqual({ [FX_FIELD.customerImpact]: 'none' });
+    expect(list.fields.find((f) => f.field.id === FX_FIELD.customerImpact)?.projectReach).toBe(0);
+    // a field also in a scheme a project uses is not marked; Severity has no idle scheme
+    expect((expectOk(await h.methods['field.options']({ fieldId: FX_FIELD.severity })) as FieldOptionsAnswer).idleSchemes).toEqual([]);
+  });
+
+  it('a scheme only a project the app cannot see uses is "unseen" (as the engine reads the stage warning); one warned under two schemes is "maybeUnseen"', async () => {
+    const { unseenProjectWarning } = await import('../src/crawl/field-schemes');
+    const h = harness();
+    const snap = onlyInIdleScheme((s) => {
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+    });
+    await storeSnapshot(h.store, snap);
+    expect((expectOk(await h.methods['field.options']({ fieldId: FX_FIELD.customerImpact })) as FieldOptionsAnswer).idleSchemes.map((s) => s.use)).toEqual(['unseen']);
+    expect(expectOk(await h.methods['fields.list']({})).idleSchemeUse).toEqual({ [FX_FIELD.customerImpact]: 'unseen' });
+
+    const h2 = harness();
+    const twice = onlyInIdleScheme((s) => {
+      s.fieldSchemes.push({ id: '3', name: 'Old lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [], reportedFieldsCount: 0 });
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '3', name: 'Old lab field scheme' }, '10099', 'LAB'));
+    });
+    await storeSnapshot(h2.store, twice);
+    expect((expectOk(await h2.methods['field.options']({ fieldId: FX_FIELD.customerImpact })) as FieldOptionsAnswer).idleSchemes.map((s) => s.use)).toEqual(['maybeUnseen']);
+  });
+
+  it('a field-configuration snapshot has no idle schemes', async () => {
+    const h = harness();
+    await storeSnapshot(h.store, fieldConfigurationsSnapshot());
+    expect((expectOk(await h.methods['field.options']({ fieldId: FX_FIELD.severity })) as FieldOptionsAnswer).idleSchemes).toEqual([]);
+    expect(expectOk(await h.methods['fields.list']({})).idleSchemeUse).toEqual({});
   });
 });

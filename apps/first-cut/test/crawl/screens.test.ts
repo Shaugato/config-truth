@@ -9,6 +9,10 @@ import { fakeCtx, seed } from './fake-ctx';
 import { fakeJira } from './fake-jira';
 import type { Route } from './fake-jira';
 
+// customfield_10003's screensCount is 0 in FIELDS, and the stage does not read the screens of such a field
+// (screens-count-skip.test.ts); here its count is unknown, so its screens call is made and answers 400
+const FIELDS_UNCOUNTED = FIELDS.map((f) => (f.id === 'customfield_10003' ? { ...f, screensCount: null } : f));
+
 const routes: Route[] = [
   { path: '/rest/api/3/field/customfield_10001/screens', paged: { items: SEVERITY_SCREENS_RAW, style: 'offset', pageSize: 1 } },
   { path: '/rest/api/3/field/customfield_10002/screens', paged: { items: STORY_POINTS_SCREENS_RAW, style: 'offset', pageSize: 50 } },
@@ -70,7 +74,7 @@ describe('screens stage', () => {
     const jira = fakeJira(routes);
     const f = fakeCtx(jira.fetch);
     await seed(f, 'projects', PROJECTS);
-    await seed(f, 'fields', FIELDS);
+    await seed(f, 'fields', FIELDS_UNCOUNTED);
     expect(await screensStage.run(f.ctx)).toEqual({ done: true, count: 3 });
     expect(await f.ctx.read('screenFieldUses')).toEqual([
       { fieldId: 'customfield_10001', screenId: '1' },
@@ -194,7 +198,7 @@ describe('screens stage', () => {
     const jira = fakeJira([...routes.filter((r) => !String(r.path).includes('mapping')), { path: /issuetypescreenscheme\/mapping/, status: 404 }]);
     const f = fakeCtx(jira.fetch);
     await seed(f, 'projects', PROJECTS);
-    await seed(f, 'fields', FIELDS);
+    await seed(f, 'fields', FIELDS_UNCOUNTED);
     expect(await screensStage.run(f.ctx)).toEqual({ done: true, count: 3 });
     expect(f.warnings).toEqual(['screens: 400 on /rest/api/3/field/customfield_10003/screens; the screens of customfield_10003 could not be listed (locked or unsupported field)']);
     expect(f.logs.some((l) => l.startsWith('screens: 404 on /rest/api/3/issuetypescreenscheme/mapping'))).toBe(true);

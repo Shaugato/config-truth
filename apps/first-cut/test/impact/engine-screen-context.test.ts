@@ -13,8 +13,10 @@ describe('impactOf: removeFromScreen', () => {
     // field configuration "ITS incident fields" makes Severity required in ITS, and this is ITS's only create screen:
     // the project gets the BREAKS row only, which also says what users no longer see
     expect(items(r, 'screens')[1]).toMatchObject({ effect: 'BREAKS', rule: 'F-26', objectKind: 'project', objectId: P.ITS, projectKeys: ['ITS'], link: '/browse/ITS' });
-    expect(items(r, 'screens')[1]?.what).toBe('"Severity" is required in ITS by field configuration "ITS incident fields", and screen "ITS incident create" is its create screen');
-    expect(items(r, 'screens')[1]?.consequence).toBe('Jira refuses to create issues in ITS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "ITS incident create", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it; users in ITS no longer see the field on create as mapped');
+    // ITS has its own context of Severity, limited to issue type 10010: the global context does not cover ITS, so the
+    // requirement counts only for that issue type
+    expect(items(r, 'screens')[1]?.what).toBe('"Severity" is required in ITS by field configuration "ITS incident fields" for "10010", and screen "ITS incident create" is its create screen');
+    expect(items(r, 'screens')[1]?.consequence).toBe('Jira refuses to create "10010" issues in ITS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "ITS incident create", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it; users in ITS no longer see the field on create as mapped');
     // ITS has one screen scheme, so this is the create screen of every work type there
     expect(items(r, 'portal')[0]?.consequence).toBe('This is the create screen of every work type in ITS, so the request type form may lose the field');
     expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-31', objectId: '103', projectKeys: ['ITS'] });
@@ -28,11 +30,11 @@ describe('impactOf: removeFromScreen', () => {
     expect(items(r, 'screens')[1]?.consequence).toBe('Users in ITS no longer see the field on edit/view as mapped');
     const [resolve, escalate] = items(r, 'workflows');
     expect(resolve).toMatchObject({ effect: 'BREAKS', rule: 'F-30', objectId: 'its-incident/31', projectKeys: ['ITS'] });
-    expect(resolve?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Resolve" from Jira\'s screens in ITS: the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it');
+    expect(resolve?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Resolve" from Jira\'s screens on "10010" issues in ITS (which work type uses which workflow was not read): the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it');
     expect(escalate).toMatchObject({ effect: 'BREAKS', rule: 'F-30', objectId: 'its-incident/41', projectKeys: ['ITS'] });
     // a field-configuration site: E5 (a REST edit set a field on no screen) was seen on a field-schemes site only, and
     // classic Jira refuses a REST edit of a field off the edit screen, so the sentence does not offer it
-    expect(escalate?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Escalate" from Jira\'s screens in ITS: it has no screen of its own, and no edit screen there holds the field any more');
+    expect(escalate?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Escalate" from Jira\'s screens on "10010" issues in ITS (which work type uses which workflow was not read): it has no screen of its own, and no edit screen there holds the field any more');
     expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-31', objectId: '103' });
     expect(r.headline).toBe('Removing "Severity" from screen "ITS incident view and edit" breaks 2 things across 1 project; 1 thing may change.');
   });
@@ -69,7 +71,8 @@ describe('impactOf: removeFromScreen', () => {
       { ...s.workflowRuleRefs[2]!, ruleType: 'system:update-field', hasScreen: true },
     ];
     const r = impactOf(s, F.severity, { kind: 'removeFromScreen', screenId: SCREEN.itsViewEdit });
-    expect(items(r, 'workflows').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual(['BREAKS F-30 its-incident/31']);
+    // a Field changed or date validator on a transition whose screen loses the field gets a MAY_CHANGE F-30 row of its own
+    expect(items(r, 'workflows').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual(['BREAKS F-30 its-incident/31', 'MAY_CHANGE F-30 its-incident/32', 'MAY_CHANGE F-30 its-incident/33']);
     expect(items(r, 'workflows')[0]?.what).toBe('Validator "Field required" on transition "Resolve" (to "Resolved") in workflow "ITS incident workflow" names "Severity"');
     const del = impactOf(s, F.severity, { kind: 'delete' });
     expect(items(del, 'workflows').map((i) => i.what)).toEqual([
@@ -81,7 +84,8 @@ describe('impactOf: removeFromScreen', () => {
     ]);
     // without a readable subtype the rule is named generically and is not taken as requiring a value
     s.workflowRuleRefs = [{ ...s.workflowRuleRefs[0]!, ruleSubType: null }];
-    expect(items(impactOf(s, F.severity, { kind: 'removeFromScreen', screenId: SCREEN.itsViewEdit }), 'workflows')).toEqual([]);
+    // (removeFromScreen: no BREAKS row; as any validator on the field whose transition shows the screen, it may change)
+    expect(items(impactOf(s, F.severity, { kind: 'removeFromScreen', screenId: SCREEN.itsViewEdit }), 'workflows').map((i) => `${i.effect} ${i.rule}`)).toEqual(['MAY_CHANGE F-30']);
     expect(items(impactOf(s, F.severity, { kind: 'delete' }), 'workflows')[0]?.what).toContain('Validator "Validate field value"');
   });
 
@@ -114,14 +118,14 @@ describe('impactOf: hide', () => {
     expect(items(report, 'portal')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-12', objectId: REQUEST_TYPE.reportIncident, consequence: 'A hidden field cannot be shown on the request form; the request type form loses the field' });
     // one item per JQL text, and one per board built on such a filter, each named
     expect(items(report, 'jql').map((i) => `${i.effect} ${i.rule} ${i.objectKind} ${i.objectId}`)).toEqual([
-      'MAY_CHANGE F-29 filter 10600', 'MAY_CHANGE F-29 filter 10601', 'MAY_CHANGE F-29 filter 10602', 'MAY_CHANGE F-29 quickFilter 10700/10800',
+      'MAY_CHANGE F-29 filter 10600', 'MAY_CHANGE F-29 filter 10601', 'NONE F-29 filter 10602', 'MAY_CHANGE F-29 quickFilter 10700/10800',
     ]);
     expect(items(report, 'jql')[0]?.consequence).toBe('Hidden fields are dropped from the search index (Atlassian KB), so its clauses on "Severity" may match no issues from the projects that use "ITS incident fields" (not tested)');
-    expect(items(report, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectId} ${i.objectName}`)).toEqual([`MAY_CHANGE F-29 ${BOARD.incidentTriage} Incident triage`, `MAY_CHANGE F-29 ${BOARD.appsBugs} APPS bugs`]);
+    expect(items(report, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectId} ${i.objectName}`)).toEqual([`MAY_CHANGE F-29 ${BOARD.incidentTriage} Incident triage`, `NONE F-29 ${BOARD.appsBugs} APPS bugs`]);
     expect(items(report, 'boards')[0]?.what).toBe('Board "Incident triage" is built on filter "Severity triage board", which names "Severity"');
     expect(items(report, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-29', objectId: '103', projectKeys: ['ITS'] });
     expect(items(report, 'automation')[0]?.consequence).toBe("The Edit/Create issue action can no longer set a hidden field; Atlassian documents the rule log 'Some of the set fields aren't available' (an automation rule was not run)");
-    expect(report.headline).toBe('Hiding "Severity" in field configuration "ITS incident fields" breaks 1 thing across 1 project; 9 things may change.');
+    expect(report.headline).toBe('Hiding "Severity" in field configuration "ITS incident fields" breaks 1 thing across 1 project; 7 things may change.');
   });
 
   it('hiding in a configuration used by projects without JSM or validators on the field touches the configuration, JQL and the global edit action', () => {
@@ -130,7 +134,7 @@ describe('impactOf: hide', () => {
     expect(items(r, 'fieldConfigs')[0]).toMatchObject({ objectName: 'Default Field Configuration', projectKeys: ['APPS'], what: 'Field configuration "Default Field Configuration" makes "Severity" shown' });
     expect(items(r, 'fieldConfigs')[0]?.consequence).toBe('The field disappears from every screen and issue view in the projects that use "Default Field Configuration"');
     expect(items(r, 'automation')[0]?.projectKeys).toEqual(['APPS']);
-    expect(r.headline).toBe('Hiding "Severity" in field configuration "Default Field Configuration" breaks nothing the crawl can see, but 7 things may change.');
+    expect(r.headline).toBe('Hiding "Severity" in field configuration "Default Field Configuration" breaks nothing the crawl can see, but 6 things may change.');
   });
 
   it('a project-scoped Edit/Create action counts only when its project uses the configuration', () => {
@@ -169,18 +173,18 @@ describe('impactOf: narrowContext', () => {
     expect(items(r, 'data')[0]?.consequence).toBe('Values in APPS become invisible and unavailable: they stay stored but no longer show or edit there; whether search still matches them was not tested (see the JQL rows)');
     expect(items(r, 'workflows')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-09', objectId: 'apps-bug/21', projectKeys: ['APPS'] });
     expect(items(r, 'workflows')[0]?.consequence).toBe('The field is no longer available in APPS; the post function on transition "Triage" may fail or do nothing');
-    expect(items(r, 'jql').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual(['MAY_CHANGE F-20 10600', 'MAY_CHANGE F-20 10601', 'MAY_CHANGE F-20 10602', 'MAY_CHANGE F-20 10700/10800']);
+    expect(items(r, 'jql').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual(['NONE F-20 10600', 'MAY_CHANGE F-20 10601', 'MAY_CHANGE F-20 10602', 'MAY_CHANGE F-20 10700/10800']);
     expect(items(r, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual([`MAY_CHANGE F-20 ${BOARD.incidentTriage}`, `MAY_CHANGE F-20 ${BOARD.appsBugs}`]);
     expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-21', objectId: '103', projectKeys: ['APPS', 'PAPI', 'PDASH'] });
     expect(items(r, 'automation')[0]?.consequence).toBe('The rule is global, so it also runs in APPS, PAPI, PDASH, where the field is no longer available; its action "jira.issue.edit" can no longer set the field there (an automation rule was not run)');
-    expect(items(r, 'contexts')[0]?.consequence).toBe('The context covers every project today; after the change the field is available only in ITS');
-    expect(r.headline).toBe('Narrowing the context of "Severity" to ITS breaks 3 things (any values stored in 3 projects); 8 things may change.');
+    expect(items(r, 'contexts')[0]?.consequence).toBe('Today the context covers every project except ITS, which has its own context; after the change the field is available only in ITS');
+    expect(r.headline).toBe('Narrowing the context of "Severity" to ITS breaks 3 things (any values stored in 3 projects); 7 things may change.');
   });
 
   it('dropping ITS: the request type breaks; the validator with ignoreContext off may block (documented, not tested), the unreadable one may block; ITS-scoped rule parts may change', () => {
     const r = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.APPS, P.PAPI, P.PDASH] });
     expect(areaCounts(r)).toEqual({ data: 1, jql: 4, boards: 2, workflows: 2, portal: 1, automation: 2, contexts: 2 });
-    expect(items(r, 'portal')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-12', objectId: REQUEST_TYPE.reportIncident, consequence: 'The field is no longer available in ITS; the request type form loses it' });
+    expect(items(r, 'portal')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-12', objectId: REQUEST_TYPE.reportIncident, consequence: "The field is no longer available in ITS, and the request type form requires it: on a field-schemes site, Jira refused a REST create that set a field no longer in the project's field scheme (\"Field 'customfield_10050' cannot be set. It is not on the appropriate screen, or unknown.\"), and on this kind of site that was not tested, so requests raised through the form may be refused, or the form may lose the field (the request type form was not tested)" });
     const [resolve, escalate] = items(r, 'workflows');
     expect(resolve).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-09', objectId: 'its-incident/31', projectKeys: ['ITS'] });
     expect(resolve?.consequence).toBe('Issues in ITS without a value in "Severity" may no longer complete transition "Resolve": with ignoreContext off, Jira documents that the validator requires the field even where its context does not apply (not tested on a field-configuration site; on a field-schemes site, such a validator let the transition through where the project\'s field scheme did not hold the field)');
@@ -192,7 +196,7 @@ describe('impactOf: narrowContext', () => {
       'The rule runs in ITS, where the field is no longer available; its trigger "jira.issue.field.changed" no longer fires there; its condition "jira.jql.condition" on the field resolves to nothing there; its action "jira.issue.comment" on the field resolves to nothing there (an automation rule was not run)',
       'The rule is global, so it also runs in ITS, where the field is no longer available; its action "jira.issue.edit" can no longer set the field there (an automation rule was not run)',
     ]);
-    expect(r.headline).toBe('Narrowing the context of "Severity" to APPS, PAPI, PDASH breaks 2 things across 1 project (any values stored in 1 project); 10 things may change.');
+    expect(r.headline).toBe('Narrowing the context of "Severity" to APPS, PAPI, PDASH breaks 2 things across 1 project (any values stored in 1 project); 8 things may change.');
   });
 
   it('a validator with ignoreContext on stops requiring the field (MAY_CHANGE, Jira\'s REST docs); a project-scoped Edit/Create action breaks (F-21)', () => {

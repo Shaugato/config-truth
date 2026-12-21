@@ -3,19 +3,19 @@ import { numericFieldId, type FieldRec, type JqlFieldRef } from '../model/types'
 import { linkFor } from './links';
 import { hasLiveProject, type SnapshotIndex } from './index';
 import {
-  andList, automationRuleSubject, automationRules, boardSubject, combineParts, componentWords, configItemSubject, contextSubject,
+  andList, automationRuleSubject, automationRules, boardFieldUseSubject, boardSubject, combineParts, componentWords, configItemSubject, contextSubject,
   fieldSchemeSubject, isJqlComponent, jqlSources, jqlSourceSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, verdict,
-  automationScopeNotLive, automationScopeNotLiveRow,
+  automationScopeNotLive, automationScopeNotLiveRow, automationScopeUnseen, ifScopeLive,
 } from './dependents';
 import type { PartVerdict } from './dependents';
 import { FIELD_DOES_NOT_EXIST, clauseAsJiraNamesIt, jqlErrorFor, sourceJql, splitSharedRefs } from './change-delete';
-import { byNameClauseUse, writtenName } from './jql-scope';
+import { answersTo, byNameClauseUse, fieldsAnswering, fieldsUnknownToJql, saysName, writtenName } from './jql-scope';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
 import { fit } from './summary';
 import {
   BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, RENAME_ALSO_SORTS_LIKELY, RENAME_AUTOMATION_JQL_VERDICT, RENAME_BOARD_BY_NAME_SOME_VERDICT, RENAME_BOARD_BY_NAME_VERDICT, RENAME_JQL_BY_NAME_SOME_VERDICTS, RENAME_BOARD_ORDER_ONLY_VERDICT, RENAME_JQL_BY_NAME_VERDICT, RENAME_JQL_ORDER_ONLY_VERDICT, RENAME_THEN,
-  RENAME_JQL_SHARED_VERDICT, RENAME_NEW_NAME_CLASH, RENAME_ORDER_ONLY_SORT, RENAME_WHO, RULE_NOT_RUN, jqlUnknownSortError, sharedNameNote, sharedNameWords,
+  RENAME_IDLE_JQL_VERDICT, RENAME_JQL_SHARED_VERDICT, RENAME_NEW_NAME_CLASH, RENAME_ORDER_ONLY_SORT, RENAME_WHO, RULE_NOT_RUN, jqlUnknownSortError, sharedNameNote, sharedNameWords,
 } from './verdicts';
 
 const BY_ID_UNAFFECTED = 'cf[N] is an id, unaffected by the rename';
@@ -25,10 +25,12 @@ const NEW_NAME_SUMMARY = 'Shows the new name, nothing stops working';
 /** A workflow rule row: the rule holds the field by id. */
 const RENAME_RULE_CONSEQUENCE = 'The rule refers to the field by id; the workflow editor shows the new name';
 /**
- * A validator row: its own error message, when it spells the field's name, keeps the old name (messages are not read).
+ * A validator row: its own error message, when it spells the field's name, keeps the old name. The workflows stage
+ * reads every validator's parameters, its error message included, and scans them for field references, but does not
+ * keep the message, so the row cannot say whether this one spells the name.
  * Every rule on a transition with a validator on the field gets it, so the merged item says the clause once.
  */
-export const RENAME_VALIDATOR_CONSEQUENCE = `${RENAME_RULE_CONSEQUENCE}; a custom error message on the validator that spells the field's name keeps the old name (error messages are not read)`;
+export const RENAME_VALIDATOR_CONSEQUENCE = `${RENAME_RULE_CONSEQUENCE}; a custom error message on the validator that spells the field's name keeps the old name (the app does not keep validator error messages)`;
 export const RENAME_VALIDATOR_SUMMARY = 'Nothing stops working, a custom error message may still say the old name';
 
 /**
@@ -77,12 +79,13 @@ function sourceObjectKey(source: { sourceKind: JqlFieldRef['sourceKind']; source
 
 /**
  * The custom fields other than `field` that answer to `newName` in JQL: one of their clause names equals it, in any
- * letter case. The crawl matches JQL names to custom fields by clause names only (src/crawl/jql-refs.ts indexNames):
- * the display name can differ (customfield_10042 is "Project" in field/search, but its clauses are cf[10042] and
- * Project[AtlassianProject]), so a display name alone never makes JQL ambiguous.
+ * letter case. The crawl matches JQL names to custom fields by clause names (src/crawl/jql-refs.ts indexNames): the
+ * display name can differ (customfield_10042 is "Project" in field/search, but its clauses are cf[10042] and
+ * Project[AtlassianProject]), so a display name alone makes JQL ambiguous only for a field GET /field gave the app no
+ * clause names for, which the crawl matches by display name (jqlNamesOf).
  */
 function jqlClashes(ix: SnapshotIndex, field: FieldRec, wanted: string): FieldRec[] {
-  return ix.snapshot.fields.filter((o) => o.id !== field.id && o.clauseNames.some((c) => c.trim().toLowerCase() === wanted));
+  return fieldsAnswering(ix, wanted).filter((o) => o.id !== field.id);
 }
 
 /**
@@ -100,7 +103,7 @@ function newNameClashItems(ix: SnapshotIndex, field: FieldRec, wanted: string): 
   for (const other of jqlClashes(ix, field, wanted)) {
     const otherWords = `${q(other.name)} (${other.id})`;
     for (const source of jqlSources(ix.jqlRefsOf(other.id))) {
-      const ref = source.refs.find((r) => r.form === 'NAME' && writtenName(r.asWritten).trim().toLowerCase() === wanted);
+      const ref = source.refs.find((r) => r.form === 'NAME' && saysName(r.asWritten, wanted));
       if (!ref) continue;
       const subject = jqlSourceSubject(ix, source, other);
       if (!subject) continue;
@@ -149,6 +152,10 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
   const sharedFilters = new Map<string, string>();
   const idFilters = new Set<string>();
   const withNote = (text: string, note: string): string => (note === '' ? text : `${text}; ${note}`);
+  // a field no field scheme a live project uses holds is already unknown to JQL [E3, E2d]: a JQL text that says its name
+  // does not newly fail; it keeps the old name if the field comes back (RENAME_IDLE_JQL_VERDICT)
+  const idle = fieldsUnknownToJql(ix)?.has(field.id) === true;
+  const lowerWho = (who: string): string => `${who.charAt(0).toLowerCase()}${who.slice(1)}`;
   for (const source of jqlSources(ix.jqlRefsOf(field.id))) {
     const subject = jqlSourceSubject(ix, source, field);
     if (!subject) continue;
@@ -173,6 +180,11 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     }
     if (!byName) {
       pushJql(verdict('jql', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, BY_ID_UNAFFECTED_SUMMARY));
+      continue;
+    }
+    if (idle) {
+      const open = RENAME_IDLE_JQL_VERDICT;
+      pushJql(verdict('jql', open.effect, open.rule, subject, withNote(open.consequence(jqlErrorFor(byName), lowerWho(RENAME_WHO[source.sourceKind])), note), open.summary()));
       continue;
     }
     // an old name only in ORDER BY: the sort error, likely but not observed for an old name, and the same issues (P1,
@@ -214,7 +226,10 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       const subject = boardSubject(ix, board,
         `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)} ${byName !== undefined ? 'by name' : 'by id'}`, filter?.jql ?? null, field);
       if (byName === undefined) pushJql(verdict('boards', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, "Not affected: the board's filter names the field by id"));
-      else if (byName.orderOnly) {
+      else if (idle) {
+        const open = RENAME_IDLE_JQL_VERDICT;
+        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(jqlErrorFor(byName.ref), "the board's filter"), byName.note), open.summary()));
+      } else if (byName.orderOnly) {
         const sortError = jqlUnknownSortError(clauseAsJiraNamesIt(byName.ref.asWritten));
         if (clash.keys.has(`board|${board.id}`)) {
           pushJql(verdict('boards', 'MAY_CHANGE', 'F-01', subject, RENAME_ORDER_ONLY_SORT(sortError, "The board's filter"), RENAME_NEW_NAME_CLASH.summary('board')));
@@ -232,12 +247,12 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     }
     if (board.estimationFieldId === field.id) {
       items.push(verdict('boards', 'COSMETIC', 'F-05',
-        boardSubject(ix, board, `Board ${q(board.name)} estimates with ${q(name)}`, `estimationFieldId=${field.id}`),
+        boardFieldUseSubject(ix, board, `Board ${q(board.name)} estimates with ${q(name)}`, `estimationFieldId=${field.id}`, field),
         'The estimation statistic is stored by id; the board shows the new name', NEW_NAME_SUMMARY));
     }
     if (board.rankFieldId === field.id) {
       items.push(verdict('boards', 'COSMETIC', 'F-05',
-        boardSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(name)}`, `rankFieldId=${field.id}`),
+        boardFieldUseSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(name)}`, `rankFieldId=${field.id}`, field),
         'The rank field is stored by id; the board shows the new name', NEW_NAME_SUMMARY));
     }
   }
@@ -278,7 +293,13 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     const jqlNamed = named.filter(isJqlComponent);
     const otherNamed = named.filter((r) => !isJqlComponent(r));
     const parts: PartVerdict[] = [];
-    if (jqlNamed.length > 0) {
+    if (jqlNamed.length > 0 && idle) {
+      // JQL already does not know the field [E3]: the rename changes no validation now (RENAME_IDLE_JQL_VERDICT)
+      const several = jqlNamed.length > 1;
+      parts.push({ effect: 'MAY_CHANGE', rule: 'F-04',
+        text: `${andList(jqlNamed.map(componentWords))} ${several ? 'name' : 'names'} a field JQL already does not know (no field scheme a live project uses holds it): ${FIELD_DOES_NOT_EXIST(jqlNamed[0]!.asWritten)}; the rename changes nothing there now, but ${several ? 'they keep' : 'it keeps'} the old name, so if the field is added back to such a scheme, that name no longer names it`,
+        summary: 'Its JQL already fails validation, the old name stays broken if the field comes back' });
+    } else if (jqlNamed.length > 0) {
       const open = RENAME_AUTOMATION_JQL_VERDICT;
       parts.push({ effect: open.effect, rule: open.rule, text: open.consequence(andList(jqlNamed.map(componentWords)), jqlNamed.length > 1, FIELD_DOES_NOT_EXIST(jqlNamed[0]!.asWritten)), summary: open.summary() });
     }
@@ -297,7 +318,10 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     const v = combineParts(parts);
     // a part that says the rule fails or behaves differently rests on no rule run
     const text = named.length + smart.length > 0 ? `${v.text} ${RULE_NOT_RUN}` : v.text;
-    items.push(verdict('automation', v.effect, v.rule, automationRuleSubject(ix, rule, field), text, v.summary));
+    const row = verdict('automation', v.effect, v.rule, automationRuleSubject(ix, rule, field), text, v.summary);
+    // scoped only to projects the app cannot see that may be live: said as holding if one is
+    const unseen = automationScopeUnseen(ix, rule.projectIds);
+    items.push(unseen === null ? row : ifScopeLive(row, unseen));
   }
   for (const use of ix.screenUsesOf(field.id)) {
     items.push(verdict('screens', 'COSMETIC', 'F-05', screenSubject(ix, use.screenId, field), 'The screen shows the new name', NEW_NAME_SUMMARY));
@@ -322,7 +346,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
   const systemHasName = ix.snapshot.systemFields.some((s) => s.name.trim().toLowerCase() === wanted || s.clauseNames.some((c) => c.trim().toLowerCase() === wanted));
   for (const other of ix.snapshot.fields) {
     if (other.id === field.id) continue;
-    const inJql = other.clauseNames.some((c) => c.trim().toLowerCase() === wanted);
+    const inJql = answersTo(ix, other, wanted);
     if (!inJql && (other.name.trim().toLowerCase() !== wanted || systemHasName)) continue;
     const listed = clash.others.has(other.id);
     items.push(verdict('jql', 'MAY_CHANGE', 'F-16', {
@@ -334,7 +358,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       link: linkFor({ kind: 'field', fieldId: other.id }),
       evidence: `${other.id}: ${other.name}; clauseNames=${other.clauseNames.join(',') || '-'}`,
     }, inJql
-      ? `After the rename two custom fields answer to ${q(newName)}: JQL and smart values that say it may then mean either field, or Jira may ask for cf[N] instead (not tested: no two custom fields on the test site share a name)${listed ? '; each filter, quick filter and board whose JQL already says it has its own item' : ''}`
+      ? `After the rename two custom fields answer to ${q(newName)}: JQL and smart values that say it may then mean either field, or Jira may ask for cf[N] instead (not tested)${listed ? '; each filter, quick filter and board whose JQL already says it has its own item' : ''}`
       : `Its JQL clause names (${other.clauseNames.join(', ') || 'none'}) do not include that name, so JQL that says ${q(newName)} is expected to mean the renamed field; what smart values that say it resolve to was not tested`,
     inJql ? 'Another field has that name: JQL and smart values using it may become ambiguous' : 'Another field shows that name: smart values using it may be ambiguous (not tested)'));
   }
@@ -351,7 +375,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       what: `System field ${q(sys.name)} (${sys.id}) already uses the name ${q(newName)}${sys.clauseNames.length > 0 ? ` (JQL clauses ${sys.clauseNames.join(', ')})` : ''}`,
       link: null,
       evidence: `${sys.id}: ${sys.name}; clauseNames=${sys.clauseNames.join(',') || '-'}`,
-    }, `JQL that says ${q(newName)} means the system field, not this one: Jira gives a custom field named like a system field no bare-name JQL clause (on the test site, custom field "Project" has only the clauses cf[10042] and Project[AtlassianProject]), so JQL on this field must use ${n === null ? field.id : `cf[${n}]`}; what smart values with the new name resolve to was not tested`,
+    }, `JQL that says ${q(newName)} means the system field, not this one: Jira gives a custom field named like a system field no bare-name JQL clause (on a test site, a custom field named "Project" had only the clauses cf[N] and Project[AtlassianProject]), so JQL on this field must use ${n === null ? field.id : `cf[${n}]`}; what smart values with the new name resolve to was not tested`,
     fit(`JQL by the new name means the system field, use ${n === null ? field.id : `cf[${n}]`} instead`, 'JQL by the new name means the system field, use the field id instead')));
   }
   return items;

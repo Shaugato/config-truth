@@ -10,7 +10,7 @@
 import type { WorkflowRuleRef } from '../model/types';
 import { isRequiredFieldValidator } from '../crawl/rule-scan';
 import type { Effect } from './types';
-import { fit, lowerLead, named } from './summary';
+import { SENTENCE_KEY_MAX, fit, keyList, lowerLead, named } from './summary';
 
 /**
  * One verdict: its effect and rule, its sentence, and its one-line summary (ImpactItem.summary), built side by side so
@@ -51,10 +51,23 @@ export const jqlUnknownProjectError = (value: string, clause: string): string =>
  * Args: the values as written, the clause name as written, who the text is ('the filter'), and what it returns
  * ('it returns' or 'the board shows').
  */
+/**
+ * Whether a dead project clause names a value shaped like a project key: such a value may be a key a project the app
+ * can see had before its key was changed (Atlassian's Server and Data Center page "Editing a project key" says JQL
+ * keeps accepting the old key; on Cloud this was not tested), so nothing may say it matches no project the app can see.
+ */
+export const anyKeyShaped = (values: readonly string[]): boolean => values.some((v) => /^[A-Za-z][A-Za-z0-9_]*$/.test(v.trim()));
+
 export const DEAD_PROJECTS_LEAD = (values: readonly string[], clause: string, whose: string, shows: string): string => {
   const one = values.length === 1;
   const list = values.length <= 1 ? (values[0] ?? '') : `${values.slice(0, -1).join(', ')} and ${values[values.length - 1]}`;
-  return `The project clause of ${whose} names only ${list}, ${one ? 'a project' : 'projects'} the app cannot see: if ${one ? 'it was' : 'they were'} deleted, Jira's JQL validation already reports ${jqlUnknownProjectError(values[0] ?? '', clause)}${one ? '' : ' (one such error for each)'} and ${shows} no issues today, so this change makes no difference there (Jira gives the same error for a project the caller cannot browse); if ${one ? 'it is' : 'they are'} live and the app only lacks access to ${one ? 'it' : 'them'}`;
+  const former = anyKeyShaped(values)
+    ? `, or ${one ? 'it is a former key' : 'they are former keys'} of a project the app can see (Jira Server and Data Center keep accepting a project's old key in JQL; not tested on Cloud)`
+    : '';
+  // a key-shaped value may be a former key of a project the app can see, so it is said to be no such project's key
+  // (not to match none); a numeric id matches no project the app can see
+  const unknown = anyKeyShaped(values) ? `which ${one ? 'is the key' : 'are the keys'} of no project the app can see` : `which ${one ? 'matches' : 'match'} no project the app can see`;
+  return `The project clause of ${whose} names only ${list}, ${unknown}: if ${one ? 'it was' : 'they were'} deleted, Jira's JQL validation already reports ${jqlUnknownProjectError(values[0] ?? '', clause)}${one ? '' : ' (one such error for each)'} and ${shows} no issues today, so this change makes no difference there (Jira gives the same error for a project the caller cannot browse); if ${one ? 'it is' : 'they are'} live and the app only lacks access to ${one ? 'it' : 'them'}${former}`;
 };
 
 /**
@@ -113,6 +126,45 @@ export const REST_CREATE_STILL_WORKS = 'Jira REST creates (POST /rest/api/3/issu
 /** Jira's error for a REST edit or create that sets a field the project's field scheme does not hold [E2]. */
 export const cannotBeSetError = (fieldId: string): string =>
   `"Field '${fieldId}' cannot be set. It is not on the appropriate screen, or unknown."`;
+
+/** How a request type form holds a field: shown (optional), required, or only as a hidden preset value. */
+export type FormHold = 'visible' | 'required' | 'hidden';
+
+/**
+ * removeFromFieldScheme and narrowContext x a request type whose form holds the field, in a project that loses it. The
+ * JSM form was not tested. What was seen [E2, on a field-schemes site]: a REST create (POST /rest/api/3/issue) that set
+ * a field no longer in the project's field scheme was refused with cannotBeSetError. So a form that still sends the
+ * field (it requires it, or sets a hidden preset) may get its requests refused instead of quietly dropping the field;
+ * either way the form breaks, so the effect stays BREAKS. Args: where the field goes ('in ITS', 'on "Bug" issues in
+ * ITS'), the field id, how the form holds it, and whether the refusal was seen on this field model (narrowContext runs
+ * on field-configuration sites, where it was not tested).
+ */
+export const FORM_LOSES_FIELD_VERDICT = (where: string, fieldId: string, hold: FormHold, seenHere: boolean): { consequence: string; summary: string } => {
+  const refused = seenHere
+    ? `Jira refused a REST create that set a field no longer in the project's field scheme (${cannotBeSetError(fieldId)})`
+    : `on a field-schemes site, Jira refused a REST create that set a field no longer in the project's field scheme (${cannotBeSetError(fieldId)}), and on this kind of site that was not tested`;
+  const lead = `The field is no longer available ${where}`;
+  if (hold === 'required') {
+    return {
+      consequence: `${lead}, and the request type form requires it: ${refused}, so requests raised through the form may be refused, or the form may lose the field (the request type form was not tested)`,
+      summary: 'Requests may be refused, the form requires the field (not tested)',
+    };
+  }
+  if (hold === 'hidden') {
+    return {
+      consequence: `${lead}, and the request type form sets it as a hidden preset value, which can no longer be set: ${refused}, so requests may be refused, or arrive without the preset value (the request type form was not tested)`,
+      summary: 'Its preset can no longer be set, requests may be refused (not tested)',
+    };
+  }
+  return {
+    consequence: `${lead}, so the request type form is expected to lose it; ${refused}, so requests that still send a value in it may be refused instead (the request type form was not tested)`,
+    summary: 'The form is expected to lose the field, or its requests may be refused (not tested)',
+  };
+};
+
+/** How the request type's form holds the field (requestTypeSubject's reading). */
+export const formHoldOf = (rt: { portalFieldIds: readonly string[]; requiredFieldIds: readonly string[]; hiddenFieldIds: readonly string[] }, fieldId: string): FormHold =>
+  (rt.requiredFieldIds.includes(fieldId) ? 'required' : !rt.portalFieldIds.includes(fieldId) && rt.hiddenFieldIds.includes(fieldId) ? 'hidden' : 'visible');
 
 /** Jira's error for a transition whose post function names a field in the trash [E4/E7]. */
 export const trashedRuleError = (fieldName: string): string =>
@@ -255,7 +307,7 @@ export type JqlFormCase = 'byName' | 'byId' | 'orderOnly';
 export type DeleteJqlCase = JqlFormCase | 'byNameSome' | 'byIdEmpty' | 'byIdSomeEmpty' | 'byIdNotEmpty' | 'byNameById' | 'byNameShared';
 
 /**
- * [read-only probe on the test site, 21 Dec 2026] A clause on a trashed
+ * [a read-only probe on the test site, 21 Dec 2026; docs/jira-behaviour-evidence.md P3c] A clause on a trashed
  * field's name (ct-seed-affected-services) or on a never-existing name matched no issue: `project = APPS AND F ~ "a*"`,
  * `AND NOT F ~ "a*"`, `AND F != x` and `AND F is EMPTY` all counted 0. OR-ed with another clause, the other clause still
  * returned its issues: `project = APPS AND (F is not EMPTY OR issuetype is not EMPTY)` and `F ~ "a*" OR project = APPS`
@@ -264,7 +316,7 @@ export type DeleteJqlCase = JqlFormCase | 'byNameSome' | 'byIdEmpty' | 'byIdSome
 export const BY_NAME_OR_KEPT = 'a clause on that name matches no issue, but the clauses OR-ed with it still return their issues (seen for a trashed and a never-existing field)';
 
 /**
- * [read-only probe on the test site, 21 Dec 2026] Under a NOT over
+ * [a read-only probe on the test site, 21 Dec 2026; docs/jira-behaviour-evidence.md P3c] Under a NOT over
  * a group, search treats a clause on a trashed or never-existing name as unknown, not as false (three-valued logic,
  * jql-scope.ts nameTruths): `project = APPS AND NOT (F = "x" OR priority = Highest)` counted 0 where `NOT priority =
  * Highest` counted 12, and `NOT (F = "x" AND priority = Highest)` counted 12. Said, in place of BY_NAME_OR_KEPT, of a
@@ -276,14 +328,14 @@ export const BY_NAME_NOT_GROUP = 'search treats a clause on that name as unknown
 /**
  * delete or rename x a JQL text that names the field only by a name another custom field in the snapshot also answers
  * to (jql-scope.ts otherFieldsNamed; the crawl notes that Jira resolves which one the query means). Not tested: no two
- * custom fields on the test site share a name. E1, E4 and P3 cover only names no live field holds, so
+ * custom fields on the test site share a name (a read-only probe, 21 Dec 2026). E1, E4 and P3 cover only names no live field holds, so
  * "does not exist" and "returns no issues" are not claimed: once this field is in the trash (or renamed) the name is
  * expected to mean the other field only, so validation has no reason to call it unknown, and which field Jira matched
  * for it before was not read. Args: the name as Jira reads it, the other fields ('"Severity" (customfield_10999)'),
  * how many, and the change.
  */
 export const sharedNameWords = (name: string, others: string, many: boolean, change: 'delete' | 'rename'): string =>
-  `"${name}" is also a JQL name of ${others}, so once this field is ${change === 'delete' ? 'in the trash' : 'renamed'} that name is expected to mean ${many ? 'those fields' : 'that field'} only, and the JQL to stay valid; which field Jira matched for the name before was not read, so what it returns may change (not tested: no two custom fields on the test site share a name)`;
+  `"${name}" is also a JQL name of ${others}, so once this field is ${change === 'delete' ? 'in the trash' : 'renamed'} that name is expected to mean ${many ? 'those fields' : 'that field'} only, and the JQL to stay valid; which field Jira matched for the name before was not read, so what it returns may change (not tested)`;
 
 /** sharedNameWords for a text that also names the field in other ways: a clause added to its own sentence. */
 export const sharedNameNote = (name: string, others: string, many: boolean, change: 'delete' | 'rename'): string =>
@@ -307,7 +359,7 @@ export const TRASHED_EMPTY_BOARD_NONE = `${TRASHED_EMPTY_MATCHES_NONE}, so the b
 export const TRASHED_BY_ID_AT_FIRST = 'a "~" clause by cf[N] still returned the stored values in the 30 s after the trash';
 
 /**
- * [P3 and the P3b read-only probes] On the test site, every cf[N] clause tried on the 20 fields in the trash since
+ * [P3, P3b: read-only probes] On the test site, every cf[N] clause tried on the 20 fields in the trash since
  * 22 Nov 2026 matched no issue: `is EMPTY` and `is not EMPTY` (whole site), and `~` and `>=` value clauses. For a field
  * search treats as usual, `is EMPTY` and `is not EMPTY` together match every issue. Those fields' issues were in
  * projects since deleted, so whether stored values stop matching, or none were left to match, was not shown.
@@ -593,14 +645,92 @@ export const NARROW_VALIDATOR_VERDICTS: Record<'on' | 'off' | 'unknown', OpenVer
 };
 
 /**
- * narrowContext x JQL while some project keeps the field. Not tested on a field-configuration site; on a field-schemes
- * site, values hidden from a project kept matching [E2]. Args: the dropped project keys, joined; the field name.
+ * hide and narrowContext x a filter, quick filter, sub-filter or board whose JQL can return issues from none of the
+ * projects the change reaches (its project clause names only others, or rules them out: jqlCoverIds), while the field
+ * stays available elsewhere: the change touches only issues in those projects, so what the JQL returns does not change.
+ * The same reading as removeFromFieldScheme's REMOVE_FS_JQL_OUTSIDE, without its "stays valid" (seen there [E2], not
+ * tested for these changes). Args: a board's row, the keys the JQL can return issues from, the keys the change reaches,
+ * and words after them (', the project using "X"'). A cover longer than SENTENCE_KEY_MAX keys (a `project != X`
+ * filter on a large site covers almost every project) is not listed: the sentence says what the JQL rules out.
  */
-export const NARROW_JQL_VERDICT: OpenVerdict<[lostKeys: string, field: string], [lostKeys: string]> = {
+export const JQL_OUTSIDE_CHANGE = (board: boolean, coverKeys: readonly string[], keys: readonly string[], after: string): { consequence: string; summary: string } => {
+  const them = keyList(keys);
+  const covers = coverKeys.length === 0 || coverKeys.length > SENTENCE_KEY_MAX ? `returns no issue from ${them}${after}` : `covers only ${coverKeys.join(', ')}, not ${them}${after}`;
+  return {
+    consequence: `Its JQL ${covers}, so what ${board ? 'the board shows' : 'it returns'} does not change`,
+    summary: board ? 'Not affected: the board covers none of the projects the change reaches' : 'Not affected: the JQL covers none of the projects the change reaches',
+  };
+};
+
+/**
+ * hide x a filter, quick filter, sub-filter or board whose JQL can return issues from none of the projects using the
+ * configuration, when the change leaves the field hidden in every project that has it (another configuration already
+ * hides it elsewhere): the change touches none of the issues it returns, but whether Jira still accepts JQL on a field
+ * hidden everywhere was not tested, so MAY_CHANGE (as NARROW_JQL_KEEP_NONE_VERDICT's `outside` case). Args: as
+ * JQL_OUTSIDE_CHANGE.
+ */
+export const HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE = (board: boolean, coverKeys: readonly string[], keys: readonly string[], after: string): { consequence: string; summary: string } => {
+  const them = keyList(keys);
+  const covers = coverKeys.length === 0 || coverKeys.length > SENTENCE_KEY_MAX ? `returns no issue from ${them}${after}` : `covers only ${coverKeys.join(', ')}, not ${them}${after}`;
+  return {
+    consequence: `Its JQL ${covers}, so the change touches none of the issues ${board ? 'the board shows' : 'it returns'}; but the change leaves the field hidden in every project that has it, and whether Jira still accepts JQL on a field hidden everywhere was not tested`,
+    summary: board ? "The board's JQL may stop validating (not tested)" : 'The JQL may stop validating (not tested)',
+  };
+};
+
+/**
+ * How a hide or narrowContext JQL text uses the field (change-screen.ts jqlFieldUse): 'sortOnly' when it names the
+ * field only in ORDER BY (no clause on it, so the issues it returns are not expected to change, only their order);
+ * 'value' when its where clause matches only issues holding a value in it; 'other' for the rest (`F is EMPTY`, a
+ * clause on the field OR-ed with others), where neither direction was tested.
+ */
+export type JqlUse = 'sortOnly' | 'value' | 'other';
+
+/**
+ * hide x a JQL text that may return issues from the projects using the configuration. Hidden fields leave the search
+ * index (Atlassian KB); not tested. Args: the field name and the configuration's name (quoted), when the JQL can
+ * return issues from only some of those projects, their keys (null: every project using the configuration), and how
+ * it uses the field: a value clause may then match no issues there; what an IS EMPTY clause matches is not claimed
+ * either way; a sort-only text keeps its issues and only their order is in question.
+ */
+export const HIDE_JQL_VERDICT: OpenVerdict<[field: string, config: string, keys: readonly string[] | null, use?: JqlUse], [board: boolean, use?: JqlUse]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-29',
+  consequence: (field, config, keys, use = 'value') => {
+    const where = keys === null ? `the projects that use ${config}` : `${keyList(keys)}, which ${keys.length === 1 ? 'uses' : 'use'} ${config}`;
+    const rest = keys === null ? '(not tested)' : '(not tested; its JQL covers no other project using it)';
+    if (use === 'sortOnly') {
+      return `Its JQL names ${field} only in ORDER BY, so the issues it returns are not expected to change; hidden fields are dropped from the search index (Atlassian KB), so issues from ${where} may come back in another order ${rest}`;
+    }
+    return use === 'value'
+      ? `Hidden fields are dropped from the search index (Atlassian KB), so its clauses on ${field} may match no issues from ${where} ${rest}`
+      : `Hidden fields are dropped from the search index (Atlassian KB), so what its clauses on ${field} match in ${where} may change ${rest}`;
+  },
+  summary: (board, use = 'value') => (use === 'sortOnly'
+    ? (board ? 'The board shows the same issues, their order may change (not tested)' : 'Returns the same issues, their order may change (not tested)')
+    : use === 'value'
+      ? (board ? 'The board may show no issues from those projects (not tested)' : 'May match no issues from the projects using this configuration (not tested)')
+      : (board ? 'What the board shows from those projects may change (not tested)' : 'What it matches in the projects using this configuration may change (not tested)')),
+};
+
+/**
+ * narrowContext x JQL while some project keeps the field. Not tested on a field-configuration site; on a field-schemes
+ * site, values hidden from a project kept matching [E2]. Args: the dropped project keys, joined; the field name; how
+ * the JQL uses the field (HIDE_JQL_VERDICT).
+ */
+export const NARROW_JQL_VERDICT: OpenVerdict<[lostKeys: string, field: string, use?: JqlUse], [lostKeys: string, use?: JqlUse]> = {
   effect: 'MAY_CHANGE',
   rule: 'F-20',
-  consequence: (lostKeys) => `Issues in ${lostKeys} may keep matching clauses on the field or stop matching: not tested on a field-configuration site (on a field-schemes site, values hidden from a project kept matching)`,
-  summary: (lostKeys) => fit(`Issues in ${lostKeys} may keep or stop matching (not tested)`, 'Issues in the dropped projects may keep or stop matching (not tested)'),
+  consequence: (lostKeys, _field, use = 'value') => use === 'sortOnly'
+    ? `Its JQL names the field only in ORDER BY, so the issues it returns are not expected to change; issues in ${lostKeys} may come back in another order once the field no longer applies there (not tested)`
+    : use === 'value'
+      ? `Issues in ${lostKeys} may keep matching clauses on the field or stop matching: not tested on a field-configuration site (on a field-schemes site, values hidden from a project kept matching)`
+      : `What its clauses on the field match in ${lostKeys} may change: not tested on a field-configuration site (on a field-schemes site, values hidden from a project kept matching)`,
+  summary: (lostKeys, use = 'value') => (use === 'sortOnly'
+    ? fit(`Same issues, those in ${lostKeys} may sort differently (not tested)`, 'Same issues, those in the dropped projects may sort differently (not tested)')
+    : use === 'value'
+      ? fit(`Issues in ${lostKeys} may keep or stop matching (not tested)`, 'Issues in the dropped projects may keep or stop matching (not tested)')
+      : fit(`What it matches in ${lostKeys} may change (not tested)`, 'What it matches in the dropped projects may change (not tested)')),
 };
 
 /**
@@ -608,11 +738,18 @@ export const NARROW_JQL_VERDICT: OpenVerdict<[lostKeys: string, field: string], 
  * field-schemes site a field available in no project fails strict JQL validation by name and by cf[N] [E3], so the
  * old "The JQL stays valid" is not claimed. Args: the dropped project keys, joined; the field name.
  */
-export const NARROW_JQL_KEEP_NONE_VERDICT: OpenVerdict<[lostKeys: string, field: string], [lostKeys: string]> = {
+export const NARROW_JQL_KEEP_NONE_VERDICT: OpenVerdict<[lostKeys: string, field: string, outside?: boolean, use?: JqlUse], [lostKeys: string, outside?: boolean, use?: JqlUse]> = {
   effect: 'MAY_CHANGE',
   rule: 'F-20',
-  consequence: (lostKeys, field) => `No project keeps the field, so issues in ${lostKeys} may stop matching; whether Jira still accepts JQL on a field with no context was not tested (on a field-schemes site, a field available in no project fails JQL validation: ${jqlUnknownFieldError(field)})`,
-  summary: () => 'Issues may stop matching, and the JQL may stop validating (not tested)',
+  // `outside`: the JQL can return issues from none of the dropped projects (jqlCoverIds), so only validation is open;
+  // `use`: a sort-only text keeps its issues, and what a clause such as IS EMPTY then matches is not claimed
+  consequence: (lostKeys, field, outside = false, use = 'value') => `${outside
+    ? `No project keeps the field; its JQL covers none of the projects that lose it (${lostKeys}), so the issues it matches do not change there`
+    : use === 'sortOnly' ? `No project keeps the field; its JQL names it only in ORDER BY, so the issues it matches are not expected to change, only their order in ${lostKeys}`
+      : use === 'value' ? `No project keeps the field, so issues in ${lostKeys} may stop matching`
+        : `No project keeps the field, so what its clauses on the field match in ${lostKeys} may change`}; whether Jira still accepts JQL on a field with no context was not tested (on a field-schemes site, a field available in no project fails JQL validation: ${jqlUnknownFieldError(field)})`,
+  summary: (_lostKeys, outside = false, use = 'value') => (outside || use === 'sortOnly' ? 'The JQL may stop validating (not tested)'
+    : use === 'value' ? 'Issues may stop matching, and the JQL may stop validating (not tested)' : 'What it matches may change, and the JQL may stop validating (not tested)'),
 };
 
 /**
@@ -670,6 +807,45 @@ export const HIDE_PORTAL_VERDICT = (visible: boolean, maybeOther: string | null)
 };
 
 /** Who a rename sentence opens on, by source kind: a sub-filter's item is its board, so it says whose JQL it is. */
+/**
+ * delete x the field's values, when no field scheme a live project uses holds the field [E3, E2d]: issue reads already
+ * leave its values out in every project, so nothing stops showing at once; the delete moves them to the trash, and after
+ * 60 days they are gone for good, which keeps the row BREAKS.
+ */
+export const DELETE_IDLE_DATA_VERDICT = {
+  effect: 'BREAKS',
+  rule: 'F-11',
+  consequence: "No field scheme a live project uses holds the field, so its values are already hidden in every project (issue reads leave them out); the delete moves the field and its values to the custom-field trash for 60 days, where they can be restored with all data, then they are deleted for good",
+  summary: 'Values are already hidden, the trash deletes them for good after 60 days',
+} as const;
+
+/**
+ * delete x a JQL text naming a field no field scheme a live project uses holds [E3, E2d]: JQL already does not know the
+ * field, by name and by cf[N] (strict validation reports it unknown today), so the delete does not make validation fail.
+ * Search still returned the values of a field in no field scheme in the minutes watched [E3], and a by-name clause on a
+ * field in the trash returned nothing [E4]; what search does with such a field once it is in the trash was not tested,
+ * so MAY_CHANGE, never BREAKS. Args: Jira's validation sentence (jqlErrorFor), and whether the row is a board's.
+ */
+export const DELETE_IDLE_JQL_VERDICT: OpenVerdict<[gone: string, board: boolean], [board: boolean]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-06',
+  consequence: (gone, board) => `No field scheme a live project uses holds the field, so JQL already does not know it: ${gone}, and the delete does not change that; search still returned the values of a field in no field scheme in the minutes watched, and a clause by name on a field in the trash returned nothing, so what ${board ? 'the board shows' : 'it returns'} may change once the field is in the trash (not tested for a field in no field scheme)`,
+  summary: (board) => (board ? 'Its JQL already fails validation, what the board shows may change (not tested)' : 'JQL already fails validation, what it returns may change (not tested)'),
+};
+
+/**
+ * rename x a JQL text that names, by name, a field no field scheme a live project uses holds [E3, E1]: JQL already does
+ * not know the field, so the rename changes nothing there now; the saved JQL is never rewritten [E1], so if the field is
+ * added back to a field scheme a live project uses, the old name no longer names it. MAY_CHANGE for that. Args: Jira's
+ * validation sentence (jqlErrorFor), and who says the old name ('the JQL', "the board's filter").
+ */
+export const RENAME_IDLE_JQL_VERDICT: OpenVerdict<[gone: string, who: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-01',
+  consequence: (gone, who) => `No field scheme a live project uses holds the field, so JQL already does not know it: ${gone}; the rename changes nothing there now, but ${who} still says the old name (saved JQL is never rewritten), so if the field is added back to a field scheme a live project uses, that name no longer names it`,
+  summary: () => 'Already unknown to JQL, the old name stays broken if the field comes back',
+};
+
 export const RENAME_WHO: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', string> = {
   filter: 'The JQL',
   board_quick_filter: 'The JQL',
@@ -835,7 +1011,7 @@ export const RENAME_JQL_SHARED_VERDICT: OpenVerdict<[who: string, shared: string
 /**
  * rename x a JQL text that already says the new name, which another custom field answers to in JQL (one of its clause
  * names): after the rename two custom fields answer to it. How Jira binds a name two custom fields share was not
- * tested (no two custom fields on the test site share a name), so MAY_CHANGE, F-16. Args: who the
+ * tested (no two custom fields on the test site share a name; a read-only probe, 21 Dec 2026), so MAY_CHANGE, F-16. Args: who the
  * sentence opens on, the name as written (unescaped), the other field ('"Customer impact" (customfield_10115)'), and
  * what may change ('what it returns', 'what the board shows').
  */
@@ -886,15 +1062,39 @@ export const INCLUSION_SUMMARY = {
 const placed = (on: string, located: boolean, place: string): string => (located ? on : `${on}${place}`);
 
 /**
+ * What a removeFromFieldScheme NONE row says the JQL matches, by how it uses the field (change-screen.ts jqlFieldUse)
+ * [E2]: a value clause still matches the values stored in the projects of R; any other clause on the field (`F is
+ * EMPTY`, a clause OR-ed with others) matches the same issues as before (E2 counted a value clause and `cf[N] is EMPTY`
+ * unchanged); a text that names the field only in ORDER BY returns the same issues, and whether search still sorts by
+ * the values hidden there was not tested (E2 counted issues and did not check their order).
+ */
+const removeFsKept = (keys: string, on: string, located: boolean, use: JqlUse): string => (use === 'sortOnly'
+  ? `stays valid and its where clause does not name the field, so the same issues come back; whether search still sorts them by the values hidden${placed(on, located, ` in ${keys}`)} was not tested`
+  : use === 'other'
+    ? `stays valid, and its clauses on the field match the same issues in ${keys} as before, although the field is hidden${placed(on, located, ' there')} (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)`
+    : `stays valid and still matches any values stored in ${keys}, although the field is hidden${placed(on, located, ' there')}`);
+
+/** The summary of a removeFromFieldScheme NONE row, by how the JQL uses the field; `sortKeys`: the keys named, when short. */
+const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | null): string => {
+  if (use === 'sortOnly') {
+    const lead = board ? 'Not affected: the board shows the same issues' : 'Not affected: the same issues come back';
+    return fit(...(sortKeys === null ? [] : [`${lead} (sorting in ${sortKeys} not tested)`]), `${lead} (their order was not tested)`);
+  }
+  if (use === 'other') return board ? "Not affected: the board's JQL stays valid and matches the same issues" : 'Not affected: the JQL stays valid and matches the same issues';
+  return board ? "Not affected: the board's JQL stays valid and still matches any stored values" : 'Not affected: the JQL stays valid and still matches any stored values';
+};
+
+/**
  * removeFromFieldScheme x JQL while another field scheme with a live project still holds the field [E2]: strict
  * validation stays clean and counts are unchanged; issue reads omit the value. Args: the project keys of the scheme,
- * ' on Bug issues' when the change names work types ('' otherwise), and whether that names each project (placed).
+ * ' on Bug issues' when the change names work types ('' otherwise), whether that names each project (placed), and how
+ * the JQL uses the field (removeFsKept). Summary args: how it uses the field, and the keys to name for a sort-only text.
  */
-export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean], []> = {
+export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse], [use?: JqlUse, sortKeys?: string | null]> = {
   effect: 'NONE',
   rule: 'F-29',
-  consequence: (keys, on = '', located = false) => `The JQL stays valid and still matches any values stored in ${keys}, although the field is hidden${placed(on, located, ' there')}`,
-  summary: () => 'Not affected: the JQL stays valid and still matches any stored values',
+  consequence: (keys, on = '', located = false, use = 'value') => `The JQL ${removeFsKept(keys, on, located, use)}`,
+  summary: (use = 'value', sortKeys = null) => removeFsKeptSummary(false, use, sortKeys),
 };
 
 /**
@@ -925,7 +1125,7 @@ export const UNKNOWN_SORT_SEARCH_NOT_SETTLED = 'search dropped a sort key Jira d
 
 /**
  * removeFromFieldScheme (last live scheme) x a JQL text whose where clause names the field and whose ORDER BY names it
- * too [P1, E3, P3 probe]: validation likely reports the sort key as well (that shape was not parsed for a field
+ * too [P1, E3, P3]: validation likely reports the sort key as well (that shape was not parsed for a field
  * in no scheme; the sort error alone was, for Design cf[10040]). Args: Jira's sort error, quoted.
  */
 export const REMOVE_FS_LAST_ALSO_SORTS = (sortError: string): string =>
@@ -946,7 +1146,7 @@ export const REMOVE_FS_JQL_LAST_VERDICT: OpenVerdict<[gone: string, sortError?: 
 
 /**
  * removeFromFieldScheme (last live scheme) x a filter or quick filter that names the field only in its ORDER BY [P1,
- * E3, P3 probe]: validation reports the sort key ("Not able to sort ...", seen for Design cf[10040], in no
+ * E3, P3]: validation reports the sort key ("Not able to sort ...", seen for Design cf[10040], in no
  * field scheme), as delete's orderOnly row does (BREAKS); the where clause does not use the field. Args: Jira's sort
  * error sentence.
  */
@@ -962,11 +1162,11 @@ export const REMOVE_FS_JQL_LAST_ORDER_ONLY_VERDICT: OpenVerdict<[gone: string], 
  * field scheme with a live project holds the field [E2]: the board shows what its filter returns, and that JQL stays
  * valid and keeps matching. Args: as REMOVE_FS_JQL_VERDICT.
  */
-export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean], []> = {
+export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse], [use?: JqlUse, sortKeys?: string | null]> = {
   effect: 'NONE',
   rule: 'F-29',
-  consequence: (keys, on = '', located = false) => `The board shows what its JQL returns: the JQL stays valid and still matches any values stored in ${keys}, although the field is hidden${placed(on, located, ' there')}`,
-  summary: () => "Not affected: the board's JQL stays valid and still matches any stored values",
+  consequence: (keys, on = '', located = false, use = 'value') => `The board shows what its JQL returns: the JQL ${removeFsKept(keys, on, located, use)}`,
+  summary: (use = 'value', sortKeys = null) => removeFsKeptSummary(true, use, sortKeys),
 };
 
 /**
@@ -984,7 +1184,7 @@ export const REMOVE_FS_BOARD_LAST_VERDICT: OpenVerdict<[gone: string, sortError?
 
 /**
  * removeFromFieldScheme (last live scheme) x a board whose filter (or sub-filter) names the field only in its ORDER BY
- * [P1, P3 probe]: which issues it shows does not depend on the field; the order may change. Args: Jira's sort
+ * [P1, P3]: which issues it shows does not depend on the field; the order may change. Args: Jira's sort
  * error sentence.
  */
 export const REMOVE_FS_BOARD_LAST_ORDER_ONLY_VERDICT: OpenVerdict<[gone: string], []> = {
@@ -1209,7 +1409,7 @@ export const SET_OPTIONAL_CREATE_SCREENS_UNKNOWN = (what: string, key: string): 
 /**
  * setRequiredInFieldScheme (true) x a request type whose form shows the field as optional (not required, not a hidden
  * preset), its work type becoming required. A request type form is not expected to make optional a field the field
- * scheme requires (not tested on the test site, where no form holds a seeded field), and E5 saw a
+ * scheme requires (not tested: no request form on the test site holds a seeded field), and E5 saw a
  * REST create without a required field refused. The form itself was not tested, so MAY_CHANGE. Args: the request type quoted, its form
  * ('portal form' or 'request form'), and the field quoted.
  */
@@ -1282,14 +1482,21 @@ export const SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string
  * Args: transition quoted, project keys, field quoted, and ' on "Bug" issues (which work type ...)' when only some work
  * types stop being required ('' otherwise).
  */
-export const SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: string, field: string, onTypes: string], [t: string, field: string]> = {
+export const SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: string, field: string, onTypes: string, who?: string], [t: string, field: string, some?: boolean]> = {
   effect: 'NONE',
   rule: 'FS-02',
-  consequence: (t, keys, field, onTypes) => `Transition ${t} in ${keys} has a post function that clears ${field} (it sets the field to empty; the transition was not run): the field scheme no longer requires the field there${onTypes}, so the issues it moves no longer lack a value the scheme requires`,
+  // `who`: the work types that stop being required ('"Bug" issues'), given only when the scheme still requires the
+  // field on other work types of those projects: then only those issues stop lacking a required value
+  consequence: (t, keys, field, onTypes, who) => `Transition ${t} in ${keys} has a post function that clears ${field} (it sets the field to empty; the transition was not run): the field scheme no longer requires the field there${onTypes}, so ${who === undefined
+    ? 'the issues it moves no longer lack a value the scheme requires'
+    : `the ${who} it moves no longer lack a value the scheme requires; on the other work types there the scheme still requires the field, so the issues of those work types it moves still end up without a required value, as before`}`,
   // the scheme's setting is what changes: a required-field validator elsewhere in the workflow may still ask for a value
-  summary: (t, field) => fit(...named(field, (f) => `${t} still clears ${f}, which the field scheme no longer requires`),
-    ...named(field, (f) => `${t} still clears ${f}, which the scheme no longer requires`),
-    'The transition still clears the field, which the field scheme no longer requires'),
+  summary: (t, field, some = false) => some
+    ? fit(...named(field, (f) => `${t} still clears ${f}, which some work types no longer require`),
+      'The transition still clears the field, which some work types no longer require')
+    : fit(...named(field, (f) => `${t} still clears ${f}, which the field scheme no longer requires`),
+      ...named(field, (f) => `${t} still clears ${f}, which the scheme no longer requires`),
+      'The transition still clears the field, which the field scheme no longer requires'),
 };
 
 /**

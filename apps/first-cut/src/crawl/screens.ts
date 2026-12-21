@@ -1,4 +1,5 @@
-// Stage `screens`. Per custom field: GET /rest/api/3/field/{id}/screens (paged; 400/404 is a warning). Then
+// Stage `screens`. Per custom field: GET /rest/api/3/field/{id}/screens (paged; 400/404 is a warning; not called for a
+// field whose screensCount from the fields stage is 0). Then
 // GET /rest/api/3/screens (paged), GET /rest/api/3/screenscheme?expand=issueTypeScreenSchemes (paged) and
 // GET /rest/api/3/issuetypescreenscheme/project?projectId=... (projects in batches of 50, paged), then
 // GET /rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=... (scheme ids in batches of 50, paged): the
@@ -183,19 +184,30 @@ export const screensStage: StageRunner = {
     const added: ScreenFieldUse[] = [];
     const useKey = (u: ScreenFieldUse) => `${u.fieldId}|${u.screenId}`;
 
+    // the stage's very first call answering 401/403 on a fresh run means screens are not readable at all: skip the stage
+    let called = false;
+    const skipStage = async (e: JiraHttpError): Promise<{ done: true; count: 0 }> => {
+      ctx.warn(skipReason('screens', e, 'the app may not read screens on this site'));
+      for (const key of ['screens', 'screenFieldUses', 'screenSchemes', 'issueTypeScreenSchemes'] as const) await ctx.write(key, []);
+      return { done: true, count: 0 };
+    };
+
     for (let i = start; i < fields.length; i++) {
       const field = fields[i];
       if (!field) continue;
+      // Jira's field/search screensCount (fields stage) of exactly 0: the field is on no screen, so its screens call
+      // would answer an empty list (screensCount equalled the /field/{id}/screens total for all 70 custom fields of the
+      // test site, 55 of them 0: a read-only probe on the test site, 21 Dec 2026). An unknown count (null: not expanded,
+      // or a field the search did not list) is still read. A skipped field gets no warning: its screens are read, and
+      // there are none.
+      if (field.screensCount === 0) continue;
       try {
         added.push(...(await screensOfField(ctx, field.id)));
       } catch (e) {
-        if (i === start && ctx.cursor === null && isSkipStatus(e) && e.status !== 404) {
-          ctx.warn(skipReason('screens', e, 'the app may not read screens on this site'));
-          for (const key of ['screens', 'screenFieldUses', 'screenSchemes', 'issueTypeScreenSchemes'] as const) await ctx.write(key, []);
-          return { done: true, count: 0 };
-        }
+        if (!called && ctx.cursor === null && isSkipStatus(e) && e.status !== 404) return skipStage(e);
         throw e;
       }
+      called = true;
       if (ctx.outOfTime()) {
         uses = mergeByKey(uses, added, useKey);
         await ctx.write('screenFieldUses', uses);
@@ -206,10 +218,18 @@ export const screensStage: StageRunner = {
     await ctx.write('screenFieldUses', uses);
 
     const projects = await ctx.read('projects');
-    const { screens, schemes, itss } = await siteWide(
-      ctx,
-      projects.map((p) => p.id),
-    );
+    let site: Awaited<ReturnType<typeof siteWide>>;
+    try {
+      site = await siteWide(
+        ctx,
+        projects.map((p) => p.id),
+      );
+    } catch (e) {
+      // every field was on no screen, so the screens list is the stage's first call
+      if (!called && ctx.cursor === null && isSkipStatus(e) && e.status !== 404) return skipStage(e);
+      throw e;
+    }
+    const { screens, schemes, itss } = site;
     await ctx.write('screens', screens);
     await ctx.write('screenSchemes', schemes);
     await ctx.write('issueTypeScreenSchemes', itss);

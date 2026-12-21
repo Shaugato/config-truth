@@ -1,5 +1,5 @@
 // The app stores no personal data: a person named in saved JQL by a user field that GET /rest/api/3/field leaves out,
-// and an email or account id an admin wrote into a field, field-scheme or screen description, are not stored.
+// and a field, field-scheme or screen description (an admin's text can name a person), are not stored.
 import { describe, expect, it } from 'vitest';
 import { fieldsStage } from '../../src/crawl/fields';
 import { parseScheme } from '../../src/crawl/field-schemes';
@@ -18,6 +18,7 @@ const USER_PICKER = 'com.atlassian.jira.plugin.system.customfieldtypes:userpicke
 const REVIEWER = { id: 'customfield_10099', name: 'Reviewer', schema: { type: 'user', custom: USER_PICKER, customId: 10099 } };
 const MANAGER = { id: 'customfield_10044', name: 'Incident manager', schema: { type: 'user', custom: USER_PICKER, customId: 10044 } };
 const OWNER = 'Owner: priya.raman@quillbrook.example (557058:0f2f5a5e-8a3e-4b8e-9d55-2f0e8c1b7a11)';
+const NAMED_OWNER = 'Owner: Priya Raman (priya.raman@example.com); ask before changing';
 
 describe('a user field GET /field does not list is still matched by its name in stored JQL', () => {
   it('fields then filters: `Reviewer = "Priya Raman"` is stored as `Reviewer = "(user)"`', async () => {
@@ -68,16 +69,25 @@ describe('a user field GET /field does not list is still matched by its name in 
   });
 });
 
-describe('descriptions are stored without account ids or emails', () => {
-  it('a field description keeps its text with the email and account id replaced by (user)', async () => {
+describe('descriptions are not stored', () => {
+  it('a field description is not stored, a person named in it included', async () => {
     const field = { id: 'customfield_10114', name: 'Severity', description: OWNER, schema: { type: 'option', custom: 'x:select', customId: 10114 } };
+    const named = { id: 'customfield_10300', name: 'Cost centre', description: NAMED_OWNER, schema: { type: 'string', custom: 'x:textfield', customId: 10300 } };
+    const listOnly = { id: 'customfield_10301', name: 'Budget line', description: NAMED_OWNER, schema: { type: 'string', custom: 'x:textfield', customId: 10301 } };
     const jira = fakeJira([
-      { path: SEARCH, paged: { items: [field], style: 'offset', pageSize: 50 } },
-      { path: '/rest/api/3/field', body: [{ ...field, custom: true, clauseNames: ['cf[10114]', 'Severity'] }] },
+      { path: SEARCH, paged: { items: [field, named], style: 'offset', pageSize: 50 } },
+      {
+        path: '/rest/api/3/field',
+        body: [{ ...field, custom: true, clauseNames: ['cf[10114]', 'Severity'] }, { ...named, custom: true, clauseNames: ['cf[10300]', 'Cost centre'] }, { ...listOnly, custom: true, clauseNames: ['cf[10301]', 'Budget line'] }],
+      },
+      { path: /\/rest\/api\/3\/field\/search\?type=custom&id=/, paged: { items: [], style: 'offset', pageSize: 50 } },
     ]);
     const f = fakeCtx(jira.fetch);
     await fieldsStage.run(f.ctx);
-    expect((await f.ctx.read('fields'))[0]?.description).toBe('Owner: (user) ((user))');
+    const fields = await f.ctx.read('fields');
+    expect(fields.map((x) => [x.id, x.description])).toEqual([['customfield_10114', null], ['customfield_10300', null], ['customfield_10301', null]]);
+    expect(JSON.stringify(fields)).not.toContain('Priya');
+    expect(JSON.stringify(fields)).not.toContain('Owner');
   });
 
   it('a field-scheme description is not stored', () => {
@@ -106,13 +116,17 @@ describe('descriptions are stored without account ids or emails', () => {
     expect(JSON.stringify(screens)).not.toContain('quillbrook.example');
   });
 
-  it('descriptions an earlier version stored are scrubbed when read', () => {
+  it('descriptions an earlier version stored are dropped when read', () => {
     const field = { id: 'customfield_10114', name: 'Severity', description: OWNER, clauseNames: [] };
     const fields = scrubStoredRecords('fields', [field]);
     expect(fields.changed).toBe(true);
     expect(hasAccountIdOrEmail(JSON.stringify(fields.records))).toBe(false);
-    expect(scrubStoredRecords('fields', [{ ...field, description: 'Plain text' }]).changed).toBe(false);
-    for (const key of ['fieldSchemes', 'screens'] as const) {
+    expect(fields.records).toEqual([{ ...field, description: null }]);
+    // what 3.5.0 stored: the email replaced, the person's name kept
+    const kept = scrubStoredRecords('fields', [{ ...field, description: 'Owner: Priya Raman ((user)); ask before changing' }]);
+    expect(kept).toEqual({ records: [{ ...field, description: null }], changed: true });
+    expect(scrubStoredRecords('fields', [{ ...field, description: null }]).changed).toBe(false);
+    for (const key of ['fields', 'fieldSchemes', 'screens'] as const) {
       const { records, changed } = scrubStoredRecords(key, [{ id: '1', name: 'X', description: OWNER }]);
       expect(changed).toBe(true);
       expect(records).toEqual([{ id: '1', name: 'X', description: null }]);

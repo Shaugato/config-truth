@@ -1,8 +1,87 @@
 // Which projects a JQL text can return issues from, read from its project clauses: one rule for filters, quick filters,
 // sub-filters and the boards built on them. Pure; reads the snapshot's projects and the system field "project".
-import { FILTER_CLAUSES, tokeniseJql } from '../crawl/jql-refs';
+import { FILTER_CLAUSES, displayNameClauses, tokeniseJql } from '../crawl/jql-refs';
+import { unseenProjectSchemeIds } from '../crawl/field-schemes';
 import type { FieldRec } from '../model/types';
-import type { SnapshotIndex } from './index';
+import { hasLiveProject, type SnapshotIndex } from './index';
+
+/** The JQL names of a snapshot's custom fields, read once (jqlNamesOf), and the reverse lookups the clause matchers use. */
+interface JqlNameIndex {
+  /** field id -> the lower-cased names it answers to */
+  byId: Map<string, readonly string[]>;
+  /** lower-cased name -> the ids of the custom fields that answer to it */
+  byName: Map<string, string[]>;
+  /** the lower-cased clause names of the system fields */
+  system: Set<string>;
+}
+
+const jqlNameCache = new WeakMap<object, JqlNameIndex>();
+
+/** src/crawl/field-schemes.ts readScheme: a scheme that answered 404 during the crawl is left out, with this warning. */
+const SCHEME_LEFT_OUT_RE = /^fieldSchemes: \d+ on .*; scheme .* was not found, so it is left out/;
+
+/**
+ * On a field-schemes snapshot whose schemes were all read (the fieldSchemes stage finished, left no scheme out and kept
+ * all its warnings), the custom fields that no field scheme a live project uses holds (hasLiveProject, which counts a
+ * project the app cannot see). Jira does not know such a field in JQL, by name or by cf[N]: strict validation answers
+ * "Field 'Design' does not exist ..." [E3, E2d]. Null when that cannot be told.
+ */
+export function fieldsUnknownToJql(ix: SnapshotIndex): Set<string> | null {
+  if (ix.fieldModel !== 'fieldSchemes') return null;
+  const warnings = ix.snapshot.stages.fieldSchemes?.warnings ?? [];
+  if (warnings.some((w) => SCHEME_LEFT_OUT_RE.test(w)) || unseenProjectSchemeIds(warnings).maybeMore) return null;
+  const held = new Set((ix.snapshot.fieldSchemes ?? []).filter((s) => hasLiveProject(ix, s)).flatMap((s) => s.fieldIds));
+  return new Set(ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id)));
+}
+
+function nameIndex(ix: SnapshotIndex): JqlNameIndex {
+  const cached = jqlNameCache.get(ix.snapshot);
+  if (cached !== undefined) return cached;
+  const byId = new Map<string, readonly string[]>();
+  const byName = new Map<string, string[]>();
+  const display = displayNameClauses(ix.snapshot.fields, ix.snapshot.systemFields);
+  const unknown = fieldsUnknownToJql(ix);
+  for (const f of ix.snapshot.fields) {
+    const names = f.clauseNames.map((c) => c.trim().toLowerCase());
+    // a display name stands in for clause names GET /field did not give the app; a field Jira does not know in JQL at
+    // all (in no field scheme a live project uses) answers to no name
+    const extra = unknown?.has(f.id) === true ? undefined : display.get(f.id);
+    const all = extra === undefined || names.includes(extra) ? names : [...names, extra];
+    byId.set(f.id, all);
+    for (const n of new Set(all)) {
+      const ids = byName.get(n);
+      if (ids === undefined) byName.set(n, [f.id]);
+      else ids.push(f.id);
+    }
+  }
+  const system = new Set(ix.snapshot.systemFields.flatMap((s) => s.clauseNames.map((c) => c.trim().toLowerCase())));
+  const index: JqlNameIndex = { byId, byName, system };
+  jqlNameCache.set(ix.snapshot, index);
+  return index;
+}
+
+/**
+ * The lower-cased names a custom field answers to in JQL, read as the crawl reads them (src/crawl/jql-refs.ts
+ * indexNames): its clause names from GET /rest/api/3/field, plus its display name when the crawl matches the field by
+ * display name (displayNameClauses: GET /field gave the app no clause names for a field that has a JQL searcher). On a
+ * field-schemes snapshot a field that no field scheme a live project uses holds gets no display name: GET /field leaves
+ * it out because no project has it, not because the app cannot browse one, and JQL does not know it [E3]
+ * (fieldsUnknownToJql).
+ */
+export function jqlNamesOf(ix: SnapshotIndex, field: FieldRec): readonly string[] {
+  return nameIndex(ix).byId.get(field.id) ?? field.clauseNames.map((c) => c.trim().toLowerCase());
+}
+
+/** Whether a custom field answers to this lower-cased name in JQL (jqlNamesOf). */
+export function answersTo(ix: SnapshotIndex, field: FieldRec, key: string): boolean {
+  return jqlNamesOf(ix, field).includes(key);
+}
+
+/** The custom fields of the snapshot that answer to this lower-cased name in JQL (jqlNamesOf), in snapshot order. */
+export function fieldsAnswering(ix: SnapshotIndex, key: string): FieldRec[] {
+  const ids = nameIndex(ix).byName.get(key) ?? [];
+  return ids.map((id) => ix.fieldsById.get(id)).filter((f): f is FieldRec => f !== undefined);
+}
 
 /**
  * 'any': the where clause does not limit the projects to a list (no AND-ed `project = X` / `project in (...)`, or every
@@ -168,12 +247,40 @@ function savedFilterScope(ix: SnapshotIndex, rest: readonly Token[], projectClau
   return orScopes(scopes);
 }
 
+/**
+ * The lower-cased names a clause head can stand for, as Jira resolves them (src/crawl/jql-refs.ts jqlClauseNames): the
+ * whole name, then, for a bracketed `name[key]`, the name alone. Jira resolves `<name>[<any key>]` to `<name>` and
+ * ignores the key (`assignee[foo]`, `filter[foo]`, `Severity[Foo]` all as the bare clause, read-only on the test site,
+ * 21 Dec 2026), unless the whole bracketed name is itself a clause name (custom field "Project" answers to
+ * `Project[AtlassianProject]`, which is not the system clause `project`).
+ */
+function headNames(head: Token | undefined): { whole: string; base: string | null } | null {
+  if (head?.kind === 'word') return { whole: head.lower, base: head.base === undefined ? null : head.base.toLowerCase() };
+  if (head?.kind === 'string') return { whole: head.value.trim().toLowerCase(), base: head.base === undefined ? null : head.base.trim().toLowerCase() };
+  return null;
+}
+
+/** Whether some custom field in the snapshot answers to this lower-cased name in JQL (jqlNamesOf): one lookup. */
+function customClauseName(ix: SnapshotIndex, key: string): boolean {
+  return nameIndex(ix).byName.has(key);
+}
+
+/**
+ * Whether a clause head resolves to one of `names` (lower-cased system clause names: the project clause, the saved-filter
+ * clause): by its whole name, or, for `name[key]` whose whole name is no custom field's clause name, by the name alone.
+ */
+function headIs(ix: SnapshotIndex, head: Token | undefined, names: ReadonlySet<string>): boolean {
+  const n = headNames(head);
+  if (n === null) return false;
+  if (names.has(n.whole)) return true;
+  return n.base !== null && !customClauseName(ix, n.whole) && names.has(n.base);
+}
+
 function clauseScope(ix: SnapshotIndex, tokens: readonly Token[], projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
   const [head, op, ...rest] = tokens;
-  const name = head?.kind === 'word' ? head.lower : head?.kind === 'string' ? head.value.trim().toLowerCase() : null;
   const positive = (op?.kind === 'op' && op.raw === '=') || isWord(op, 'in');
-  if (name !== null && positive && FILTER_CLAUSES.has(name)) return savedFilterScope(ix, rest, projectClauses, seen);
-  if (name === null || !projectClauses.has(name)) return ANY;
+  if (positive && headIs(ix, head, FILTER_CLAUSES)) return savedFilterScope(ix, rest, projectClauses, seen);
+  if (!headIs(ix, head, projectClauses)) return ANY;
   if (!positive) {
     // `project != X` / `project not in (X, Y)`: no upper bound, but every issue it matches is outside the projects it
     // names (an issue always has a project), so those it resolves are ruled out; IS, WAS ...: nothing kept
@@ -189,8 +296,7 @@ function clauseScope(ix: SnapshotIndex, tokens: readonly Token[], projectClauses
 function notScope(ix: SnapshotIndex, part: Expr, projectClauses: ReadonlySet<string>): JqlScope {
   if (part.kind !== 'clause') return ANY;
   const [head, op, ...rest] = part.tokens;
-  const name = head?.kind === 'word' ? head.lower : head?.kind === 'string' ? head.value.trim().toLowerCase() : null;
-  if (name === null || !projectClauses.has(name)) return ANY;
+  if (!headIs(ix, head, projectClauses)) return ANY;
   if (!((op?.kind === 'op' && op.raw === '=') || isWord(op, 'in'))) return ANY;
   return anyExcept(projectValueIds(ix, rest, false) ?? []);
 }
@@ -259,8 +365,7 @@ function unseenNames(ix: SnapshotIndex): Set<string> {
 /** One clause: a positive project clause whose literal values all match no project known to the snapshot. */
 function deadClause(ix: SnapshotIndex, tokens: readonly Token[], projectClauses: ReadonlySet<string>, unseen: ReadonlySet<string>): DeadProjectClause | null {
   const [head, op, ...rest] = tokens;
-  const name = head?.kind === 'word' ? head.lower : head?.kind === 'string' ? head.value.trim().toLowerCase() : null;
-  if (name === null || !projectClauses.has(name)) return null;
+  if (!headIs(ix, head, projectClauses)) return null;
   if (!((op?.kind === 'op' && op.raw === '=') || isWord(op, 'in'))) return null;
   const values: string[] = [];
   for (let k = 0; k < rest.length; k++) {
@@ -277,7 +382,10 @@ function deadClause(ix: SnapshotIndex, tokens: readonly Token[], projectClauses:
     if (unseen.has(want)) return null;
     if (ix.snapshot.projects.some((p) => p.id === v.trim() || p.key.toLowerCase() === want || p.name.toLowerCase() === want)) return null;
   }
-  return { clause: head?.kind === 'word' || head?.kind === 'string' ? head.value : 'project', values };
+  // `project[x] = OLD` is the clause `project` (headIs): Jira's error is taken to name it without the key, as it names a
+  // bracketed field (writtenName)
+  const written = head?.kind === 'word' || head?.kind === 'string' ? (projectClauses.has(headNames(head)?.whole ?? '') ? head.value : head.base ?? head.value) : 'project';
+  return { clause: written, values };
 }
 
 function deadOf(ix: SnapshotIndex, e: Expr, projectClauses: ReadonlySet<string>, unseen: ReadonlySet<string>): DeadProjectClause | null {
@@ -311,18 +419,69 @@ export function deadProjectClause(ix: SnapshotIndex, jql: string): DeadProjectCl
 
 const EMPTY_WORDS = new Set(['empty', 'null']);
 
-/** Whether a clause's head token names the field: cf[N], customfield_N, "cf[N]", or one of its clause names no other field shares. */
-function namesField(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
+/**
+ * How a clause's head token names the field: 'id' for cf[N], customfield_N or "cf[N]"; 'name' for one of its clause
+ * names no other field shares; null when it does not name the field. A bracketed `name[key]` is read as the crawl reads
+ * it (src/crawl/jql-refs.ts refsOf): the whole name first (`Severity[Dropdown]` is one of Severity's clause names), and
+ * when no custom field answers to that, the name alone, since Jira resolves `<name>[<any key>]` to `<name>` and ignores
+ * the key (`Severity[Foo] = "S1 Critical"` counted the same 3 issues as `Severity = ...` on the test site, 21 Dec 2026).
+ * `customfield_N[key]` is not the field (it counted 0 there); a quoted `"cf[N]"[key]` is.
+ */
+function fieldMatch(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): 'name' | 'id' | null {
   const n = /^customfield_(\d+)$/.exec(field.id)?.[1];
-  if (head?.kind === 'cf') return n !== undefined && head.numericId === n;
-  const text = head?.kind === 'word' || head?.kind === 'string' ? head.value : null;
-  if (text === null) return false;
-  const key = text.trim().toLowerCase();
-  if (n !== undefined && (key === `customfield_${n}` || key === `cf[${n}]`)) return true;
-  if (!field.clauseNames.some((c) => c.trim().toLowerCase() === key)) return false;
-  // a system clause wins over a custom field's name; a name several custom fields share may mean another one
-  if (ix.snapshot.systemFields.some((s) => s.clauseNames.some((c) => c.trim().toLowerCase() === key))) return false;
-  return !ix.snapshot.fields.some((f) => f.id !== field.id && f.clauseNames.some((c) => c.trim().toLowerCase() === key));
+  if (head?.kind === 'cf') return n !== undefined && head.numericId === n ? 'id' : null;
+  const names = headNames(head);
+  if (names === null) return null;
+  const byKey = (key: string, idForm: boolean): 'name' | 'id' | null | 'other' => {
+    if (n !== undefined && ((idForm && key === `customfield_${n}`) || key === `cf[${n}]`)) return 'id';
+    // one lookup per head (nameIndex), not a scan of every custom field: a site may have thousands
+    const names = nameIndex(ix);
+    const answering = names.byName.get(key) ?? [];
+    if (!answersTo(ix, field, key)) return answering.length > 0 ? 'other' : null;
+    // a system clause wins over a custom field's name; a name several custom fields share may mean another one
+    if (names.system.has(key)) return 'other';
+    return answering.some((id) => id !== field.id) ? 'other' : 'name';
+  };
+  const whole = byKey(names.whole, true);
+  if (whole !== null || names.base === null) return whole === 'other' ? null : whole;
+  const base = byKey(names.base, false);
+  return base === 'other' ? null : base;
+}
+
+/**
+ * Whether a clause head may name the field: namesField, or one of its JQL names that another field shares (Jira
+ * resolves which field such a name means, and which one it picks was not read, so it may be this one).
+ */
+function mayNameField(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
+  if (namesField(ix, head, field)) return true;
+  const n = headNames(head);
+  return n !== null && (answersTo(ix, field, n.whole) || (n.base !== null && answersTo(ix, field, n.base)));
+}
+
+function whereNames(ix: SnapshotIndex, e: Expr, field: FieldRec, seen: ReadonlySet<string>): boolean {
+  if (e.kind === 'not') return whereNames(ix, e.part, field, seen);
+  if (e.kind !== 'clause') return e.parts.some((p) => whereNames(ix, p, field, seen));
+  const [head] = e.tokens;
+  if (mayNameField(ix, head, field)) return true;
+  if (!headIs(ix, head, FILTER_CLAUSES)) return false;
+  // `filter = 10052` runs 10052's query [P2]: its where clause counts as this one's
+  return e.tokens.slice(2).some((t) => (t.kind === 'word' || t.kind === 'string')
+    && filtersNamed(ix, t.value).some((f) => !seen.has(f.id) && whereNamesField(ix, f.jql, field, new Set([...seen, f.id]))));
+}
+
+/**
+ * Whether a JQL text's where clause (not its ORDER BY) has a clause that names, or may name, the field, here or in a
+ * saved filter a `filter = N` clause runs. False for a text that names the field only to sort by it.
+ */
+export function whereNamesField(ix: SnapshotIndex, jql: string, field: FieldRec, seen: ReadonlySet<string> = new Set()): boolean {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return false;
+  return whereNames(ix, parse(tokens), field, seen);
+}
+
+/** Whether a clause's head token names the field: cf[N], customfield_N, "cf[N]", or one of its clause names no other field shares (fieldMatch). */
+function namesField(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
+  return fieldMatch(ix, head, field) !== null;
 }
 
 /**
@@ -353,8 +512,7 @@ function needsValue(ix: SnapshotIndex, e: Expr, field: FieldRec, seen: ReadonlyS
   const [head, op] = e.tokens;
   if (namesField(ix, head, field)) return clauseNeedsValue(e.tokens, negated);
   // `filter = 10052` runs 10052's query [P2]: it needs a value when every filter it names does
-  const name = head?.kind === 'word' ? head.lower : head?.kind === 'string' ? head.value.trim().toLowerCase() : null;
-  if (negated || name === null || !FILTER_CLAUSES.has(name) || !((op?.kind === 'op' && op.raw === '=') || isWord(op, 'in'))) return false;
+  if (negated || !headIs(ix, head, FILTER_CLAUSES) || !((op?.kind === 'op' && op.raw === '=') || isWord(op, 'in'))) return false;
   const values = e.tokens.slice(2).filter((t) => t.kind === 'word' || t.kind === 'string');
   if (values.length === 0) return false;
   return values.every((t) => {
@@ -390,7 +548,7 @@ function emptyClauseKind(tokens: readonly Token[]): 'onlyEmpty' | 'withEmpty' | 
 /**
  * A NOT over a single clause on the field whose own form only asks for a value (`NOT F is not EMPTY`, `NOT F != EMPTY`,
  * `NOT F not in (EMPTY)`): it matches exactly the issues `F is EMPTY` matches, so it counts as an 'onlyEmpty' clause.
- * Read-only on the test site, 21 Dec 2026 (approximate count): `cf[10114] is EMPTY`,
+ * A read-only probe on the test site, 21 Dec 2026 (approximate count): `cf[10114] is EMPTY`,
  * `NOT cf[10114] is not EMPTY` and `NOT cf[10114] != EMPTY` all 4 site-wide (`is not EMPTY` 19); on the trashed
  * cf[10053] all three 0. The mirror of "NOT F is EMPTY behaves as F is not EMPTY" (notEmptyClause). A NOT over a group
  * or over another NOT is not counted.
@@ -435,38 +593,61 @@ export function emptyClauseUse(ix: SnapshotIndex, jql: string, field: FieldRec):
 
 /**
  * The name a JQL field token writes, as Jira's strict validation names it in its error: unquoted and unescaped, the way
- * the tokeniser reads it (single or double quotes, \<char> and \uXXXX escapes). Read-only on the test site, 21 Dec 2026:
- * `'Nonexistent zq field' = 'x'`, `Nonexistent\ zq\ field = "x"` and
+ * the tokeniser reads it (single or double quotes, \<char> and \uXXXX escapes). A read-only probe on the test site,
+ * 21 Dec 2026: `'Nonexistent zq field' = 'x'`, `Nonexistent\ zq\ field = "x"` and
  * `"Nonexistent\ zq\ field" = "x"` all gave "Field 'Nonexistent zq field' does not exist ...", `Nonexistent\u0020zq`
  * gave 'Nonexistent zq'. A cf[N] (or anything that is not one word or one quoted string) is kept as written, trimmed.
+ * A bracketed key after a word or after a closing quote (`Severity[Dropdown]`, `Severity [Dropdown]`,
+ * `"Severity"[Dropdown]`, `Severity[Foo]`) is left out: for a field in the trash and for never-existing names strict
+ * validation named only the name before the brackets ("Field 'Severity' does not exist ...", "Not able to sort using
+ * field 'Severity'."), read-only on the test site, 21 Dec 2026. A whole quoted string keeps its brackets
+ * (`"Severity[Dropdown]"` gave 'Severity[Dropdown]').
  */
 export function writtenName(asWritten: string): string {
   const text = asWritten.trim();
   const tokens = tokeniseJql(text);
   const only = tokens.length === 1 ? tokens[0] : undefined;
-  if (only !== undefined && only.start === 0 && only.end === text.length && (only.kind === 'string' || only.kind === 'word')) return only.value;
+  if (only !== undefined && only.start === 0 && only.end === text.length && (only.kind === 'string' || only.kind === 'word')) return only.base ?? only.value;
   return text;
 }
 
 /**
+ * The names a by-name reference can stand for, lower-cased, in the order Jira resolves them: the whole name, then, for
+ * a bracketed `name[key]`, the name alone (src/crawl/jql-refs.ts jqlClauseNames). Not trimmed beyond the token's own.
+ */
+function writtenKeys(asWritten: string): string[] {
+  const text = asWritten.trim();
+  const tokens = tokeniseJql(text);
+  const only = tokens.length === 1 ? tokens[0] : undefined;
+  if (only === undefined || only.start !== 0 || only.end !== text.length || (only.kind !== 'string' && only.kind !== 'word')) return [text.toLowerCase()];
+  return only.base === undefined ? [only.value.trim().toLowerCase()] : [only.value.trim().toLowerCase(), only.base.trim().toLowerCase()];
+}
+
+/**
  * The other custom fields in the snapshot (trashed fields are not in it) that answer to the name a by-name reference
- * writes: one of their JQL clause names equals it, in any letter case. The crawl indexes such a shared name under every
+ * writes: one of their JQL clause names equals it, in any letter case (for `name[key]`, the whole name when some custom
+ * field answers to it, else the name alone, as the crawl resolves it). The crawl indexes such a shared name under every
  * one of those fields and notes that Jira resolves which one the query means (src/crawl/jql-refs.ts refsOf). Empty for
  * a reference by id.
  */
 export function otherFieldsNamed(ix: SnapshotIndex, field: FieldRec, ref: { form: string; asWritten: string }): FieldRec[] {
   if (ref.form !== 'NAME') return [];
-  const key = writtenName(ref.asWritten).trim().toLowerCase();
-  if (key === '') return [];
-  return ix.snapshot.fields.filter((f) => f.id !== field.id && f.clauseNames.some((c) => c.trim().toLowerCase() === key));
+  for (const key of writtenKeys(ref.asWritten)) {
+    if (key === '') continue;
+    const answering = fieldsAnswering(ix, key);
+    if (answering.length > 0) return answering.filter((f) => f.id !== field.id);
+  }
+  return [];
+}
+
+/** Whether a by-name reference says this lower-cased name: its whole name or, for `name[key]`, the name alone. */
+export function saysName(asWritten: string, key: string): boolean {
+  return writtenKeys(asWritten).includes(key);
 }
 
 /** Whether a clause's head names the field by one of its names (not by cf[N] or customfield_N): namesField, by name. */
 function namesFieldByName(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
-  if (head?.kind !== 'word' && head?.kind !== 'string') return false;
-  const key = head.value.trim().toLowerCase();
-  if (/^customfield_\d+$/.test(key) || /^cf\[\d+\]$/.test(key)) return false;
-  return namesField(ix, head, field);
+  return fieldMatch(ix, head, field) === 'name';
 }
 
 /** A truth value of Jira's search: true, false, or unknown (a clause on a name Jira does not know). */
@@ -477,7 +658,8 @@ const kleeneOr = (a: Truth, b: Truth): Truth => (a === 'T' || b === 'T' ? 'T' : 
 
 /**
  * The truth values the expression can take for an issue once every clause on the field by name is unknown, every other
- * clause being free to be true or false. Read-only on the test site, 21 Dec 2026 (approximate count in APPS, 12 issues,
+ * clause being free to be true or false. Read-only probes on the test site, 21 Dec 2026 (docs/jira-behaviour-evidence.md
+ * P3c; approximate count in APPS, 12 issues,
  * none with priority Highest), for a trashed name (ct-seed-affected-services) and a never-existing one, search behaves
  * as three-valued logic with such a clause unknown: `F ~ "a*"` and `NOT F ~ "a*"` counted 0; `(F ... OR G)` returned
  * G's issues; `NOT (F = "x" OR priority = Highest)` counted 0 (`NOT priority = Highest` alone counted 12), for `~`,
@@ -551,7 +733,7 @@ function hasOwnIdClause(ix: SnapshotIndex, e: Expr, field: FieldRec): boolean {
 /**
  * For a delete, a text byNameClauseUse calls 'some' (it can match issues without its clause on the name): how the
  * issues it can still match rely on the field's own clauses by cf[N]. [E4] a `~` clause by cf[N] still returned the
- * stored values in the 30 s after the trash; [P3 and the P3b probes] on fields in the trash for a month every
+ * stored values in the 30 s after the trash; [P3, P3b] on fields in the trash for a month every
  * cf[N] clause tried matched no issue, `is EMPTY` and `is not EMPTY` included, so such a clause is then taken as
  * unknown, as a clause on an unknown name is. 'all': once those clauses match nothing too, no issue can match (every
  * match needs the name clause or a cf[N] clause on the field: `Severity = x OR cf[10114] = y`), so the text may keep

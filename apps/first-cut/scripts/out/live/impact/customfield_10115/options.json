@@ -173,5 +173,7 @@
   "hasGlobalContext": true,
   "contextsKnown": true,
   "unlistedContextProjectIds": [],
-  "unreachedConfigIds": null
+  "unreachedConfigIds": null,
+  "idleSchemes": [],
+  "liveDescription": "How many customers notice."
 }

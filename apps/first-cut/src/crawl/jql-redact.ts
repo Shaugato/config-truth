@@ -19,7 +19,7 @@
 // filter-inclusions.ts read the stored text as they read Jira's. The rest of the text, spacing included, is kept as
 // written. Applying it twice gives the same text.
 import type { FieldRec, SystemFieldRec } from '../model/types';
-import { FILTER_CLAUSES, jqlClauseNames, jqlFieldPositions, tokeniseJql } from './jql-refs';
+import { FILTER_CLAUSES, isJqlOwnClause, jqlClauseNames, jqlFieldPositions, tokeniseJql } from './jql-refs';
 import type { JqlToken } from './jql-refs';
 
 /** What a user value becomes in the stored JQL: a quoted literal, so the clause keeps its shape (`assignee = "(user)"`). */
@@ -73,8 +73,9 @@ export function replaceAccountIdsAndEmails(text: string): string {
  * The custom fields of the snapshot whose values are users (schema user, or an array of users): their ids and clause
  * names. A user field with no clause names (GET /rest/api/3/field leaves out a field used in no project the app can
  * browse, so its clause names are never read) is also matched by its display name, unless another custom field or a
- * system field (`systemFields`) answers to that name, or it is `project` or a saved-filter clause: their values must
- * stay as written.
+ * system field (`systemFields`) answers to that name, or it is `project`, a saved-filter clause or one of JQL's own
+ * clauses GET /field does not list (jql-refs.ts JQL_OWN_CLAUSES: Jira reads `text`, `parentProject`, ... as its own
+ * clause, whose values must stay as written).
  */
 export function jqlUserFieldsOf(
   fields: readonly Pick<FieldRec, 'id' | 'name' | 'schemaType' | 'schemaItems' | 'clauseNames'>[],
@@ -95,7 +96,7 @@ export function jqlUserFieldsOf(
     if (f.clauseNames.length === 0 && f.name.trim() !== '') unnamed.push(f.name.trim().toLowerCase());
   }
   for (const f of systemFields) for (const n of [f.name, ...f.clauseNames]) if (n !== '') otherNames.add(n.toLowerCase());
-  for (const n of unnamed) if (!otherNames.has(n)) names.add(n);
+  for (const n of unnamed) if (!otherNames.has(n) && !isJqlOwnClause(n)) names.add(n);
   return { names, ids };
 }
 

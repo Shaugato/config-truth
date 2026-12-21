@@ -9,14 +9,15 @@ import { defaultSchemeItem, intersectWorkTypes, isAvailable, requiredForWorkType
 import {
   andList, automationRuleSubject, automationRules, boardProjectIds, boardSubject, chainText, combineParts, componentWords, fieldSchemeSubject,
   isEditOrCreateAction, isJqlComponent, issuesSubject, jqlSources, jqlSourceSubject, listKeys, lowerFirst, onPortal, projectSubject, q, requestTypeSubject, ruleRefSubject,
-  ifWorkflowUsed, ruleHitOf, unsureSchemeWords, verdict, workTypeWords, automationScopeNotLive, hiddenLabels, ifHiddenLive, workflowHiddenOnScheme,
+  ifWorkflowUsed, ruleHitOf, unsureSchemeWords, verdict, workTypeWords, automationScopeNotLive, automationScopeUnseen, ifScopeLive, hiddenLabels, ifHiddenLive, workflowHiddenOnScheme,
 } from './dependents';
 import type { HiddenProject, PartVerdict, Subject } from './dependents';
-import { editScreensHolding, issuesOfTypes, unknownWhy } from './change-screen';
+import { editScreensHolding, issuesOfTypes, jqlFieldUse, unknownWhy, type JqlFieldUse } from './change-screen';
 import { intersectCovers, jqlCoverIds } from './jql-scope';
 import { requiresField } from './rule-words';
 import { clearsItsField } from '../crawl/rule-scan';
 import { unseenProjectsByScheme } from '../crawl/field-schemes';
+import { transitionsOnScreens } from '../crawl/transition-screens';
 import type { Area, Effect, ImpactItem } from './types';
 import { FIELD_DOES_NOT_EXIST, clauseAsJiraNamesIt, jqlErrorFor, jqlFormOf } from './change-delete';
 import {
@@ -29,13 +30,24 @@ import {
   REMOVE_FS_JQL_OUTSIDE_SUMMARY, SCREEN_SCHEME_WORK_TYPES_NOT_KEPT, SET_REQUIRED_DATA_SUMMARY,
   SET_REQUIRED_CREATE_SCREENS_UNKNOWN, SET_REQUIRED_DATA_SCREENS_UNKNOWN, SET_OPTIONAL_CREATE_SCREENS_UNKNOWN, SET_OPTIONAL_REQUIRED_ON_FORM_VERDICT,
   SET_REQUIRED_OPTIONAL_ON_FORM_VERDICT, SET_REQUIRED_TRANSITION_SCREEN_UNKNOWN_VERDICT, transitionScreenUnknownTail,
-  SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT, REMOVE_FS_VALIDATOR_BESIDE_RULE,
+  SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT, REMOVE_FS_VALIDATOR_BESIDE_RULE, FORM_LOSES_FIELD_VERDICT, formHoldOf,
 } from './verdicts';
 import { fit, lowerLead, named } from './summary';
 import { onDeadProjects } from './dead-projects';
 import type { JqlFieldRef } from '../model/types';
 
 type WorkTypes = string[] | 'all';
+
+/** A transition that shows a screen: from the workflow's own list (`fromList`), or from a rule recorded on it. */
+interface TransitionShowing {
+  workflowId: string;
+  workflowName: string;
+  transitionId: string;
+  transitionName: string;
+  toStatusName: string | null;
+  screenId: string | null;
+  fromList: boolean;
+}
 
 /**
  * A Create issue action read from an automation export (docs/field-schemes.md 4.5). The import does not record these
@@ -540,18 +552,32 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const quick = ix.boardsById.get(source.sourceId)?.quickFilters.find((f) => f.id === source.subId);
     return boardCover(source.sourceId, quick?.jql ?? null);
   };
+  // the JQL texts AND-ed for a source (a quick filter or sub-filter runs with its board's filter and sub-filter), for
+  // how they use the field (jqlFieldUse: a value clause, an EMPTY or OR-ed clause, or only ORDER BY)
+  const boardTexts = (boardId: string, ownJql: string | null): (string | null | undefined)[] => {
+    const board = ix.boardsById.get(boardId);
+    if (!board) return [];
+    const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
+    return [filter?.jql, board.subFilterJql, ownJql];
+  };
+  const sourceTexts = (source: ReturnType<typeof jqlSources>[number]): (string | null | undefined)[] => {
+    if (source.sourceKind === 'filter') return [ix.filtersById.get(source.sourceId)?.jql];
+    if (source.sourceKind === 'board_sub_filter') return boardTexts(source.sourceId, null);
+    return boardTexts(source.sourceId, ix.boardsById.get(source.sourceId)?.quickFilters.find((f) => f.id === source.subId)?.jql ?? null);
+  };
   /** The NONE row's sentence and the projects of R it names. */
-  const keptRow = (cover: string[] | null, board: boolean): { text: string; summary: string; hit: string[] } => {
+  const keptRow = (cover: string[] | null, board: boolean, use: JqlFieldUse): { text: string; summary: string; hit: string[] } => {
     const open = board ? REMOVE_FS_BOARD_VERDICT : REMOVE_FS_JQL_VERDICT;
     if (cover === null) {
       // which projects of R the clause covers is not known: R's keys, as far as the clause covers them
       const w = onWords([...inR]);
-      return { text: open.consequence(`${keys}, as far as its project clause covers ${reach.length === 1 ? 'it' : 'them'}`, w.on, w.located), summary: open.summary(), hit: [] };
+      return { text: open.consequence(`${keys}, as far as its project clause covers ${reach.length === 1 ? 'it' : 'them'}`, w.on, w.located, use), summary: open.summary(use, null), hit: [] };
     }
     const hit = reach.map((r) => r.projectId).filter((p) => cover.includes(p));
     if (hit.length === 0) return { text: REMOVE_FS_JQL_OUTSIDE(board, cover.length === 0 ? '' : listKeys(ix.projectKeys(cover)), keys), summary: REMOVE_FS_JQL_OUTSIDE_SUMMARY(board), hit };
     const w = onWords(hit);
-    return { text: open.consequence(ix.projectKeys(hit).join(', '), w.on, w.located), summary: open.summary(), hit };
+    const hitKeys = ix.projectKeys(hit).join(', ');
+    return { text: open.consequence(hitKeys, w.on, w.located, use), summary: open.summary(use, hitKeys), hit };
   };
   const withKeys = (subject: Subject, hit: readonly string[]): Subject => ({ ...subject, projectKeys: [...new Set([...subject.projectKeys, ...ix.projectKeys(hit)])] });
   // after the last live scheme: Jira's validation error for the where clause, and the sort error too when the ORDER BY
@@ -584,7 +610,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       items.push(onDeadProjects(ix, verdict('jql', row.effect, row.rule, subject, row.text, row.summary)));
     } else {
       const open = sub ? REMOVE_FS_BOARD_VERDICT : REMOVE_FS_JQL_VERDICT;
-      const row = keptRow(sourceCover(source), sub);
+      const row = keptRow(sourceCover(source), sub, jqlFieldUse(ix, field, sourceTexts(source)));
       items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, withKeys(subject, row.hit), row.text, row.summary)));
     }
   }
@@ -598,7 +624,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       items.push(onDeadProjects(ix, verdict('boards', row.effect, row.rule, subject, row.text, row.summary)));
       continue;
     }
-    const row = keptRow(boardCover(board.id, null), true);
+    const row = keptRow(boardCover(board.id, null), true, jqlFieldUse(ix, field, boardTexts(board.id, null)));
     items.push(onDeadProjects(ix, verdict('boards', REMOVE_FS_BOARD_VERDICT.effect, REMOVE_FS_BOARD_VERDICT.rule, withKeys(subject, row.hit), row.text, row.summary)));
   }
 
@@ -728,17 +754,20 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const r = reachOf(rt.projectId);
     if (!r) continue;
     if (r.workTypeIds !== 'all' && rt.issueTypeId === null) {
+      const lost = FORM_LOSES_FIELD_VERDICT(`on those issues in ${rt.projectKey}`, field.id, formHoldOf(rt, field.id), true);
       items.push(verdict('portal', 'MAY_CHANGE', 'F-12', requestTypeSubject(rt, field, ix),
-        `If the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues, its form loses the field; the crawl did not record its work type`,
-        fit(`The form loses the field if the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues`, 'The form may lose the field (its work type was not recorded)')));
+        `If the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues: ${lowerFirst(lost.consequence)}; the crawl did not record its work type`,
+        fit(`The form may lose the field if the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues`, 'The form may lose the field (its work type was not recorded)')));
       continue;
     }
     if (r.workTypeIds !== 'all' && rt.issueTypeId !== null && !r.workTypeIds.includes(rt.issueTypeId)) continue;
     // where the project keeps the field on other work types, it leaves only the request type's own work type there
     const typeWords = rt.issueTypeId !== null ? workTypeWords(ix, [rt.issueTypeId]) : r.workTypeIds === 'all' ? null : workTypeWords(ix, r.workTypeIds);
     const onType = onFor([rt.projectId]) !== '' && typeWords !== null ? ` on ${typeWords} issues` : '';
-    items.push(verdict('portal', 'BREAKS', 'F-12', requestTypeSubject(rt, field, ix), `The field is no longer available${onType} in ${rt.projectKey}; the request type form loses it`,
-      'The request type form loses the field'));
+    // the JSM form was not tested: a REST create that set a field no longer in the project's scheme was refused [E2], so
+    // a form that still sends it may get its requests refused rather than lose the field quietly (FORM_LOSES_FIELD_VERDICT)
+    const lost = FORM_LOSES_FIELD_VERDICT(`${onType === '' ? '' : `${onType.trimStart()} `}in ${rt.projectKey}`, field.id, formHoldOf(rt, field.id), true);
+    items.push(verdict('portal', 'BREAKS', 'F-12', requestTypeSubject(rt, field, ix), lost.consequence, lost.summary));
   }
 
   // a JQL component once S is (or may be) the last live scheme holding the field: the field becomes unknown to JQL
@@ -764,6 +793,15 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       const hiddenOnS = scopeIds.filter((p) => !ix.projectsById.has(p) && warnedOnS.has(p));
       const outside = scopeIds.filter((p) => !hiddenOnS.includes(p) && (ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null));
       const hiddenKeys = ix.projectKeys(hiddenOnS).join(', ');
+      // scoped only to ids the app cannot see that may be live (nothing tells them from deleted projects): whether JQL
+      // validates does not depend on the project, so the rule's JQL row holds if one of them is live
+      const unseen = global ? null : automationScopeUnseen(ix, rule.projectIds);
+      if (unseen !== null) {
+        items.push(ifScopeLive(verdict('automation', 'MAY_CHANGE', 'F-29', subject,
+          `Whether ${unseen.length === 1 ? 'it uses' : 'they use'} ${S} is not known, but ${jqlLastPart(jqlRefs)} ${RULE_NOT_RUN}`,
+          lastUnsure ? 'Its JQL may name a field JQL no longer knows (not settled)' : REMOVE_FS_JQL_CONDITION.lastSummary), unseen));
+        continue;
+      }
       const where = global ? 'The rule is global'
         : hiddenOnS.length === 0 ? `The rule is scoped to ${listKeys(ix.projectKeys(outside))}, outside the projects that lose the field`
           : outside.length === 0 ? `The rule is scoped to ${hiddenKeys}, which the app cannot see (see Not covered), so what else changes for it there is not known`
@@ -1080,13 +1118,31 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       const hidden = hiddenFor(ref.workflowId, hit, unread);
       const types = hidden.length > 0 ? [hiddenTypes] : hit.map(stopping);
       if ((hit.length === 0 && hidden.length === 0) || !types.some((t) => t === 'all' || t.length > 0)) continue;
-      const onTypes = types.some((t) => t === 'all') ? '' : ` on ${issuesOfTypes(ix, [...new Set(types.flatMap((t) => (t === 'all' ? [] : t)))])} (which work type uses which workflow was not read)`;
+      const stopTypes = [...new Set(types.flatMap((t) => (t === 'all' ? [] : t)))];
+      const onTypes = types.some((t) => t === 'all') ? '' : ` on ${issuesOfTypes(ix, stopTypes)} (which work type uses which workflow was not read)`;
+      // with only some work types made optional, the scheme may still require the field on the others there: then the
+      // issues of those work types the post function moves still end up without a required value, as before
+      const stillOn = (projectId: string, stops: WorkTypes): boolean => {
+        if (stops === 'all') return false;
+        const available = ix.availabilityIn(field.id, projectId);
+        const offered = available === 'all' || available === 'unknown' ? ix.projectWorkTypes(projectId) : available;
+        // work types not known: the scheme item says whether it requires the field beyond those that stop
+        if (offered === null) return scope.item.isRequired === true || scope.item.workTypeRequired.some((w) => w.isRequired && !stops.includes(w.workTypeId));
+        return offered.some((w) => !stops.includes(w) && requiredForWorkType(scope.item, w));
+      };
+      const still = onTypes !== '' && (hidden.length > 0
+        ? hiddenTypes !== 'all' && (scope.item.isRequired === true || scope.item.workTypeRequired.some((w) => w.isRequired && !hiddenTypes.includes(w.workTypeId)))
+        : hit.some((p) => stillOn(p, stopping(p))));
       const keys = ix.projectKeys(hit);
       const open = SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT;
       const row = verdict('workflows', open.effect, open.rule, { ...ruleRefSubject(ix, ref, field), projectKeys: keys },
-        open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keys.join(', '), q(field.name), onTypes), open.summary(ref.transitionName, field.name));
-      const outcomes = [`${ref.transitionName} still clears the field, which the scheme no longer requires`, `${ref.transitionName} still clears the field the scheme stops requiring`,
-        'the transition still clears the field the scheme stops requiring'];
+        open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keys.join(', '), q(field.name), onTypes, still ? issuesOfTypes(ix, stopTypes) : undefined),
+        open.summary(ref.transitionName, field.name, still));
+      const outcomes = still
+        ? [`${ref.transitionName} still clears the field, which some work types no longer require`, `${ref.transitionName} clears the field, now optional on some work types`,
+          'the transition clears the field, now optional on some work types']
+        : [`${ref.transitionName} still clears the field, which the scheme no longer requires`, `${ref.transitionName} still clears the field the scheme stops requiring`,
+          'the transition still clears the field the scheme stops requiring'];
       items.push(unread ? ifWorkflowUsed(row, ref, keys, field.name, unread, outcomes)
         : hidden.length > 0 ? ifHiddenLive(row, ref, hidden, field.name, outcomes, S) : row);
     }
@@ -1179,19 +1235,33 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
     }
   }
 
-  // a transition whose screen holds the field: Jira marks the field required there once the scheme requires it. The
-  // snapshot records a transition's screen only on its workflow rules (any rule, on any field, gives it)
-  const transitionScreens = new Map<string, WorkflowRuleRef>();
-  for (const ref of ix.snapshot.workflowRuleRefs) {
-    const key = `${ref.workflowId}/${ref.transitionId}`;
-    if (ref.transitionScreenId !== null && !transitionScreens.has(key)) transitionScreens.set(key, ref);
+  // a transition whose screen holds the field: Jira marks the field required there once the scheme requires it. Each
+  // workflow record lists every transition that shows a screen (src/crawl/transition-screens.ts); a snapshot stored
+  // before those lists were kept has a transition's screen only on its workflow rules (any rule, on any field, gives it)
+  const listed = transitionsOnScreens(ix.snapshot.workflows);
+  const transitionScreens = new Map<string, TransitionShowing>();
+  if (listed !== null) {
+    for (const t of listed) {
+      const key = `${t.workflowId}/${t.transitionId}`;
+      if (t.screenId !== null && !transitionScreens.has(key)) transitionScreens.set(key, { ...t, fromList: true });
+    }
+  } else {
+    for (const ref of ix.snapshot.workflowRuleRefs) {
+      const key = `${ref.workflowId}/${ref.transitionId}`;
+      if (ref.transitionScreenId !== null && !transitionScreens.has(key)) {
+        transitionScreens.set(key, {
+          workflowId: ref.workflowId, workflowName: ref.workflowName, transitionId: ref.transitionId, transitionName: ref.transitionName,
+          toStatusName: ref.toStatusName, screenId: ref.transitionScreenId, fromList: false,
+        });
+      }
+    }
   }
   const onScreens = new Set(ix.screenUsesOf(field.id).map((u) => u.screenId));
   // the field's screens were not listed: a transition screen with no row of the field may still hold it
   const screensRead = ix.screensReadFor(field.id);
   const newlyById = new Map(newly.map((r) => [r.projectId, r]));
   for (const [key, ref] of transitionScreens) {
-    const screenId = ref.transitionScreenId;
+    const screenId = ref.screenId;
     if (screenId === null || (screensRead && !onScreens.has(screenId))) continue;
     const { hit, unread } = ruleHitOf(ix, ref.workflowId, newlyById.keys());
     const hidden = hiddenFor(ref.workflowId, hit, unread);
@@ -1211,7 +1281,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       objectKind: 'transition' as const, objectId: key, objectName: `${ref.transitionName} (${ref.workflowName})`, projectKeys: keys,
       what: `Transition ${t}${to} in workflow ${q(ref.workflowName)} shows screen ${screen}${onScreens.has(screenId) ? `, which holds ${q(field.name)}` : ''}`,
       link: linkFor({ kind: 'workflow', workflowName: ref.workflowName, transitionId: ref.transitionId }),
-      evidence: `transitionScreenId=${screenId} (recorded on a workflow rule of the transition)`,
+      evidence: ref.fromList ? `transitionScreenId=${screenId} (read from the workflow's transitions)` : `transitionScreenId=${screenId} (recorded on a workflow rule of the transition)`,
     };
     if (!onScreens.has(screenId)) {
       const unknown = SET_REQUIRED_TRANSITION_SCREEN_UNKNOWN_VERDICT;
@@ -1240,7 +1310,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
     validatorRows.add(key);
     const types = hidden.length > 0 ? [hiddenTypes] : hit.map((p) => newlyById.get(p)!.workTypeIds);
     const what = types.some((t) => t === 'all') ? 'issues' : issuesOfTypes(ix, [...new Set(types.flatMap((t) => (t === 'all' ? [] : t)))]);
-    const screenId = transitionScreens.get(key)?.transitionScreenId ?? ref.transitionScreenId;
+    const screenId = transitionScreens.get(key)?.screenId ?? ref.transitionScreenId;
     const keys = ix.projectKeys(hit);
     const screenCase = screenId !== null && onScreens.has(screenId) ? 'marks' : screenId !== null && !screensRead ? 'unknown' : 'none';
     const tail = screenCase === 'marks'

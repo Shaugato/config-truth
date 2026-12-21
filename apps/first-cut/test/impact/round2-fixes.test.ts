@@ -137,9 +137,10 @@ describe('hide and narrowContext (field-configuration sites): one item per JQL t
   it('hide: no aggregate "N JQL references" row; board items carry the board', () => {
     const r = impactOf(quillbrookSnapshot(), F.severity, { kind: 'hide', configId: '10401' });
     expect(all(r).some((i) => i.objectId === 'jql')).toBe(false);
-    expect(items(r, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectKind} ${i.objectId}`)).toEqual(['MAY_CHANGE F-29 board 10700', 'MAY_CHANGE F-29 board 10701']);
-    // the headline counts objects: 4 JQL texts, 2 boards, 2 validators and the edit rule
-    expect(r.totals.MAY_CHANGE).toBe(9);
+    // board 10701 is built on `project = APPS AND ...`, which covers none of the projects using "ITS incident fields"
+    expect(items(r, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectKind} ${i.objectId}`)).toEqual(['MAY_CHANGE F-29 board 10700', 'NONE F-29 board 10701']);
+    // the headline counts objects: 3 JQL texts, 1 board, 2 validators and the edit rule
+    expect(r.totals.MAY_CHANGE).toBe(7);
   });
 });
 

@@ -145,7 +145,7 @@ describe('delete x a by-name clause OR-ed with others never says the filter or b
   it('README rows and Basis record the OR observation', () => {
     const readme = read('README.md');
     expect(readme).toContain('by name in a clause OR-ed with others (`project = APPS AND (Severity = "S1 Critical" OR priority = Highest)`)');
-    expect(readme).toContain('- P3 OR probe (a trashed and a never-existing field on the test site)');
+    expect(readme).toContain('- P3 OR probe (section P3c; a read-only probe on the test site, 21 Dec 2026, a trashed and a never-existing field)');
   });
 });
 
@@ -157,19 +157,19 @@ describe('removeFromFieldScheme for some work types says the portal field leaves
     const r = impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: [WT.submitRequest] });
     const portal = items(r, 'portal');
     expect(portal.map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual([`BREAKS F-12 ${QRT.submit}`]);
-    expect(portal[0]?.consequence).toBe('The field is no longer available on "Submit a request or incident" issues in ITS; the request type form loses it');
+    expect(portal[0]?.consequence).toBe(`The field is no longer available on "Submit a request or incident" issues in ITS, so the request type form is expected to lose it; Jira refused a REST create that set a field no longer in the project's field scheme ("Field 'customfield_10114' cannot be set. It is not on the appropriate screen, or unknown."), so requests that still send a value in it may be refused instead (the request type form was not tested)`);
   });
 
   it('every work type keeps "no longer available in ITS"', () => {
     const s = fs();
     s.requestTypes.find((x) => x.id === QRT.submit)!.portalFieldIds = [QF.severity];
     const portal = items(impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its }), 'portal');
-    expect(portal[0]?.consequence).toBe('The field is no longer available in ITS; the request type form loses it');
+    expect(portal[0]?.consequence).toBe(`The field is no longer available in ITS, so the request type form is expected to lose it; Jira refused a REST create that set a field no longer in the project's field scheme ("Field 'customfield_10114' cannot be set. It is not on the appropriate screen, or unknown."), so requests that still send a value in it may be refused instead (the request type form was not tested)`);
   });
 
   it('README row 213 and docs/field-schemes.md 4.6 say the same', () => {
     expect(read('README.md')).toContain('the sentence says "no longer available on `<work type>` issues in `<KEY>`"');
-    expect(read('docs/field-schemes.md')).toContain('"The field is no longer available on `<work type>` issues in `<KEY>`; the request type form loses it"');
+    expect(read('docs/field-schemes.md')).toContain('"The field is no longer available on `<work type>` issues in `<KEY>`, so the request type form is expected to lose it; ..."');
   });
 });
 

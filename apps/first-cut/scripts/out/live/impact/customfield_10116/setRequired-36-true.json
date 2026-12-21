@@ -6,13 +6,25 @@
     "schemeId": "36",
     "required": true
   },
-  "asOf": "2026-12-21T10:07:50.427Z",
+  "asOf": "2026-12-21T12:42:59.069Z",
   "totals": {
     "BREAKS": 0,
     "MAY_CHANGE": 3,
     "COSMETIC": 1,
     "NONE": 0
   },
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
+    "Automation Create issue actions that do not mention the field (they fail once it is required): not read"
+  ],
+  "headline": "Making \"Affected service\" required in field scheme \"Quillbrook Apps field scheme\" breaks nothing the crawl can see, but 2 things may change (and any issues without a value in 1 project).",
   "groups": [
     {
       "area": "data",
@@ -52,7 +64,7 @@
           ],
           "what": "Transition \"Start work\" (to \"In Progress\") in workflow \"Quillbrook incident workflow\" shows screen \"Quillbrook incident screen\", which holds \"Affected service\"",
           "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=21",
-          "evidence": "transitionScreenId=10062 (recorded on a workflow rule of the transition)",
+          "evidence": "transitionScreenId=10062 (read from the workflow's transitions)",
           "summary": "Start work is expected to ask for Affected service on issues without one",
           "consequence": "Transition \"Start work\" in APPS shows screen \"Quillbrook incident screen\", which holds \"Affected service\"; Jira marks a field the field scheme requires as required on a transition screen (seen in the transitions metadata), so completing \"Start work\" there is expected to ask for a value on issues without one (the transition itself was not run)"
         }
@@ -102,18 +114,5 @@
         }
       ]
     }
-  ],
-  "notCovered": [
-    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
-    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
-    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
-    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
-    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
-    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
-    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
-    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
-    "Automation Create issue actions that do not mention the field (they fail once it is required): not read",
-    "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed"
-  ],
-  "headline": "Making \"Affected service\" required in field scheme \"Quillbrook Apps field scheme\" breaks nothing the crawl can see, but 2 things may change (and any issues without a value in 1 project)."
+  ]
 }

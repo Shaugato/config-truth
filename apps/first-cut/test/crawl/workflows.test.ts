@@ -11,6 +11,8 @@ const PATH = '/rest/api/3/workflow/search?expand=transitions,transitions.rules,s
 const WF = { workflowId: '3a1b2c3d-0000-4000-8000-000000000001', workflowName: 'DEV: Bug Workflow' };
 /** a rule that is not a required-field validator carries no subtype and no ignoreContext */
 const PLAIN = { ruleSubType: null, ignoreContext: null };
+/** WF1's one transition that shows a screen (transition-screens.ts) */
+const START_TRIAGE_SCREEN = [{ transitionId: '21', transitionName: 'Start triage', toStatusName: 'In Triage', screenId: '10001' }];
 
 describe('workflows stage', () => {
   it('writes workflows, schemes and every rule reference to a custom field', async () => {
@@ -19,8 +21,9 @@ describe('workflows stage', () => {
     await seed(f, 'fields', FIELDS);
     expect(await workflowsStage.run(f.ctx)).toEqual({ done: true, count: 2 });
     expect(await f.ctx.read('workflows')).toEqual([
-      { id: '3a1b2c3d-0000-4000-8000-000000000001', name: 'DEV: Bug Workflow', isDefault: false, schemeIds: ['10100'], projectIds: ['10000'], transitionCount: 3 },
-      { id: '3a1b2c3d-0000-4000-8000-000000000002', name: 'jira', isDefault: true, schemeIds: [], projectIds: [], transitionCount: 1 },
+      // the deprecated search expands projects, so every workflow's projects are read
+      { id: '3a1b2c3d-0000-4000-8000-000000000001', name: 'DEV: Bug Workflow', isDefault: false, schemeIds: ['10100'], projectIds: ['10000'], transitionCount: 3, transitionScreens: START_TRIAGE_SCREEN, projectsRead: true },
+      { id: '3a1b2c3d-0000-4000-8000-000000000002', name: 'jira', isDefault: true, schemeIds: [], projectIds: [], transitionCount: 1, transitionScreens: [], projectsRead: true },
     ]);
     expect(await f.ctx.read('workflowSchemes')).toEqual([{ id: '10100', name: 'DEV: Workflow Scheme' }]);
     const expected: WorkflowRuleRef[] = [
@@ -41,7 +44,7 @@ describe('workflows stage', () => {
     const f = fakeCtx(jira.fetch);
     await seed(f, 'fields', FIELDS);
     await workflowsStage.run(f.ctx);
-    expect(await f.ctx.read('workflows')).toEqual([{ id: 'Old workflow', name: 'Old workflow', isDefault: false, schemeIds: [], projectIds: [], transitionCount: 0 }]);
+    expect(await f.ctx.read('workflows')).toEqual([{ id: 'Old workflow', name: 'Old workflow', isDefault: false, schemeIds: [], projectIds: [], transitionCount: 0, transitionScreens: [], projectsRead: true }]);
   });
 
   it('skips the stage on a 403 first call', async () => {
@@ -87,8 +90,9 @@ const V2_REFS: WorkflowRuleRef[] = [
 
 describe('workflows stage, the newer workflows API', () => {
   const V2_WORKFLOWS = [
-    { id: '3a1b2c3d-0000-4000-8000-000000000001', name: 'DEV: Bug Workflow', isDefault: false, schemeIds: ['10100'], projectIds: ['10000', '10002'], transitionCount: 3 },
-    { id: '3a1b2c3d-0000-4000-8000-000000000002', name: 'jira', isDefault: true, schemeIds: [], projectIds: [], transitionCount: 1 },
+    { id: '3a1b2c3d-0000-4000-8000-000000000001', name: 'DEV: Bug Workflow', isDefault: false, schemeIds: ['10100'], projectIds: ['10000', '10002'], transitionCount: 3, transitionScreens: START_TRIAGE_SCREEN, projectsRead: true },
+    // no rule naming a custom field and no transition screen: its usages are not read
+    { id: '3a1b2c3d-0000-4000-8000-000000000002', name: 'jira', isDefault: true, schemeIds: [], projectIds: [], transitionCount: 1, transitionScreens: [], projectsRead: false },
   ];
 
   it('reads workflows, usages, schemes and rule refs from the newer API without touching the deprecated search', async () => {
@@ -136,7 +140,7 @@ describe('workflows stage, the newer workflows API', () => {
     const f = fakeCtx(jira.fetch);
     await seed(f, 'fields', FIELDS);
     expect(await workflowsStage.run(f.ctx)).toEqual({ done: true, count: 2 });
-    expect((await f.ctx.read('workflows'))[0]).toMatchObject({ id: '3a1b2c3d-0000-4000-8000-000000000001', projectIds: [], schemeIds: ['10100'] });
+    expect((await f.ctx.read('workflows'))[0]).toMatchObject({ id: '3a1b2c3d-0000-4000-8000-000000000001', projectIds: [], schemeIds: ['10100'], projectsRead: false });
     expect(f.warnings).toEqual([`workflows: 404 on ${WF1}/projectUsages; the projects using workflow DEV: Bug Workflow could not be read`]);
   });
 

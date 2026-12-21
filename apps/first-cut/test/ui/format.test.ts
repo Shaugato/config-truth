@@ -741,3 +741,61 @@ describe('workTypeListText: a direction chip names at most WORK_TYPE_LIST_MAX wo
     expect(t.full).toBe(many.join(', '));
   });
 });
+
+describe('field schemes no listed project uses: the Reach cell, the Field page phrase and the scheme chips never say "in no field scheme"', () => {
+  it('reachLabel words each reason a field-schemes field reaches no project', () => {
+    expect(reachLabel(0, 'fieldSchemes')).toBe('No projects (in no field scheme)');
+    expect(reachLabel(0, 'fieldSchemes', 'none')).toBe('No projects (only in field schemes no project uses)');
+    expect(reachLabel(0, 'fieldSchemes', 'unseen')).toBe('No projects the app can see (in a field scheme a project the app cannot see uses)');
+    expect(reachLabel(0, 'fieldSchemes', 'maybeUnseen')).toBe('No projects the app can see (only in field schemes no project the app can see uses)');
+    expect(reachLabel(0, 'fieldSchemes', 'workTypes')).toBe('No projects (its field schemes hold it only for work types their projects do not use)');
+    // a reach above 0 and other field models are not touched by the reason
+    expect(reachLabel(3, 'fieldSchemes', 'none')).toBe('3 projects (field schemes)');
+    expect(reachLabel(0, 'fieldConfigurations', 'none')).toBe('No projects');
+  });
+
+  it('idleSchemesPhrase names the schemes and whether a project the app cannot see uses one', async () => {
+    const { idleSchemesPhrase } = await import('../../ui/src/format');
+    expect(idleSchemesPhrase([])).toBeNull();
+    expect(idleSchemesPhrase([{ name: 'Service desk lab field scheme', use: 'none' }])).toBe('only in field scheme “Service desk lab field scheme”, which no project uses, so available in no project');
+    expect(idleSchemesPhrase([{ name: 'A', use: 'none' }, { name: 'B', use: 'none' }])).toBe('only in field schemes “A” and “B”, which no project uses, so available in no project');
+    expect(idleSchemesPhrase([{ name: 'Lab', use: 'unseen' }])).toBe('only in field scheme “Lab”, which a project the app cannot see uses, so available in no project the app can see');
+    expect(idleSchemesPhrase([{ name: 'Lab', use: 'unseen' }, { name: 'Old', use: 'none' }])).toBe(
+      'only in field schemes “Lab” and “Old”, which no project the app can see uses (a project the app cannot see uses at least one of them), so available in no project the app can see',
+    );
+    expect(idleSchemesPhrase([{ name: 'Lab', use: 'maybeUnseen' }])).toBe('only in field scheme “Lab”, which no project the app can see uses (a project the app cannot see may use it), so available in no project the app can see');
+    expect(idleSchemesPhrase(['A', 'B', 'C', 'D', 'E'].map((name) => ({ name, use: 'none' as const })))).toBe('only in field schemes “A”, “B”, “C” and 2 more, which no project uses, so available in no project');
+  });
+
+  it('idleSchemeUseNote says how a scheme no listed project uses is used', async () => {
+    const { idleSchemeUseNote } = await import('../../ui/src/format');
+    expect(idleSchemeUseNote('none')).toBe('used by no project');
+    expect(idleSchemeUseNote('unseen')).toBe('used by a project the app cannot see');
+    expect(idleSchemeUseNote('maybeUnseen')).toBe('a project the app cannot see may use it');
+  });
+
+  it('noSchemeReason says only idle schemes hold the field, never that no scheme does', () => {
+    const live = [{ id: '36', name: 'Apps', isDefault: false, projectKeys: ['APPS'], holdsField: false, isRequired: null, workTypeIds: [], canRemove: false, canChangeRequired: false }];
+    expect(noSchemeReason(live, 'removeFromFieldScheme', [{ name: 'Lab', use: 'none' }])).toBe('Only a field scheme that no project uses holds this field.');
+    expect(noSchemeReason([], 'setRequiredInFieldScheme', [{ name: 'Lab', use: 'none' }, { name: 'Old', use: 'none' }])).toBe('Only field schemes that no project uses hold this field.');
+    expect(noSchemeReason(live, 'removeFromFieldScheme', [{ name: 'Lab', use: 'unseen' }])).toBe('Only a field scheme that no project the app can see uses holds this field.');
+    expect(noSchemeReason(live, 'removeFromFieldScheme')).toBe('No field scheme holds this field.');
+    expect(noSchemeReason([], 'removeFromFieldScheme')).toBe('The snapshot lists no field scheme with a live project.');
+  });
+});
+
+describe('a report the resolver cut to stay under Forge\'s 5 MB answer limit: the notice and the counts', () => {
+  it('trimmedNotice counts the rows left out by effect; reportTiles still counts them', async () => {
+    const { trimmedNotice, reportTiles } = await import('../../ui/src/format');
+    expect(trimmedNotice(undefined)).toBeNull();
+    expect(trimmedNotice({ leftOut: { BREAKS: 0, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 }, budget: 4_500_000 })).toBeNull();
+    expect(trimmedNotice({ leftOut: { BREAKS: 2, MAY_CHANGE: 0, COSMETIC: 30, NONE: 1200 }, budget: 4_500_000 })).toBe(
+      'This report is too large to send to the page at once (Forge allows 5 MB per answer), so 1,232 rows are not shown: 2 Breaks, 30 Cosmetic, 1,200 Unaffected. The least serious rows were left out first. The counts above include them.',
+    );
+    const report = impactOf(fixtureSnapshot(), FX_FIELD.severity, { kind: 'delete' });
+    const whole = reportTiles(report);
+    const firstBreaks = report.groups.flatMap((g) => g.items).find((i) => i.effect === 'BREAKS');
+    const cut = { ...report, groups: report.groups.map((g) => ({ ...g, items: g.items.filter((i) => i !== firstBreaks) })), trimmed: { leftOut: { BREAKS: 1, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 }, budget: 1 } };
+    expect(reportTiles(cut)).toEqual(whole);
+  });
+});

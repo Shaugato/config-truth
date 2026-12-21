@@ -90,7 +90,7 @@ describe('a KVS write refused half-way through an array leaves the previous arra
   it('plain chunks: a rewrite refused at chunk 1 leaves every record of the previous write, none duplicated or missing', async () => {
     const t = testKvs();
     const store = new SnapshotStore(t.kvs);
-    const fields = Array.from({ length: 3000 }, (_, i) => ({ ...field(i), description: 'd'.repeat(100) }));
+    const fields = Array.from({ length: 3000 }, (_, i) => ({ ...field(i), typeKey: 'd'.repeat(100) }));
     expect((await store.writeArray('r', 'fields', fields)).chunks).toBeGreaterThan(2);
     const renamed = fields.map((f) => ({ ...f, name: `${f.name} renamed` }));
     t.refuseKeys(/:fields:g2:1$/);

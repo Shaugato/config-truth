@@ -77,7 +77,7 @@ export const FIELDS: FieldRec[] = [
     lastUsedAt: '2026-12-01T10:15:00.000+0000',
     screensCount: 2,
     contextsCount: 1,
-    description: 'How bad the defect is',
+    description: null, // not stored: the raw record's description is dropped
     clauseNames: ['cf[10001]', 'Severity', 'Severity[Select List (single choice)]'],
   },
   {

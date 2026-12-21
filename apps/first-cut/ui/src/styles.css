@@ -236,14 +236,17 @@ p {
   align-items: flex-start;
 }
 
+/* min-width 0: a card never grows past the row for a long unbroken word in it (its .kv values wrap instead) */
 .card-row > .card {
   flex: 1 1 280px;
+  min-width: 0;
   margin: 0;
 }
 
+/* minmax(0, 1fr): the value column never grows past the card for a long unbroken token (a Confluence URL in a description) */
 .kv {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 20px;
   margin: 0;
 }
@@ -256,6 +259,8 @@ p {
 
 .kv dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .toolbar {
