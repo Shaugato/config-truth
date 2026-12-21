@@ -12,7 +12,8 @@
 //   (customerDetail's second argument: a Jira Service Management customer's own detail)
 // - anywhere outside field position, a value shaped like an account id (24 hex digits, or `557058:` / `712020:` / `qm:`
 //   and a UUID) or an email address; inside a longer quoted text only the matching part is replaced. Not the values of
-//   a project clause or a saved-filter clause (filter, request, savedFilter, searchRequest): those name a project or a
+//   a project clause (`project`, or another clause name of the system project field such as `spaceJira`) or a
+//   saved-filter clause (filter, request, savedFilter, searchRequest): those name a project or a
 //   filter, which is stored with its name as written, so a filter named `ops@company.example` is still found.
 // Field position (clause starts, the ORDER BY list) is never touched, nor are keywords (EMPTY, NULL), function names,
 // group names (membersOf), project values and saved-filter clause values, so jql-refs.ts, jqlProjectSet and
@@ -30,6 +31,11 @@ const PLACEHOLDER_TEXT = '(user)';
 export interface JqlUserFields {
   names: ReadonlySet<string>;
   ids: ReadonlySet<string>;
+  /**
+   * lower-cased clause names GET /rest/api/3/field gives the system field `project` (`spaceJira` on the test site, beside
+   * `project`): their values name a project, as `project`'s do. Absent: `project` only.
+   */
+  projectClauses?: ReadonlySet<string>;
 }
 
 export const NO_USER_FIELDS: JqlUserFields = { names: new Set(), ids: new Set() };
@@ -79,7 +85,7 @@ export function replaceAccountIdsAndEmails(text: string): string {
  */
 export function jqlUserFieldsOf(
   fields: readonly Pick<FieldRec, 'id' | 'name' | 'schemaType' | 'schemaItems' | 'clauseNames'>[],
-  systemFields: readonly Pick<SystemFieldRec, 'name' | 'clauseNames'>[] = [],
+  systemFields: readonly (Pick<SystemFieldRec, 'name' | 'clauseNames'> & { id?: string })[] = [],
 ): JqlUserFields {
   const names = new Set<string>();
   const ids = new Set<string>();
@@ -97,7 +103,9 @@ export function jqlUserFieldsOf(
   }
   for (const f of systemFields) for (const n of [f.name, ...f.clauseNames]) if (n !== '') otherNames.add(n.toLowerCase());
   for (const n of unnamed) if (!otherNames.has(n) && !isJqlOwnClause(n)) names.add(n);
-  return { names, ids };
+  const projectClauses = new Set<string>(['project']);
+  for (const f of systemFields) if (f.id === 'project') for (const n of f.clauseNames) if (n.trim() !== '') projectClauses.add(n.trim().toLowerCase());
+  return { names, ids, projectClauses };
 }
 
 const CF_QUOTED_RE = /^cf\s*\[\s*(\d+)\s*\]$/i;
@@ -120,8 +128,8 @@ function isUserClause(tok: JqlToken, users: JqlUserFields): boolean {
  * Whether the field-position token is a clause whose values name a project or a saved filter, kept as written (the
  * stored ProjectRec and FilterRec names are as written too, so jqlProjectSet and filter-inclusions.ts still find them).
  */
-function isNamedObjectClause(tok: JqlToken): boolean {
-  return jqlClauseNames(tok).some((n) => n === 'project' || FILTER_CLAUSES.has(n));
+function isNamedObjectClause(tok: JqlToken, users: JqlUserFields): boolean {
+  return jqlClauseNames(tok).some((n) => n === 'project' || users.projectClauses?.has(n) === true || FILTER_CLAUSES.has(n));
 }
 
 const KEYWORDS = new Set(['and', 'or', 'not', 'in', 'is', 'was', 'changed', 'empty', 'null', 'order', 'by', 'asc', 'desc', 'from', 'to', 'on', 'during', 'before', 'after', 'cf']);
@@ -151,7 +159,7 @@ export function redactJqlUsers(jql: string, users: JqlUserFields = NO_USER_FIELD
     const place = fieldAt.get(i);
     if (place !== undefined) {
       userClause = place === 'where' && isUserClause(tok, users);
-      namedClause = place === 'where' && !userClause && isNamedObjectClause(tok);
+      namedClause = place === 'where' && !userClause && isNamedObjectClause(tok, users);
       redact = false;
       continue;
     }

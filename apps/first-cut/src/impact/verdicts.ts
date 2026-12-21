@@ -9,6 +9,7 @@
 // sentence quotes Jira's text; where nothing settled it, MAY_CHANGE and the sentence says what was not tested.
 import type { WorkflowRuleRef } from '../model/types';
 import { isRequiredFieldValidator } from '../crawl/rule-scan';
+import { isBuiltInRule } from './rule-words';
 import type { Effect } from './types';
 import { SENTENCE_KEY_MAX, fit, keyList, lowerLead, named } from './summary';
 
@@ -176,13 +177,25 @@ export const trashedRuleError = (fieldName: string): string =>
  */
 export const TRASHED_RULE_MESSAGE_SEEN = 'the wording Jira gave when a post function named a different field in the trash';
 
-/** How a workflow rule on the field is told apart for the verdicts below. */
-export type RuleCase = 'requiredValidator' | 'otherValidator' | 'postFunction' | 'condition';
+/**
+ * How a workflow rule on the field is told apart for the verdicts below: Jira's own rules by kind, and another app's
+ * rule (rule-words.ts isBuiltInRule: connect:*, forge:*, a vendor's class, or a field found inside an app's JSON
+ * settings) by kind as well, since no experiment tried one [E4, E7 tried only built-in rules].
+ */
+export type RuleCase = 'requiredValidator' | 'otherValidator' | 'postFunction' | 'condition' | 'appValidator' | 'appPostFunction' | 'appCondition';
 
 export function ruleCaseOf(ref: WorkflowRuleRef): RuleCase {
+  if (!isBuiltInRule(ref)) return ref.ruleKind === 'validator' ? 'appValidator' : ref.ruleKind === 'postFunction' ? 'appPostFunction' : 'appCondition';
   if (ref.ruleKind === 'validator') return isRequiredFieldValidator(ref.ruleKind, ref.ruleType, ref.ruleSubType) ? 'requiredValidator' : 'otherValidator';
   return ref.ruleKind;
 }
+
+/** The rule cases whose delete sentence opens on what was not tested ("Whether ..."), never on what Jira does. */
+export const UNTESTED_RULE_CASES: ReadonlySet<RuleCase> = new Set<RuleCase>(['otherValidator', 'appValidator', 'appPostFunction', 'appCondition']);
+
+/** [E4, E7] What the trash did to Jira's own rules, said beside another app's rule of the same kind. */
+const BUILT_IN_POST_FUNCTION_SEEN = 'with a built-in Update field post function on a field in the trash, Jira refused the transition with a 422';
+const BUILT_IN_CONDITION_SEEN = 'a built-in field-value condition on a field in the trash hid its transition';
 
 /**
  * delete x workflow rules [E4, E7]. The rules keep naming the field while it is in the trash (Atlassian's "removed
@@ -216,6 +229,29 @@ export const DELETE_RULE_VERDICTS: Record<RuleCase, OpenVerdict<[t: string, fiel
     rule: 'F-09',
     consequence: (t, field, used) => `Transition ${t} is no longer offered while the field is in the trash: its condition on "${field}" does not pass; ${used}`,
     summary: (t, field) => fit(...named(field, (f) => `${t} is no longer offered while ${f} is in the trash`), 'The transition is no longer offered while the field is in the trash'),
+  },
+  // another app's rule: no experiment tried one, and its own logic may read a field with no value either way (an
+  // expression such as `issue.customfield_N == null` passes, `!= null` refuses), so only what is not known is said
+  appValidator: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Whether the validator on transition ${t}, another app's rule, stops checking "${field}" while the field is in the trash, or refuses the transition because the field has no value, was not tested (a built-in required-field validator stopped checking it); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `The validator on ${t} may stop checking ${f} or refuse issues (not tested)`),
+      `The validator on ${t} may stop checking the field or refuse issues (not tested)`, 'The validator may stop checking the field or refuse issues (not tested)'),
+  },
+  appPostFunction: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Whether transition ${t} fails while "${field}" is in the trash was not tested for another app's post function (${BUILT_IN_POST_FUNCTION_SEEN}); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (app rule, not tested)`),
+      `${t} may fail while the field is in the trash (app rule, not tested)`, 'The transition may fail while the field is in the trash (app rule, not tested)'),
+  },
+  appCondition: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Whether transition ${t} is still offered while "${field}" is in the trash was not tested for another app's condition (${BUILT_IN_CONDITION_SEEN}; an app's condition may also pass when the field has no value); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} may not be offered while ${f} is in the trash (app rule, not tested)`),
+      `${t} may not be offered while the field is in the trash (app rule, not tested)`, 'The transition may not be offered while the field is in the trash (app rule, not tested)'),
   },
 };
 
@@ -254,6 +290,10 @@ export const DELETE_RULE_UNREAD_SUMMARIES: Record<RuleCase, (t: string, field: s
   requiredValidator: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may stop requiring ${f} while it is in the trash (${unreadMark(why)})`),
     `The transition may stop requiring the field while it is in the trash (${unreadMark(why)})`),
   otherValidator: (t, field) => DELETE_RULE_VERDICTS.otherValidator.summary(t, field),
+  // another app's rule: its own summary already says it may, and what is not known (not tested)
+  appValidator: (t, field) => DELETE_RULE_VERDICTS.appValidator.summary(t, field),
+  appPostFunction: (t, field) => DELETE_RULE_VERDICTS.appPostFunction.summary(t, field),
+  appCondition: (t, field) => DELETE_RULE_VERDICTS.appCondition.summary(t, field),
   postFunction: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (${unreadMark(why)})`),
     `The transition may fail while the field is in the trash (${why === 'failed' ? 'its projects were not read' : why === 'maybe' ? 'its projects are not known' : unreadMark(why)})`),
   condition: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may no longer be offered while ${f} is in the trash (${unreadMark(why)})`),
@@ -1066,19 +1106,38 @@ const placed = (on: string, located: boolean, place: string): string => (located
  * [E2]: a value clause still matches the values stored in the projects of R; any other clause on the field (`F is
  * EMPTY`, a clause OR-ed with others) matches the same issues as before (E2 counted a value clause and `cf[N] is EMPTY`
  * unchanged); a text that names the field only in ORDER BY returns the same issues, and whether search still sorts by
- * the values hidden there was not tested (E2 counted issues and did not check their order).
+ * the values hidden there was not tested (E2 counted issues and did not check their order). A text whose where clause
+ * names the field and whose ORDER BY sorts by it too (`sorts`) says the same of its order. `far`: when which projects
+ * of R the project clause covers is not known, 'as far as its project clause covers it', said after the keys.
  */
-const removeFsKept = (keys: string, on: string, located: boolean, use: JqlUse): string => (use === 'sortOnly'
-  ? `stays valid and its where clause does not name the field, so the same issues come back; whether search still sorts them by the values hidden${placed(on, located, ` in ${keys}`)} was not tested`
-  : use === 'other'
-    ? `stays valid, and its clauses on the field match the same issues in ${keys} as before, although the field is hidden${placed(on, located, ' there')} (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)`
-    : `stays valid and still matches any values stored in ${keys}, although the field is hidden${placed(on, located, ' there')}`);
+const removeFsKept = (keys: string, on: string, located: boolean, use: JqlUse, sorts = false, far = ''): string => {
+  if (use === 'sortOnly') {
+    return `stays valid and its where clause does not name the field, so the same issues come back; whether search still sorts them by the values hidden${placed(on, located, ` in ${keys}${far === '' ? '' : ` (${far})`}`)} was not tested`;
+  }
+  const where = far === '' ? keys : `${keys}, ${far}`;
+  // E2 counted the issues a search returned, never their order
+  const sortTail = sorts ? '; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested' : '';
+  return use === 'other'
+    ? `stays valid, and its clauses on the field match the same issues as before in ${where}, although the field is hidden${placed(on, located, ' there')} (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)${sortTail}`
+    : `stays valid and still matches any values stored in ${where}, although the field is hidden${placed(on, located, ' there')}${sortTail}`;
+};
 
-/** The summary of a removeFromFieldScheme NONE row, by how the JQL uses the field; `sortKeys`: the keys named, when short. */
-const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | null): string => {
+/**
+ * The summary of a removeFromFieldScheme NONE row, by how the JQL uses the field; `sortKeys`: the keys named, when
+ * short; `sorts`: its ORDER BY sorts by the field too, and the order was not tested.
+ */
+const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | null, sorts = false): string => {
+  // the last resorts say "issue order", never "their order": after "stored values", "their" would read as the values
   if (use === 'sortOnly') {
     const lead = board ? 'Not affected: the board shows the same issues' : 'Not affected: the same issues come back';
-    return fit(...(sortKeys === null ? [] : [`${lead} (sorting in ${sortKeys} not tested)`]), `${lead} (their order was not tested)`);
+    return fit(...(sortKeys === null ? [] : [`${lead} (sorting in ${sortKeys} not tested)`]), `${lead} (issue order not tested)`);
+  }
+  if (sorts) {
+    const leads = use === 'other'
+      ? (board ? ["Not affected: the board's JQL matches the same issues", 'Not affected: the board matches the same issues'] : ['Not affected: matches the same issues'])
+      : (board ? ["Not affected: the board's JQL still matches any stored values", 'Not affected: the board matches any stored values'] : ['Not affected: still matches any stored values']);
+    return fit(...(sortKeys === null ? [] : leads.map((lead) => `${lead} (sorting in ${sortKeys} not tested)`)),
+      ...leads.map((lead) => `${lead} (issue order not tested)`), 'Not affected: same matches, issue order not tested');
   }
   if (use === 'other') return board ? "Not affected: the board's JQL stays valid and matches the same issues" : 'Not affected: the JQL stays valid and matches the same issues';
   return board ? "Not affected: the board's JQL stays valid and still matches any stored values" : 'Not affected: the JQL stays valid and still matches any stored values';
@@ -1087,14 +1146,16 @@ const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | nul
 /**
  * removeFromFieldScheme x JQL while another field scheme with a live project still holds the field [E2]: strict
  * validation stays clean and counts are unchanged; issue reads omit the value. Args: the project keys of the scheme,
- * ' on Bug issues' when the change names work types ('' otherwise), whether that names each project (placed), and how
- * the JQL uses the field (removeFsKept). Summary args: how it uses the field, and the keys to name for a sort-only text.
+ * ' on Bug issues' when the change names work types ('' otherwise), whether that names each project (placed), how
+ * the JQL uses the field, whether its ORDER BY sorts by the field too, and the qualifier for keys whose cover is not
+ * known (removeFsKept). Summary args: how it uses the field, the keys to name for a text that sorts by the field, and
+ * whether a text with a clause on the field sorts by it too.
  */
-export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse], [use?: JqlUse, sortKeys?: string | null]> = {
+export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse, sorts?: boolean, far?: string], [use?: JqlUse, sortKeys?: string | null, sorts?: boolean]> = {
   effect: 'NONE',
   rule: 'F-29',
-  consequence: (keys, on = '', located = false, use = 'value') => `The JQL ${removeFsKept(keys, on, located, use)}`,
-  summary: (use = 'value', sortKeys = null) => removeFsKeptSummary(false, use, sortKeys),
+  consequence: (keys, on = '', located = false, use = 'value', sorts = false, far = '') => `The JQL ${removeFsKept(keys, on, located, use, sorts, far)}`,
+  summary: (use = 'value', sortKeys = null, sorts = false) => removeFsKeptSummary(false, use, sortKeys, sorts),
 };
 
 /**
@@ -1162,11 +1223,11 @@ export const REMOVE_FS_JQL_LAST_ORDER_ONLY_VERDICT: OpenVerdict<[gone: string], 
  * field scheme with a live project holds the field [E2]: the board shows what its filter returns, and that JQL stays
  * valid and keeps matching. Args: as REMOVE_FS_JQL_VERDICT.
  */
-export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse], [use?: JqlUse, sortKeys?: string | null]> = {
+export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse, sorts?: boolean, far?: string], [use?: JqlUse, sortKeys?: string | null, sorts?: boolean]> = {
   effect: 'NONE',
   rule: 'F-29',
-  consequence: (keys, on = '', located = false, use = 'value') => `The board shows what its JQL returns: the JQL ${removeFsKept(keys, on, located, use)}`,
-  summary: (use = 'value', sortKeys = null) => removeFsKeptSummary(true, use, sortKeys),
+  consequence: (keys, on = '', located = false, use = 'value', sorts = false, far = '') => `The board shows what its JQL returns: the JQL ${removeFsKept(keys, on, located, use, sorts, far)}`,
+  summary: (use = 'value', sortKeys = null, sorts = false) => removeFsKeptSummary(true, use, sortKeys, sorts),
 };
 
 /**
@@ -1282,6 +1343,35 @@ export const REMOVE_FS_OTHER_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], 
 };
 
 /**
+ * removeFromFieldScheme x another app's workflow rule on the field (rule-words.ts isBuiltInRule): not tested, as for
+ * REMOVE_FS_OTHER_RULE_VERDICTS, and the trash results [E4] were seen only for built-in rules, so they are named as what
+ * a built-in rule did. An app's validator may read a field with no value either way (an expression such as
+ * `issue.customfield_N != null` refuses), so both directions are named. Args as REMOVE_FS_OTHER_RULE_VERDICTS.
+ */
+export const REMOVE_FS_APP_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], OpenVerdict<[keys: string, t: string, on?: string, located?: boolean], [t: string, keys: string, on?: string, located?: boolean]>> = {
+  validator: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; whether the validator on transition ${t}, another app's rule, stops checking it there, or refuses the transition because the field has no value, was not tested`,
+    summary: (t, keys, on = '', located = false) => fit(...otherRuleSummaries((where) => `The validator on ${t} may stop checking the field or refuse issues ${where} (not tested)`, keys, on, located),
+      `The validator on ${t} may stop checking the field or refuse issues (not tested)`,
+      on === '' ? 'The validator may stop checking the field or refuse issues where it leaves (not tested)' : 'The validator may stop checking the field or refuse issues (not tested)'),
+  },
+  postFunction: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; what the post function on transition ${t}, another app's rule, does there was not tested (${BUILT_IN_POST_FUNCTION_SEEN})`,
+    summary: REMOVE_FS_OTHER_RULE_VERDICTS.postFunction.summary,
+  },
+  condition: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; whether the condition on transition ${t}, another app's rule, still passes there was not tested (${BUILT_IN_CONDITION_SEEN})`,
+    summary: REMOVE_FS_OTHER_RULE_VERDICTS.condition.summary,
+  },
+};
+
+/**
  * removeFromFieldScheme x an Edit/Create issue action scoped to a project of R [E2]: REST edit and create as a user
  * were refused with 400 (and overrideScreenSecurity with 403). An automation rule was not run. Args: project keys,
  * field id, and the component ('its action "jira.issue.edit"').
@@ -1326,19 +1416,68 @@ export const SET_REQUIRED_TRANSITION_SCREEN_VERDICT: OpenVerdict<[t: string, key
  * setRequiredInFieldScheme (true) x the stored values: how existing issues without a value fare [E5]: a REST edit of
  * other fields and a transition without a screen were not refused. Followed by what the projects' edit screens do.
  */
-export const SET_REQUIRED_DATA_LEAD = 'Existing issues without a value are not blocked by an API edit of other fields or by a transition without a screen';
+export const setRequiredDataLead = (what = 'issues'): string =>
+  `Existing ${what} without a value are not blocked by an API edit of other fields or by a transition without a screen`;
+export const SET_REQUIRED_DATA_LEAD = setRequiredDataLead();
 
 /**
  * The summary of the data row SET_REQUIRED_DATA_LEAD opens: what may change for issues without a value, by what the
- * projects' edit screens do (change-scheme.ts editAsks), never only what does not change. Args: the projects whose edit
- * screen holds the field, and those where none does.
+ * projects' screens do (change-scheme.ts editCase), never only what does not change. Args: the projects whose edit
+ * screen holds the field; those where none does and no transition screen does either; those where no edit screen holds
+ * it but the screen of a transition in their workflow does (completing it is expected to ask for a value, as the
+ * transition's own row says); the issues that become required ('issues', or '"Bug" issues' when only some work
+ * types do), so a summary never speaks of every issue when only some change; and those where no edit screen holds it
+ * but a transition screen in a workflow whose projects were not read does (its screen may ask).
  */
-export const SET_REQUIRED_DATA_SUMMARY = (withScreen: string, without: string): string => {
-  if (without === '') return fit(`Editing issues without a value in ${withScreen} may now ask for one (not tested)`, 'Editing issues without a value may now ask for one (not tested)');
+export const SET_REQUIRED_DATA_SUMMARY = (withScreen: string, without: string, transitionOnly = '', what = 'issues', mayVia = ''): string => {
+  const typed = what !== 'issues';
+  const What = `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
+  const some = typed ? ['some issues', 'Some issues'] as const : ['issues', 'Issues'] as const;
+  // `mayVia`: projects with no edit screen holding the field, where a transition screen holding it may ask for a value
+  // (its workflow's projects were not read): never "no screen asks" for them
+  if (mayVia !== '') {
+    if (withScreen === '' && without === '' && transitionOnly === '') {
+      return fit(`${What} without a value in ${mayVia}: a transition screen may ask for one`, `${What} without a value: a transition screen may ask for one`,
+        ...(typed ? [`Some issues without a value in ${mayVia}: a transition screen may ask for one`] : []), `${some[1]} without a value: a transition screen may ask for one`);
+    }
+    const lead = withScreen === '' ? 'Transition screens may ask for a value' : 'Edits or transition screens may ask for a value';
+    return without === ''
+      ? fit(`${lead} (not tested)`)
+      : fit(`${lead} (not tested), in ${without} no screen asks for one`, `${lead} (not tested), in ${without} no screen asks`, `${lead} in some projects (not tested), no screen in others`);
+  }
+  if (without === '' && transitionOnly === '') {
+    return fit(`Editing ${what} without a value in ${withScreen} may now ask for one (not tested)`, `Editing ${what} without a value may now ask for one (not tested)`,
+      ...(typed ? [`Editing some issues without a value in ${withScreen} may now ask for one (not tested)`] : []), `Editing ${some[0]} without a value may now ask for one (not tested)`);
+  }
   // E5 shows a REST edit setting a field on no screen; no other channel was tested, so no summary says REST is the only one
-  if (withScreen === '') return fit(`Issues without a value in ${without}: no screen asks for one, a REST edit can set it`, 'Issues without a value: no screen asks for one, a REST edit can set it');
-  return fit(`Edits in ${withScreen} may ask for a value (not tested), in ${without} no screen asks for one`,
-    'Edits may ask for a value in some projects (not tested), in others no screen asks for one');
+  if (withScreen === '' && transitionOnly === '') {
+    return fit(`${What} without a value in ${without}: no screen asks for one, a REST edit can set it`, `${What} without a value: no screen asks for one, a REST edit can set it`,
+      ...(typed ? [`Some issues without a value in ${without}: no screen asks for one, a REST edit can set it`] : []), `${some[1]} without a value: no screen asks for one, a REST edit can set it`);
+  }
+  if (withScreen === '' && without === '') {
+    return fit(`${What} without a value in ${transitionOnly}: only transition screens are expected to ask for one`,
+      `${What} without a value: only transition screens are expected to ask for one`,
+      ...(typed ? [`Some issues without a value in ${transitionOnly}: only transition screens are expected to ask`] : []),
+      `${some[1]} without a value: only transition screens are expected to ask for one`, `${some[1]} without a value: only transitions are expected to ask for one`);
+  }
+  const typedLead = typed ? `${What}: ` : '';
+  if (transitionOnly === '') {
+    return fit(`${typedLead}edits in ${withScreen} may ask for a value (not tested), in ${without} no screen asks for one`.replace(/^e/, 'E'),
+      `Edits in ${withScreen} may ask for a value (not tested), in ${without} no screen asks for one`,
+      'Edits may ask for a value in some projects (not tested), in others no screen asks for one');
+  }
+  if (without === '') {
+    return fit(`${typedLead}edits in ${withScreen} may ask for a value (not tested), in ${transitionOnly} only transitions are expected to`.replace(/^e/, 'E'),
+      `Edits in ${withScreen} may ask for a value (not tested), in ${transitionOnly} only transitions are expected to`,
+      'Edits may ask for a value in some projects (not tested), in others only transitions are expected to');
+  }
+  if (withScreen === '') {
+    return fit(`${typedLead}in ${transitionOnly} only transitions are expected to ask for a value, in ${without} no screen asks`.replace(/^i/, 'I'),
+      `In ${transitionOnly} only transitions are expected to ask for a value, in ${without} no screen asks`,
+      'Only transitions are expected to ask for a value in some projects, no screen in others');
+  }
+  return fit(`Edits in ${withScreen} may ask for a value (not tested), in ${transitionOnly} only transitions, in ${without} none`,
+    'Edits or transitions may ask for a value in some projects (not tested), no screen in others');
 };
 
 /**

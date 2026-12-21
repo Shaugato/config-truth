@@ -56,7 +56,8 @@ describe('removeFromFieldScheme NONE summaries hedge "any stored values" as the 
     const r = impactOf(fs(), QF.targetRelease, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     for (const i of [...items(r, 'jql'), ...items(r, 'boards')].filter((x) => x.effect === 'NONE')) {
       expect(i.consequence).toContain('still matches any values stored in');
-      expect(i.summary).toMatch(/still matches any stored values$/);
+      // filter 10056 sorts by the field too: the summary says its order was not tested
+      expect(i.summary).toMatch(/(still )?matches any stored values \((sorting in [A-Z, ]+|issue order) not tested\)$/);
       expect(i.summary).not.toContain('the stored values');
     }
     expect(REMOVE_FS_JQL_VERDICT.summary()).toBe('Not affected: the JQL stays valid and still matches any stored values');

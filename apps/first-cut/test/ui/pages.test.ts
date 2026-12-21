@@ -17,10 +17,13 @@ import { impactOf } from '../../src/impact/engine';
 import type { ChangeSpec } from '../../src/impact/types';
 import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, SAME_NAME_REFUSAL } from '../../src/resolver-deps';
 import { readableDates } from '../../ui/src/format';
+import { unseenProjectWarning } from '../../src/crawl/field-schemes';
 import { FX_FIELD, FX_SCHEME, fixtureSnapshot } from '../../ui/src/fixture-snapshot';
 import type { Transport } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
-import type { FixtureBackend } from '../../ui/src/transport-fixture';
+import type { FixtureBackend, FixtureOptions } from '../../ui/src/transport-fixture';
+import { FIELD_NOT_IN_SNAPSHOT } from '../../ui/src/pages/Field';
+import { JIRA_QUOTA_NOTE } from '../../ui/src/pages/Overview';
 
 const JSDOM_PATH = fileURLToPath(new URL('../../node_modules/jsdom/lib/api.js', import.meta.url));
 const HAS_JSDOM = existsSync(JSDOM_PATH);
@@ -58,8 +61,8 @@ afterEach(async () => {
 /** An answer a test puts in place of the fixture's: the method, the payload, and the calls the page made before it. */
 type AnswerOverride = (method: MethodName, payload: unknown, earlier: Mounted['calls']) => Answer<never> | undefined;
 
-function delayedTransport(delays: Partial<Record<MethodName, number>>, fail: Partial<Record<MethodName, boolean>>, calls: Mounted['calls'], backend?: (b: FixtureBackend) => void, answer?: AnswerOverride): Transport {
-  const t = createFixtureTransport();
+function delayedTransport(delays: Partial<Record<MethodName, number>>, fail: Partial<Record<MethodName, boolean>>, calls: Mounted['calls'], backend?: (b: FixtureBackend) => void, answer?: AnswerOverride, fixture?: FixtureOptions): Transport {
+  const t = createFixtureTransport(fixture);
   backend?.(t.backend);
   return {
     ...t,
@@ -86,14 +89,14 @@ async function act(fn: () => unknown | Promise<unknown>): Promise<void> {
 
 async function mountPage(
   page: 'field' | 'fields' | 'automation' | 'overview' | 'app',
-  o: { fieldId?: string; fieldName?: string; delays?: Partial<Record<MethodName, number>>; fail?: Partial<Record<MethodName, boolean>>; backend?: (b: FixtureBackend) => void; answer?: AnswerOverride } = {},
+  o: { fieldId?: string; fieldName?: string; delays?: Partial<Record<MethodName, number>>; fail?: Partial<Record<MethodName, boolean>>; backend?: (b: FixtureBackend) => void; answer?: AnswerOverride; fixture?: FixtureOptions } = {},
 ): Promise<Mounted & { backend: FixtureBackend }> {
   const calls: Mounted['calls'] = [];
   let fixture: FixtureBackend | null = null;
   const transport = delayedTransport(o.delays ?? {}, o.fail ?? {}, calls, (b) => {
     fixture = b;
     o.backend?.(b);
-  }, o.answer);
+  }, o.answer, o.fixture);
   const el = win.document.createElement('div');
   win.document.body.appendChild(el);
   const root = client.createRoot(el);
@@ -196,12 +199,14 @@ describe.skipIf(!HAS_JSDOM)('Field page (jsdom, fixture transport)', () => {
   // With field.options slow, Rank showed Remove from screen pressed and the note
   // "... Remove from screen still applies.", then flipped to "none of these changes apply" once the options said Rank
   // sits on no screen.
+  // The lock state now comes with field.options (its summary), so while it loads the page is reading the field.
   it('a locked field (Rank) while field.options loads: no chip pressed, no "still applies", Remove from screen waits for the screens', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.rank, fieldName: 'Rank', delays: { 'field.options': 1200 } });
-    await waitFor(() => m.calls.some((c) => c.method === 'fields.list') && !(m.el.textContent ?? '').includes('Reading the field…') && chips(m.el).length === 3, 'the field list');
+    await waitFor(() => chips(m.el).length === 3, 'the chips');
     await settle(200);
     // the options have not answered yet
     expect(/field scheme/.test(lede(m))).toBe(false);
+    expect(m.el.textContent).toContain('Reading the field…');
     const rfs = chip(m.el, 'Remove from screen');
     expect(rfs.disabled).toBe(true);
     expect(rfs.title).toBe('Reading the field’s screens…');
@@ -211,6 +216,7 @@ describe.skipIf(!HAS_JSDOM)('Field page (jsdom, fixture transport)', () => {
     expect(m.el.textContent).not.toContain('none of these changes apply');
     // the loading title is not a refusal: it is not listed with the blocked chips' reasons
     expect(m.el.textContent).not.toContain('Remove from screen: Reading');
+    expect(m.calls.some((c) => c.method === 'fields.list')).toBe(false);
     expect(m.el.querySelector('.toolbar')).toBeNull();
     expect(m.el.textContent).not.toContain('Evaluating:');
     expect(m.calls.filter((c) => c.method === 'field.impact')).toHaveLength(0);
@@ -224,23 +230,24 @@ describe.skipIf(!HAS_JSDOM)('Field page (jsdom, fixture transport)', () => {
     expect(m.calls.filter((c) => c.method === 'field.impact')).toHaveLength(0);
   }, 15000);
 
-  it('an unlocked field (Severity) while field.options loads: Delete is pressed and Remove from screen waits for the screens, then turns on', async () => {
+  it('an unlocked field (Severity) while field.options loads: no chip pressed and no report asked for; then Delete is pressed and Remove from screen turns on', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'field.options': 1200 } });
-    await waitFor(() => !(m.el.textContent ?? '').includes('Reading the field…') && chips(m.el).length === 3, 'the field list');
+    await waitFor(() => chips(m.el).length === 3, 'the chips');
     await settle(100);
     expect(/field scheme/.test(lede(m))).toBe(false);
-    expect(chip(m.el, 'Delete').getAttribute('aria-pressed')).toBe('true');
+    expect(m.el.textContent).toContain('Reading the field…');
+    expect(chips(m.el).some((b) => b.getAttribute('aria-pressed') === 'true')).toBe(false);
     const rfs = chip(m.el, 'Remove from screen');
     expect(rfs.disabled).toBe(true);
-    expect(rfs.title).toBe('Reading the field’s screens…');
-    // clicking the waiting chip does nothing: no removeFromScreen call, Delete stays pressed
+    // clicking the waiting chip does nothing: no impact call at all until the field is read
     await act(() => rfs.click());
     await settle(50);
-    expect(impactCalls(m, 'removeFromScreen')).toHaveLength(0);
-    expect(chip(m.el, 'Delete').getAttribute('aria-pressed')).toBe('true');
+    expect(m.calls.filter((c) => c.method === 'field.impact')).toHaveLength(0);
     await waitFor(() => /field scheme/.test(lede(m)), 'the field options', 8000);
+    await waitFor(() => chip(m.el, 'Delete').getAttribute('aria-pressed') === 'true', 'Delete pressed');
     expect(chip(m.el, 'Remove from screen').disabled).toBe(false);
     expect(chip(m.el, 'Remove from screen').title).toBe('');
+    expect(m.calls.some((c) => c.method === 'fields.list')).toBe(false);
   }, 15000);
 
   it('the lede does not use context wording before field.options names the field model, nor after it fails', async () => {
@@ -248,15 +255,17 @@ describe.skipIf(!HAS_JSDOM)('Field page (jsdom, fixture transport)', () => {
     await settle(50);
     const before = m.el.querySelector('.page-lede')?.textContent ?? '';
     expect(before).not.toMatch(/context/);
-    expect(before).toContain('…');
+    // the field's row (type, reach, last use) comes with field.options: until it answers, the lede is the id
+    expect(before).toBe(FX_FIELD.severity);
     await settle(400);
     expect(m.el.querySelector('.page-lede')?.textContent).toContain('available in APPS, ITS through 2 field schemes');
 
+    // field.options failing: the field's details (its row of the list) come with it, so the lede is the id alone
     const f = await mountPage('field', { fieldId: FX_FIELD.targetReleaseDate, fail: { 'field.options': true } });
     await settle();
     const failed = f.el.querySelector('.page-lede')?.textContent ?? '';
     expect(failed).not.toMatch(/context/);
-    expect(failed).toContain('(what decides it could not be read)');
+    expect(failed).toBe(FX_FIELD.targetReleaseDate);
   });
 
   it('typing a new name asks for one impact per pause, keeps the last report on screen (dimmed), and Enter evaluates at once', async () => {
@@ -615,10 +624,10 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
 describe.skipIf(!HAS_JSDOM)('pages', () => {
   const pressed = (m: Mounted) => chips(m.el).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
 
-  it('a locked field (Rank) whose field list is slow opens with no change active and "Reading the field…", never Delete', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.rank, delays: { 'fields.list': 800 } });
+  it('a locked field (Rank) whose field.options is slow opens with no change active and "Reading the field…", never Delete', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.rank, delays: { 'field.options': 800 } });
     await settle(250);
-    // the options may have answered; the lock has not
+    // the lock comes with field.options, which has not answered
     expect(pressed(m)).toEqual([]);
     expect(chips(m.el).every((b) => b.disabled)).toBe(true);
     expect(m.el.textContent).toContain('Reading the field…');
@@ -631,8 +640,8 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     expect(m.calls.some((c) => c.method === 'field.impact')).toBe(false);
   });
 
-  it('an unlocked field whose field list is slow evaluates Delete once the list answers', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'fields.list': 500 } });
+  it('an unlocked field whose field.options is slow evaluates Delete once it answers', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'field.options': 500 } });
     await settle(150);
     expect(pressed(m)).toEqual([]);
     expect(m.el.textContent).toContain('Reading the field…');
@@ -641,8 +650,8 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     expect(evaluating(m)).toBe('Evaluating: Delete the field');
   });
 
-  it('when the field list fails, Delete is still asked for (the page cannot know the lock)', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.severity, fail: { 'fields.list': true } });
+  it('when field.options fails, Delete is still asked for (the page cannot know the lock)', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity, fail: { 'field.options': true } });
     await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report');
     expect(m.el.textContent).not.toContain('Reading the field…');
   });
@@ -818,7 +827,7 @@ describe.skipIf(!HAS_JSDOM)('page checks (jsdom, fixture transport)', () => {
 
   it('Field: when field.options fails, Remove from screen is disabled with "The field’s screens could not be read."', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.targetReleaseDate, fail: { 'field.options': true } });
-    await waitFor(() => (m.el.textContent ?? '').includes('The change options could not be read'), 'the options failure');
+    await waitFor(() => (m.el.textContent ?? '').includes('Could not read the field'), 'the options failure');
     const rfs = chip(m.el, 'Remove from screen');
     expect(rfs.disabled).toBe(true);
     expect(rfs.title).toBe('The field’s screens could not be read.');
@@ -952,25 +961,25 @@ describe.skipIf(!HAS_JSDOM)('more page checks (jsdom, fixture transport)', () =>
 describe.skipIf(!HAS_JSDOM)('pages', () => {
   const title = (m: Mounted) => m.el.querySelector('h1.page-title')?.textContent ?? '';
 
-  it('the Field page title is the field name from the route while fields.list is still reading, never the raw id', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.severity, fieldName: 'Severity', delays: { 'fields.list': 1500 } });
+  it('the Field page title is the field name from the route while field.options is still reading, never the raw id', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity, fieldName: 'Severity', delays: { 'field.options': 1500 } });
     await settle(600);
     expect(title(m)).toBe('Severity');
     expect(title(m)).not.toBe(FX_FIELD.severity);
-    await waitFor(() => (m.calls.some((c) => c.method === 'fields.list') && lede(m).includes('last used')), 'the field list', 10000);
+    await waitFor(() => (m.calls.some((c) => c.method === 'field.options') && lede(m).includes('last used')), 'the field details', 10000);
     expect(title(m)).toBe('Severity');
   });
 
   it('the Field page with no name in the route says it is loading the field, then shows the name; the id stays in the lede', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'fields.list': 800 } });
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'field.options': 800 } });
     await settle(300);
     expect(title(m)).toBe('Loading field\u2026');
     expect(lede(m)).toContain(FX_FIELD.severity);
     await waitFor(() => title(m) === 'Severity', 'the field name', 10000);
   });
 
-  it('opening a field from the Fields page carries its name: the title is "Severity" before the Field page\u2019s own fields.list answers', async () => {
-    const m = await mountPage('app', { delays: { 'fields.list': 400 } });
+  it('opening a field from the Fields page carries its name: the title is "Severity" before the Field page\u2019s field.options answers, and the Field page asks for no field list', async () => {
+    const m = await mountPage('app', { delays: { 'fields.list': 400, 'field.options': 400 } });
     const nav = [...m.el.querySelectorAll<HTMLButtonElement>('.nav__item')].find((b) => b.textContent === 'Custom fields');
     if (!nav) throw new Error('no Custom fields nav');
     await act(() => nav.click());
@@ -979,9 +988,11 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     const listCalls = m.calls.filter((c) => c.method === 'fields.list').length;
     await act(() => row?.click());
     await settle(100);
-    // the Field page asked for the list again and it has not answered yet
-    expect(m.calls.filter((c) => c.method === 'fields.list').length).toBe(listCalls + 1);
+    // the Field page's own details (field.options) have not answered yet; it never asks for the whole list
+    expect(m.calls.filter((c) => c.method === 'fields.list').length).toBe(listCalls);
     expect(title(m)).toBe('Severity');
+    await waitFor(() => lede(m).includes('last used'), 'the field details', 10000);
+    expect(m.calls.filter((c) => c.method === 'fields.list').length).toBe(listCalls);
   });
 });
 
@@ -1372,7 +1383,7 @@ describe.skipIf(!HAS_JSDOM)('Field page reports, retries and report columns', ()
 
   it('a failed field.options has Try again: the field-scheme chips and Remove from screen come back', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.severity, answer: failFirst('field.options') });
-    await waitFor(() => (m.el.textContent ?? '').includes('The change options could not be read'), 'the options error');
+    await waitFor(() => (m.el.textContent ?? '').includes('Could not read the field'), 'the options error');
     expect(chip(m.el, 'Remove from screen').disabled).toBe(true);
     expect(chips(m.el).some((b) => b.textContent === 'Remove from field scheme')).toBe(false);
     const retry = tryAgain(m);
@@ -1381,7 +1392,7 @@ describe.skipIf(!HAS_JSDOM)('Field page reports, retries and report columns', ()
     await waitFor(() => chips(m.el).some((b) => b.textContent === 'Remove from field scheme'), 'the field-scheme chips', 15000);
     expect(chip(m.el, 'Remove from screen').disabled).toBe(false);
     expect(m.calls.filter((c) => c.method === 'field.options')).toHaveLength(2);
-    expect(m.el.textContent).not.toContain('The change options could not be read');
+    expect(m.el.textContent).not.toContain('Could not read the field');
   });
 
   it('a failed value count has Try again, which counts again', async () => {
@@ -1534,6 +1545,14 @@ describe.skipIf(!HAS_JSDOM)('retries everywhere, Projects column width, quoted w
   it('Automation: a failed import state and a failed field list each have Try again', async () => {
     const m = await mountPage('automation', {
       answer: (method, payload, earlier) => firstAnswer('snapshot.coverage', () => snapshotChanged)(method, payload, earlier) ?? firstAnswer('fields.list', () => snapshotChanged)(method, payload, earlier),
+    });
+    // the field list is asked for once a file is chosen
+    const input = m.el.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('no file input');
+    const exportText = readFileSync(fileURLToPath(new URL('../../scripts/out/automation-rule.json', import.meta.url)), 'utf8');
+    Object.defineProperty(input, 'files', { value: [new win.File([exportText], 'automation-rule.json', { type: 'application/json' })], configurable: true });
+    await act(() => {
+      input.dispatchEvent(new win.Event('change', { bubbles: true }));
     });
     await waitFor(() => (m.el.textContent ?? '').includes('Could not read the import state') && (m.el.textContent ?? '').includes('The field list could not be read (SNAPSHOT_CHANGED)'), 'both errors');
     const retry = tryAgainButtons(m.el);
@@ -1718,27 +1737,28 @@ describe.skipIf(!HAS_JSDOM)('the site URL, a running import and the field list s
     await waitFor(() => importCard(m).includes('700 rules'), 'the card after the import', 15000);
   }, 60000);
 
-  it('Field page: fields.list failing while the Delete report answers shows "Could not read the field’s details" with Try again, which reads the field', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.severity, fieldName: 'Severity', answer: firstN('fields.list', 1, snapshotChanged) });
+  it('Field page: field.options failing while the Delete report answers shows "Could not read the field’s details" with Try again, which reads the field', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity, fieldName: 'Severity', answer: firstN('field.options', 1, snapshotChanged) });
     await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
     await settle(100);
     const notice = m.el.querySelector('.notice--error');
     expect(notice?.textContent).toContain('Could not read the field’s details');
     expect(notice?.textContent).toContain('A crawl replaced the snapshot while it was being read.');
     const snapshotCard = () => [...m.el.querySelectorAll('.card')].map((c) => c.textContent ?? '').find((t) => t.startsWith('In the snapshot')) ?? '';
-    expect(snapshotCard()).toContain('Not read: the field list could not be read. Use Try again above.');
+    expect(snapshotCard()).toContain('Not read: the field’s details could not be read. Use Try again above.');
     expect(snapshotCard()).not.toContain('Field summary not available');
     const retry = tryAgainButtons(notice);
     expect(retry).toHaveLength(1);
     await act(() => retry[0]!.click());
     await waitFor(() => snapshotCard().includes('Dependents'), 'the field summary after Try again', 15000);
-    expect(m.calls.filter((c) => c.method === 'fields.list')).toHaveLength(2);
+    expect(m.calls.filter((c) => c.method === 'field.options')).toHaveLength(2);
+    expect(m.calls.filter((c) => c.method === 'fields.list')).toHaveLength(0);
     expect(m.el.querySelector('.notice--error')).toBeNull();
     expect(lede(m)).toContain('Select list');
   }, 30000);
 
-  it('Field page: fields.list failing before anything answered keeps the "Could not read the field" title', async () => {
-    const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'field.impact': 2000 }, answer: firstN('fields.list', 1, snapshotChanged) });
+  it('Field page: field.options failing before anything answered keeps the "Could not read the field" title', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.severity, delays: { 'field.impact': 2000 }, answer: firstN('field.options', 1, snapshotChanged) });
     await waitFor(() => m.el.querySelector('.notice--error') !== null, 'the list error');
     expect(m.el.querySelector('.notice--error')?.textContent).toContain('Could not read the field');
     expect(m.el.querySelector('.notice--error')?.textContent).not.toContain('details');
@@ -1825,7 +1845,9 @@ describe.skipIf(!HAS_JSDOM)('field scheme picker, a locked field without options
     expect(picker(m)).toContain('The change takes it out of the scheme.');
   }, 60000);
 
-  it('r7.2 a locked field whose field.options failed: no "none of these changes apply", says the other changes are not known yet, keeps Try again', async () => {
+  // the lock comes with field.options (its summary): when that call fails the page cannot know the lock, asks for
+  // Delete anyway, and the resolver's lock refusal is shown as an info notice, never as a report
+  it('r7.2 a locked field whose field.options failed: no "none of these changes apply", Delete is refused plainly, the options keep Try again', async () => {
     const m = await mountPage('field', {
       fieldId: FX_FIELD.severity,
       fail: { 'field.options': true },
@@ -1835,14 +1857,14 @@ describe.skipIf(!HAS_JSDOM)('field scheme picker, a locked field without options
         f.isLocked = true;
       },
     });
-    await waitFor(() => (m.el.textContent ?? '').includes('The change options could not be read'), 'the options error', 15000);
-    await waitFor(() => !(m.el.textContent ?? '').includes('Reading the field…'), 'the field list', 15000);
+    await waitFor(() => (m.el.textContent ?? '').includes('Could not read the field'), 'the options error', 15000);
+    await waitFor(() => (m.el.textContent ?? '').includes(LOCKED_FIELD_REFUSAL), 'the lock refusal', 15000);
     await settle(100);
-    expect(chip(m.el, 'Delete').disabled).toBe(true);
     expect(chip(m.el, 'Remove from screen').title).toBe('The field’s screens could not be read.');
     expect(m.el.textContent).not.toContain('none of these changes apply');
-    expect(m.el.textContent).toContain('Jira locks this field, so it cannot be deleted or renamed. Whether the other changes apply is not known until the change options are read.');
-    const err = [...m.el.querySelectorAll('.notice--error')].find((n) => (n.textContent ?? '').includes('The change options could not be read'));
+    expect(m.el.textContent).toContain('This change is not evaluated.');
+    expect(m.el.querySelector('.headline')).toBeNull();
+    const err = [...m.el.querySelectorAll('.notice--error')].find((n) => (n.textContent ?? '').includes('Could not read the field'));
     expect(err).toBeDefined();
     expect([...(err?.querySelectorAll('button') ?? [])].some((b) => b.textContent === 'Try again')).toBe(true);
   }, 30000);
@@ -1963,7 +1985,7 @@ describe.skipIf(!HAS_JSDOM)('report Projects cell shortened, a locked field says
     }
   }, 30000);
 
-  it('r7.3 a locked field while field.options loads: a status line says the page is reading which changes apply; the disabled chips point at it', async () => {
+  it('r7.3 a locked field while field.options loads: a status line says the page is reading the field; the disabled chips point at it', async () => {
     const m = await mountPage('field', {
       fieldId: FX_FIELD.severity,
       delays: { 'field.options': 2500 },
@@ -1973,19 +1995,21 @@ describe.skipIf(!HAS_JSDOM)('report Projects cell shortened, a locked field says
         f.isLocked = true;
       },
     });
-    await waitFor(() => (m.el.textContent ?? '').includes('locked by Jira'), 'the field list', 15000);
-    expect(m.calls.some((c) => c.method === 'field.options')).toBe(true);
-    // the options have not answered: every chip is off, and the section says why
+    await waitFor(() => chips(m.el).length > 0 && m.calls.some((c) => c.method === 'field.options'), 'the chips', 15000);
+    await settle(200);
+    // the options (and with them the lock) have not answered: every chip is off, and the section says why
     expect(chips(m.el).every((b) => b.disabled)).toBe(true);
-    const status = [...m.el.querySelectorAll<HTMLElement>('p.loading[role="status"]')];
-    expect(status.map((s) => s.textContent)).toEqual(['Reading which changes apply…']);
+    // the snapshot card's own loading line is there too; the section's line is the one the chips point at
+    const status = [...m.el.querySelectorAll<HTMLElement>('p.loading[role="status"]')].filter((p) => p.textContent === 'Reading the field…');
+    expect(status).toHaveLength(1);
     const id = status[0]?.id ?? '';
     expect(id).not.toBe('');
     for (const b of chips(m.el)) expect(b.getAttribute('aria-describedby')).toBe(id);
     expect(m.el.textContent).not.toContain('Jira locks this field');
     // once the options answer, the line goes and the locked note says what still applies
     await waitFor(() => (m.el.textContent ?? '').includes('Jira locks this field, so it cannot be deleted or renamed.'), 'the locked note', 15000);
-    expect(m.el.textContent).not.toContain('Reading which changes apply…');
+    expect(m.el.textContent).not.toContain('Reading the field…');
+    expect(m.calls.some((c) => c.method === 'field.impact' && (c.payload as { change?: { kind?: string } }).change?.kind === 'delete')).toBe(false);
     expect(chip(m.el, 'Remove from screen').getAttribute('aria-pressed')).toBe('true');
     for (const b of chips(m.el)) expect(b.getAttribute('aria-describedby')).toBeNull();
   }, 30000);
@@ -2816,4 +2840,146 @@ describe.skipIf(!HAS_JSDOM)('Field page: a field.impact answer packed to stay un
     const rows = m.el.querySelectorAll('.table--impact tbody tr.impact-row, .table--impact tbody > tr').length;
     expect(rows).toBeGreaterThan(0);
   }, 30000);
+});
+
+describe.skipIf(!HAS_JSDOM)('a field a used scheme holds only for work types its projects do not use, and that a scheme a project the app cannot see uses also holds', () => {
+  /**
+   * Customer impact out of the ITS scheme, held by the Quillbrook Apps scheme only for "General request" (which APPS does
+   * not use), and by scheme 2, which only a project the app cannot see (LAB) uses, or (maybe) may use.
+   */
+  const workTypesAndUnseen = (maybe: boolean) => (b: FixtureBackend) => {
+    const s = b.snapshot;
+    const ci = FX_FIELD.customerImpact;
+    for (const sc of s.fieldSchemes) if (sc.id === FX_SCHEME.its) sc.fieldIds = sc.fieldIds.filter((f) => f !== ci);
+    s.fieldSchemeItems = s.fieldSchemeItems.filter((i) => i.fieldId !== ci);
+    s.fieldSchemeItems.push({ schemeId: FX_SCHEME.apps, fieldId: ci, isRequired: false, workTypeIds: ['10016'], workTypeRequired: [{ workTypeId: '10016', isRequired: false }], canRemove: true, canChangeRequired: true });
+    s.fieldSchemes.push({ id: '2', name: 'Service desk lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [ci], reportedFieldsCount: 31 });
+    s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+    if (maybe) {
+      // LAB warned under two schemes: which one it uses is not known
+      s.fieldSchemes.push({ id: '3', name: 'Old lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [], reportedFieldsCount: 0 });
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '3', name: 'Old lab field scheme' }, '10099', 'LAB'));
+    }
+  };
+  const reachCell = (m: Mounted, name: string) => {
+    const row = [...m.el.querySelectorAll('tbody tr')].find((tr) => (tr.querySelector('td')?.textContent ?? '').includes(name));
+    return [...(row?.querySelectorAll('td') ?? [])].map((td) => td.textContent ?? '').find((t) => t.startsWith('No projects') || /project/.test(t)) ?? '';
+  };
+
+  it('the Field page lede counts both schemes and says "available in no project the app can see"; the Fields Reach cell does not blame work types', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.customerImpact, backend: workTypesAndUnseen(false) });
+    await waitFor(() => /field scheme/.test(lede(m)), 'the field options', 15000);
+    expect(lede(m)).toContain('held by 2 field schemes; available in no project the app can see');
+    expect(lede(m)).not.toMatch(/available in no project(?! the app can see)/);
+
+    const list = await mountPage('fields', { backend: workTypesAndUnseen(false) });
+    await waitFor(() => reachCell(list, 'Customer impact') !== '' && !reachCell(list, 'Customer impact').includes('…'), 'the Fields list', 15000);
+    expect(reachCell(list, 'Customer impact')).toBe('No projects the app can see (in a field scheme a project the app cannot see uses)');
+  }, 60000);
+
+  it('when that project only may use the scheme: the same lede, and the Reach cell says a project the app cannot see may use one of its field schemes', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.customerImpact, backend: workTypesAndUnseen(true) });
+    await waitFor(() => /field scheme/.test(lede(m)), 'the field options', 15000);
+    expect(lede(m)).toContain('held by 2 field schemes; available in no project the app can see');
+
+    const list = await mountPage('fields', { backend: workTypesAndUnseen(true) });
+    await waitFor(() => reachCell(list, 'Customer impact') !== '' && !reachCell(list, 'Customer impact').includes('…'), 'the Fields list', 15000);
+    expect(reachCell(list, 'Customer impact')).toBe('No projects the app can see (a project the app cannot see may use one of its field schemes)');
+  }, 60000);
+
+  it('a scheme that no project uses at all also counts in "held by N", and the field is then "available in no project"', async () => {
+    const m = await mountPage('field', {
+      fieldId: FX_FIELD.customerImpact,
+      backend: (b: FixtureBackend) => {
+        const s = b.snapshot;
+        const ci = FX_FIELD.customerImpact;
+        for (const sc of s.fieldSchemes) if (sc.id === FX_SCHEME.its) sc.fieldIds = sc.fieldIds.filter((f) => f !== ci);
+        s.fieldSchemeItems = s.fieldSchemeItems.filter((i) => i.fieldId !== ci);
+        s.fieldSchemeItems.push({ schemeId: FX_SCHEME.apps, fieldId: ci, isRequired: false, workTypeIds: ['10016'], workTypeRequired: [{ workTypeId: '10016', isRequired: false }], canRemove: true, canChangeRequired: true });
+        s.fieldSchemes.push({ id: '2', name: 'Service desk lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [ci], reportedFieldsCount: 31 });
+      },
+    });
+    await waitFor(() => /field scheme/.test(lede(m)), 'the field options', 15000);
+    expect(lede(m)).toContain('held by 2 field schemes; available in no project ·');
+  }, 60000);
+});
+
+describe.skipIf(!HAS_JSDOM)('the field list in pages: the Fields page joins every fields.list page', () => {
+  it('with a page budget that fits two fields, the page asks for every page and lists every field', async () => {
+    const all = fixtureSnapshot().fields.length;
+    const m = await mountPage('fields', { fixture: { fieldsListBudget: 1500 } });
+    await waitFor(() => m.el.querySelectorAll('tbody tr').length === all, 'every field', 15000);
+    const listCalls = m.calls.filter((c) => c.method === 'fields.list');
+    expect(listCalls.length).toBeGreaterThan(2);
+    expect(listCalls[0]?.payload).toEqual({});
+    expect(listCalls.slice(1).map((c) => (c.payload as { offset: number }).offset)).toEqual([...listCalls.slice(1).map((c) => (c.payload as { offset: number }).offset)].sort((a, b) => a - b));
+    expect(m.el.textContent).toContain(`${all} fields`);
+  }, 60000);
+
+  it('a page that fails fails the list, with Try again', async () => {
+    const m = await mountPage('fields', {
+      fixture: { fieldsListBudget: 1500 },
+      answer: (method, payload) => (method === 'fields.list' && (payload as { offset?: number }).offset !== undefined ? ({ ok: false, error: { code: 'STORAGE_BUSY', message: 'Busy.' } } as Answer<never>) : undefined),
+    });
+    await waitFor(() => (m.el.textContent ?? '').includes('Could not list the fields'), 'the error', 15000);
+    expect(m.el.querySelectorAll('tbody tr').length).toBe(0);
+  }, 60000);
+});
+
+describe.skipIf(!HAS_JSDOM)('a field the latest snapshot does not hold, and pages that ask for the field list only when they need it', () => {
+  const MISSING = 'customfield_19999';
+
+  it('the Field page for a field not in the snapshot: one info notice, no change chip on, no Delete report, no red error or Try again', async () => {
+    const m = await mountPage('field', { fieldId: MISSING, fieldName: 'Old field' });
+    await waitFor(() => (m.el.textContent ?? '').includes(FIELD_NOT_IN_SNAPSHOT), 'the notice', 15000);
+    await settle(200);
+    expect(m.el.querySelector('.notice--info')?.textContent).toBe(FIELD_NOT_IN_SNAPSHOT);
+    expect(chips(m.el).length).toBeGreaterThan(0);
+    expect(chips(m.el).every((b) => b.disabled && b.getAttribute('aria-pressed') === 'false')).toBe(true);
+    expect(m.el.textContent).not.toContain('Evaluating:');
+    expect(m.el.textContent).not.toContain('FIELD_NOT_FOUND');
+    expect(m.el.textContent).not.toContain('None of these changes applies');
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+    expect([...m.el.querySelectorAll('button')].some((b) => b.textContent === 'Try again')).toBe(false);
+    expect(m.calls.some((c) => c.method === 'field.impact')).toBe(false);
+    expect(m.calls.some((c) => c.method === 'fields.list')).toBe(false);
+    const card = [...m.el.querySelectorAll('.card')].map((c) => c.textContent ?? '').find((t) => t.startsWith('In the snapshot')) ?? '';
+    expect(card).toContain('This field is not in the latest snapshot.');
+    expect(m.el.querySelector('h1.page-title')?.textContent).toBe('Old field');
+  }, 30000);
+
+  it('a crawl that dropped the field between field.options and field.impact: the report\u2019s FIELD_NOT_FOUND is the same info notice, with no Try again', async () => {
+    const m = await mountPage('field', {
+      fieldId: FX_FIELD.severity,
+      answer: (method) => (method === 'field.impact' ? ({ ok: false, error: { code: 'FIELD_NOT_FOUND', message: 'That field is not in the latest snapshot. It may have been deleted, or the snapshot may predate it.' } } as Answer<never>) : undefined),
+    });
+    await waitFor(() => (m.el.textContent ?? '').includes(FIELD_NOT_IN_SNAPSHOT), 'the notice', 15000);
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+    expect([...m.el.querySelectorAll('button')].some((b) => b.textContent === 'Try again')).toBe(false);
+  }, 30000);
+
+  it('the Automation page asks for the field list only once a file is chosen', async () => {
+    const m = await mountPage('automation');
+    await waitFor(() => m.calls.some((c) => c.method === 'snapshot.coverage'), 'the import state');
+    await settle(300);
+    expect(m.calls.some((c) => c.method === 'fields.list')).toBe(false);
+    expect(m.el.textContent).not.toContain('Loading field names');
+    const input = m.el.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('no file input');
+    const exportText = readFileSync(fileURLToPath(new URL('../../scripts/out/automation-rule.json', import.meta.url)), 'utf8');
+    Object.defineProperty(input, 'files', { value: [new win.File([exportText], 'automation-rule.json', { type: 'application/json' })], configurable: true });
+    await act(() => {
+      input.dispatchEvent(new win.Event('change', { bubbles: true }));
+    });
+    const importButton = () => [...m.el.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.textContent ?? '').startsWith('Import'));
+    await waitFor(() => importButton()?.disabled === false, 'the field list', 15000);
+    expect(importButton()?.textContent).toBe('Import 3 references');
+    expect(m.calls.filter((c) => c.method === 'fields.list')).toHaveLength(1);
+  }, 30000);
+
+  it('the Overview names Jira\u2019s hourly limit on the app\u2019s calls', async () => {
+    const m = await mountPage('overview');
+    await waitFor(() => (m.el.textContent ?? '').includes('Start crawl'), 'the crawl card');
+    expect(m.el.textContent).toContain(JIRA_QUOTA_NOTE);
+  });
 });

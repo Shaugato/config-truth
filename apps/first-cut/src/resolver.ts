@@ -6,15 +6,17 @@
 // src/resolver-deps.ts, which the fixture transport (ui/src/transport-fixture.ts) uses too.
 //
 // Every method Forge dispatches first passes an admin gate (makeAdminGate): the caller's accountId must hold Jira's
-// global ADMINISTER permission, else the answer is FORBIDDEN (ADMIN_CHECK_FAILED when Jira does not answer the check).
+// global ADMINISTER permission, else the answer is FORBIDDEN (ADMIN_CHECK_FAILED when Jira does not answer the check;
+// when Jira refuses it because the app's hourly quota of Jira calls is spent, the message names when to try again).
 //
 // Nothing outlives an invocation: Forge's Node.js runtime rules forbid keeping customer or tenant data in global state
 // between invocations, so the resolver keeps no snapshot, admin answer or other site data at module level. Each
 // snapshot-backed call reads what it needs from KVS. snapshot.coverage reads only the run's status and the automation
 // import's summary (coverageFromStatus), not the whole snapshot, to spare Forge's per-installation KVS read quota
 // (4000 read units a minute, one unit per 10 KB read). fields.list, field.options and the "Make required" count read
-// only the arrays their answer is built from (readSnapshotParts with FIELDS_LIST_PARTS, FIELD_OPTIONS_PARTS,
-// REQUIRED_COUNT_PARTS); field.impact reads the whole snapshot, since every change kind can reach any array. An
+// only the arrays their answer is built from (readSnapshotParts with FIELDS_LIST_PARTS, FIELD_PAGE_PARTS,
+// REQUIRED_COUNT_PARTS); field.options also answers the field's own FieldSummary, so the Field page asks for no
+// fields.list page (each page reads every list array); field.impact reads the whole snapshot, since every change kind can reach any array. An
 // automation export sent in parts is staged part by part and stored once, at its last part (importAutomationPart), so a
 // part's storage cost follows its own size, not the size of everything imported before it.
 //
@@ -27,7 +29,7 @@
 import Resolver from '@forge/resolver';
 import type { Answer, AnswerOf, FieldSummary, MethodName, PayloadOf } from './api';
 import { METHOD_NAMES } from './api';
-import { fieldOptions, fieldSummaries, impactOf } from './impact/engine';
+import { fieldSummaries, impactOf } from './impact/engine';
 import type { JiraFetch } from './jira/fetch';
 import type { AutomationImport, CrawlStatus, Snapshot } from './model/types';
 import { emptySnapshot, numericFieldId } from './model/types';
@@ -35,8 +37,8 @@ import type { KvsLike } from './store/kvs';
 import { StoredValueIncompleteError } from './store/snapshot-store';
 import type { ArrayKey, SnapshotStore } from './store/snapshot-store';
 import {
-  ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, idleSchemeUseByField, importAutomationPart, jiraAdminCheck, jqlCheckErrorsOf, makeRunId,
-  packImpactReport, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote, withWorkTypesByScheme,
+  ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, jiraAdminCheck, jiraLongWaitOf, jqlCheckErrorsOf, makeRunId,
+  packImpactReport, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote,
 } from './resolver-deps';
 import type { AdminCheck, FieldOptionsAnswer } from './resolver-deps';
 
@@ -63,6 +65,11 @@ export {
   contextsReadIn,
   coverageOf,
   emptyValuesJql,
+  fieldOptionsAnswerOf,
+  jiraLongWaitOf,
+  JIRA_QUOTA_REASON_PREFIX,
+  LONG_RETRY_AFTER_S,
+  longWaitTime,
   makeBaseUrlProvider,
   mergeAutomationImport,
   mergeAutomationImportPart,
@@ -88,7 +95,7 @@ export {
   workTypeRequiredByScheme,
   workTypesByScheme,
 } from './resolver-deps';
-export type { AdminCheck, FieldOptionsAnswer, RequiredInScope, ValueCountPayload } from './resolver-deps';
+export type { AdminCheck, FieldOptionsAnswer, JiraLongWait, RequiredInScope, ValueCountPayload } from './resolver-deps';
 
 export interface ResolverDeps {
   store: SnapshotStore;
@@ -150,14 +157,20 @@ export const FIELDS_LIST_PARTS: readonly ArrayKey[] = [
 ];
 
 /**
- * The arrays field.options reads: those fieldOptions and withWorkTypesByScheme use (projects, contexts, screens, field
- * configurations and their schemes, field schemes, work types). No automation import, filters, JQL references, boards,
- * request types or workflows.
+ * The arrays fieldOptions and withWorkTypesByScheme use (projects, contexts, screens, field configurations and their
+ * schemes, field schemes, work types). No automation import, filters, JQL references, boards, request types or workflows.
  */
 export const FIELD_OPTIONS_PARTS: readonly ArrayKey[] = [
   'fields', 'projects', 'contexts', 'screens', 'screenFieldUses', 'fieldConfigs', 'fieldConfigItems', 'fieldConfigSchemes',
   'fieldSchemes', 'fieldSchemeItems', 'workTypes', 'projectWorkTypes',
 ];
+
+/**
+ * The arrays field.options reads (with the automation import): FIELD_OPTIONS_PARTS and FIELDS_LIST_PARTS, since its
+ * answer carries the field's own FieldSummary. The Field page then needs no fields.list call: on a site whose list
+ * takes several pages, each page reads every list array again, and the Field page would read them all to show one row.
+ */
+export const FIELD_PAGE_PARTS: readonly ArrayKey[] = [...new Set<ArrayKey>([...FIELD_OPTIONS_PARTS, ...FIELDS_LIST_PARTS])];
 
 /**
  * The arrays the "Make required" count (field.valueCount with requiredIn) reads: what checkChangeAgainst and the
@@ -292,6 +305,13 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
     throw new Error('SNAPSHOT_CHANGED');
   }
 
+  /** The long wait (Jira's hourly app quota) a Jira answer asks for, with the time it was judged at; null for any other answer. */
+  function longWaitOf(res: Parameters<typeof jiraLongWaitOf>[0]): { wait: NonNullable<ReturnType<typeof jiraLongWaitOf>>; now: Date } | null {
+    const now = deps.now();
+    const wait = jiraLongWaitOf(res, now);
+    return wait === null ? null : { wait, now };
+  }
+
   return {
     'crawl.status': async () => {
       const [current, latest] = await Promise.all([store.getCurrent(), store.getLatest()]);
@@ -321,10 +341,13 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
 
     'snapshot.coverage': async () => (await coverageFromStatus()) ?? coverageOf(await snapshotOrThrow()),
 
-    'fields.list': async () => {
+    'fields.list': async (payload) => {
+      // the offset is checked before the store is read
+      const offset = fieldsListOffsetOf(payload);
       const snap = await readSnapshotParts(FIELDS_LIST_PARTS, { automation: true });
       const fields: FieldSummary[] = fieldSummaries(snap);
-      return { asOf: snap.asOf, fields, idleSchemeUse: idleSchemeUseByField(snap) };
+      // Forge refuses an invoke answer over 5 MB: a site with thousands of custom fields gets the list in pages
+      return fieldsListPage(snap.asOf, fields, idleSchemeUseMaps(snap), offset);
     },
 
     'field.impact': async (payload) => {
@@ -340,8 +363,9 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
     'field.options': async (payload) => {
       const fieldId = fieldIdOf(payload);
       // the description is read from Jira while the snapshot's arrays are read from KVS; it never fails the answer
-      const [snap, liveDescription] = await Promise.all([readSnapshotParts(FIELD_OPTIONS_PARTS, { automation: false }), readLiveFieldDescription(jiraFetch, fieldId)]);
-      const answer: FieldOptionsAnswer = withWorkTypesByScheme(snap, fieldOptions(snap, fieldId), fieldId);
+      const [snap, liveDescription] = await Promise.all([readSnapshotParts(FIELD_PAGE_PARTS, { automation: true }), readLiveFieldDescription(jiraFetch, fieldId)]);
+      // with the field's own row of the field list, so the Field page never reads the whole list for one field
+      const answer: FieldOptionsAnswer = fieldOptionsAnswerOf(snap, fieldId);
       return liveDescription === undefined ? answer : { ...answer, liveDescription };
     },
 
@@ -360,8 +384,9 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         body: JSON.stringify({ queries: [jql] }),
       });
       if (check.status < 200 || check.status >= 300) {
-        // a 429 or 5xx note ends with "Try again in a moment.", and the page offers Try again next to it
-        return { count: null, approximate: true, jql, note: valueCountStatusNote('check', check.status) };
+        // a 429 or 5xx note ends with "Try again in a moment.", and the page offers Try again next to it; a 429 for
+        // Jira's hourly app quota names when to try again instead
+        return { count: null, approximate: true, jql, note: valueCountStatusNote('check', check.status, longWaitOf(check)) };
       }
       let checkBody: unknown = null;
       try {
@@ -378,7 +403,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         body: JSON.stringify({ jql }),
       });
       if (res.status < 200 || res.status >= 300) {
-        return { count: null, approximate: true, jql, note: valueCountStatusNote('count', res.status) };
+        return { count: null, approximate: true, jql, note: valueCountStatusNote('count', res.status, longWaitOf(res)) };
       }
       const text = await res.text();
       let count: number | null = null;
@@ -488,7 +513,7 @@ export function makeAdminGate(check: AdminCheck): (context: CallerContext | unde
  * between invocations.
  */
 export function buildResolverDefinitions(deps: ResolverDeps): ResolverDefinitions {
-  const gate = makeAdminGate(deps.isJiraAdmin ?? jiraAdminCheck(deps.fetch));
+  const gate = makeAdminGate(deps.isJiraAdmin ?? jiraAdminCheck(deps.fetch, deps.now));
   const resolver = new Resolver();
   for (const name of METHOD_NAMES) {
     resolver.define(name, async (req: { payload: unknown; context?: CallerContext }) => {

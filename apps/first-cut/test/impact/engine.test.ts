@@ -195,6 +195,7 @@ describe('impactOf: notCovered and errors', () => {
       'Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types',
       'Board swimlanes, card colours, card layout and the detail view: not read by this version',
       'Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version',
+      'Workflow rules from other apps: a field they name only by its display name, or inside a script, is not found',
     ]);
   });
 
@@ -209,6 +210,7 @@ describe('impactOf: notCovered and errors', () => {
       'Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types',
       'Board swimlanes, card colours, card layout and the detail view: not read by this version',
       'Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version',
+      'Workflow rules from other apps: a field they name only by its display name, or inside a script, is not found',
     ]);
     expect(r.groups.some((g) => g.area === 'automation')).toBe(false);
   });

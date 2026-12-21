@@ -13,7 +13,7 @@ import { FX_FIELD, fixtureSnapshot } from '../../ui/src/fixture-snapshot';
 import { emptySnapshot } from '../../src/model/types';
 import {
   KINDS_BY_MODEL, NEVER_READ, STAGE_EXPLAINER, STAGE_LABEL, changeLabel, durationLabel, fieldModelOfCoverage, fieldTypeLabel, filterFields, isModelSkip,
-  kindLabel, lastUsedLabel, modelSkipNote, noSchemeReason, notCoveredLines, optionsFromReport, projectOptionsFromReport, reachLabel, relativeTime,
+  kindLabel, lastUsedLabel, modelSkipNote, noProjectText, noReachReasonOf, noSchemeReason, notCoveredLines, optionsFromReport, projectOptionsFromReport, reachLabel, relativeTime,
   schemeBlock, schemeHoldDetail, failedRunOutcome, schemeOptionLabel, schemeState, siteUrl, sortFields, traceLines, andList, formatDateTime, reachCountLabel, readableDates,
   countsSummary, requiredFor, requirementDirections, requirementSplit, noLinkReason, versionLabel, warningText, inlineCodeParts, withWorkTypeNames,
   searchOfLink, KEY_LIST_MAX, projectKeysText, schemeChangeSentence, schemeCoversEveryProject, WORK_TYPE_LIST_MAX, workTypeListText,
@@ -523,11 +523,15 @@ describe('stage explainer wording', () => {
   it('the requestTypes stage says it reads the desks the app can see and request forms, and that a request type in no group is not on the portal', () => {
     const line = STAGE_EXPLAINER.requestTypes;
     expect(line).toBe(
-      'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal).',
+      'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal). Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read.',
     );
     // request types 38 and 39 on the dev site are in no group, so their forms are not on the portal
     expect(line).not.toMatch(/portal form/);
     expect(line).not.toMatch(/every service desk/);
+  });
+
+  it('the requestTypes stage says hidden form fields and restricted request types are read only where the app administers the desk (the JSM API shows them only to a desk administrator)', () => {
+    expect(STAGE_EXPLAINER.requestTypes).toContain('Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read.');
   });
 });
 
@@ -797,5 +801,24 @@ describe('a report the resolver cut to stay under Forge\'s 5 MB answer limit: th
     const firstBreaks = report.groups.flatMap((g) => g.items).find((i) => i.effect === 'BREAKS');
     const cut = { ...report, groups: report.groups.map((g) => ({ ...g, items: g.items.filter((i) => i !== firstBreaks) })), trimmed: { leftOut: { BREAKS: 1, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 }, budget: 1 } };
     expect(reportTiles(cut)).toEqual(whole);
+  });
+});
+
+describe('why a field-schemes field reaches no project: noReachReasonOf, reachLabel and noProjectText', () => {
+  it('a field only idle schemes hold keeps their use; one a used scheme holds is "workTypes" unless a project the app cannot see uses (or may use) another scheme holding it', () => {
+    expect(noReachReasonOf('customfield_1', false, { customfield_1: 'none' }, {})).toBe('none');
+    expect(noReachReasonOf('customfield_1', true, {}, {})).toBe('workTypes');
+    expect(noReachReasonOf('customfield_1', true, {}, { customfield_1: 'unseen' })).toBe('unseen');
+    expect(noReachReasonOf('customfield_1', true, {}, { customfield_1: 'maybeUnseen' })).toBe('workTypesMaybeUnseen');
+    expect(noReachReasonOf('customfield_1', false, {}, {})).toBeUndefined();
+    expect(reachLabel(0, 'fieldSchemes', 'unseen')).toBe('No projects the app can see (in a field scheme a project the app cannot see uses)');
+    expect(reachLabel(0, 'fieldSchemes', 'workTypesMaybeUnseen')).toBe('No projects the app can see (a project the app cannot see may use one of its field schemes)');
+  });
+
+  it('noProjectText: "no project the app can see" only when a project the app cannot see uses or may use an idle scheme', () => {
+    expect(noProjectText([])).toBe('no project');
+    expect(noProjectText([{ name: 'Lab', use: 'none' }])).toBe('no project');
+    expect(noProjectText([{ name: 'Lab', use: 'unseen' }])).toBe('no project the app can see');
+    expect(noProjectText([{ name: 'Lab', use: 'none' }, { name: 'Old lab', use: 'maybeUnseen' }])).toBe('no project the app can see');
   });
 });

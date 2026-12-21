@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
 import type { Transport } from './transport';
-import { unpackImpactReport } from '../../src/resolver-deps';
+import { toAnswerError, unpackImpactReport } from '../../src/resolver-deps';
 import type { ImpactAnswer } from '../../src/resolver-deps';
 
 /**
@@ -12,6 +12,57 @@ import type { ImpactAnswer } from '../../src/resolver-deps';
  */
 export function pageValue<M extends MethodName>(method: M, value: AnswerOf<M>): AnswerOf<M> {
   return method === 'field.impact' ? (unpackImpactReport(value as ImpactAnswer) as AnswerOf<M>) : value;
+}
+
+/** How many times the joined field list starts again when a crawl replaced the snapshot between its pages. */
+const FIELDS_LIST_RESTARTS = 2;
+
+/** A cap on the pages of one field list, so an answer that never ends the list cannot keep the page asking. */
+const FIELDS_LIST_MAX_PAGES = 1000;
+
+/**
+ * The whole field list: fields.list answers one page at a time (Forge refuses an invoke answer over 5 MB, so a site with
+ * thousands of custom fields needs several), and this asks for every page and joins them into one answer. Every page
+ * must come from the same snapshot (the same asOf): when a crawl replaced it between pages the list starts again, and
+ * after FIELDS_LIST_RESTARTS more tries the answer is SNAPSHOT_CHANGED, as when the snapshot changes during one read. A
+ * failed page fails the list. An answer whose next offset does not move forward is BAD_ANSWER.
+ */
+export async function wholeFieldsList(transport: Pick<Transport, 'invoke'>): Promise<Answer<AnswerOf<'fields.list'>>> {
+  for (let attempt = 0; attempt <= FIELDS_LIST_RESTARTS; attempt++) {
+    const first = await transport.invoke('fields.list', {});
+    if (!first.ok) return first;
+    const { asOf } = first.value;
+    const fields = [...first.value.fields];
+    const idleSchemeUse = { ...(first.value.idleSchemeUse ?? {}) };
+    const usedToo = { ...(first.value.unseenSchemeUseOfUsedFields ?? {}) };
+    let offset = 0;
+    let next = first.value.nextOffset;
+    let changed = false;
+    for (let pages = 1; next !== undefined; pages++) {
+      if (!Number.isSafeInteger(next) || next <= offset || pages >= FIELDS_LIST_MAX_PAGES) {
+        return { ok: false, error: { code: 'BAD_ANSWER', message: 'The resolver answered something the page did not expect.' } };
+      }
+      offset = next;
+      const page = await transport.invoke('fields.list', { offset });
+      if (!page.ok) return page;
+      if (page.value.asOf !== asOf) {
+        changed = true;
+        break;
+      }
+      fields.push(...page.value.fields);
+      Object.assign(idleSchemeUse, page.value.idleSchemeUse ?? {});
+      Object.assign(usedToo, page.value.unseenSchemeUseOfUsedFields ?? {});
+      next = page.value.nextOffset;
+    }
+    if (!changed) return { ok: true, value: { asOf, fields, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, total: fields.length } };
+  }
+  return { ok: false, error: toAnswerError(new Error('SNAPSHOT_CHANGED')) };
+}
+
+/** One call as the page makes it: the field list joined from all its pages, every other method one invoke. */
+export function invokeWhole<M extends MethodName>(transport: Pick<Transport, 'invoke'>, method: M, payload: PayloadOf<M>): Promise<Answer<AnswerOf<M>>> {
+  if (method === 'fields.list') return wholeFieldsList(transport) as Promise<Answer<AnswerOf<M>>>;
+  return transport.invoke(method, payload);
 }
 
 export type Load<T> =
@@ -40,7 +91,7 @@ export function useAnswer<M extends MethodName>(
     if (!enabled) return;
     const id = ++latest.current;
     setSt((prev) => ({ load: { state: 'loading', value: prev.load.value }, valueKey: prev.valueKey, loadKey: key }));
-    void transport.invoke(method, payloadRef.current).then((a: Answer<AnswerOf<M>>) => {
+    void invokeWhole(transport, method, payloadRef.current).then((a: Answer<AnswerOf<M>>) => {
       if (id !== latest.current) return;
       if (a.ok) setSt({ load: { state: 'ok', value: pageValue(method, a.value) }, valueKey: key, loadKey: key });
       else setSt((prev) => ({ load: { state: 'error', error: a.error, value: prev.load.value }, valueKey: prev.valueKey, loadKey: key }));

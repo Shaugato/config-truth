@@ -11,7 +11,9 @@
 // from it, or when an issue of it is on the board now (jira-software.json, /board/{boardId}/project), so the list alone
 // cannot tell "names no project" from "names projects". The filter's JQL decides (jqlProjectSet): with a guaranteed
 // project set, BoardRec.projectIds is the list plus the projects the JQL names (an AND-ed `filter = 10052` limits them
-// as filter 10052's where clause does, the same rule as the engine's jqlProjectScope); with none (no project clause,
+// as filter 10052's where clause does; a project clause is `project` or any clause name GET /field gives the system
+// project field, `spaceJira` on the test site, and a bracketed `project[x]` / `filter[x]` reads as `project` / `filter`: the
+// same rule as the engine's jqlProjectScope and headIs, jqlClauseHeadsOf); with none (no project clause,
 // or one inside an OR, negated, or by function), every project the projects stage recorded plus the list (test-site board 43,
 // filter '"Target release date" <= endOfMonth(1) ...'). A filter naming only a deleted project gives an empty set: the
 // board shows nothing. When the filter's JQL was not read, an empty list records every project (logged). A board
@@ -33,8 +35,8 @@ import type { BoardRec, FilterRec, JqlFieldRef, ProjectRec } from '../model/type
 import { filterLookup, inheritedBoardRefs } from './filter-inclusions';
 import { logDisplayNameRefs, parseFilter } from './filters';
 import type { InclusionNotes, InclusionTargets } from './filter-inclusions';
-import { findJqlFieldRefs, jqlProjectSet } from './jql-refs';
-import type { IncludedFilters, JqlFilterInclusion, JqlNamedField } from './jql-refs';
+import { findJqlFieldRefsWith, jqlClauseHeadsOf, jqlProjectSet, jqlRefIndex, type JqlClauseHeads } from './jql-refs';
+import type { IncludedFilters, JqlFilterInclusion, JqlRefIndex } from './jql-refs';
 import { jqlUserFieldsOf, redactJqlUsers } from './jql-redact';
 import type { JqlUserFields } from './jql-redact';
 import type { StageContext, StageRunner } from './stage';
@@ -78,6 +80,8 @@ interface BoardInputs {
   lateFilters: Map<string, FilterRec | number | null>;
   /** the custom user fields, for redactJqlUsers */
   users: JqlUserFields;
+  /** which clause heads are the project clause (`spaceJira` too) and which bracketed names are custom fields' (jqlProjectSet) */
+  heads: JqlClauseHeads;
 }
 
 /** id, key or name (letter case ignored) of a recorded project -> its id */
@@ -212,7 +216,7 @@ function boardProjectIds(ctx: StageContext, board: BoardRec, listed: string[], c
     }
     return listed;
   }
-  const named = jqlProjectSet(filter.jql, projectResolver(inputs.projects), includedFilters(inputs));
+  const named = jqlProjectSet(filter.jql, projectResolver(inputs.projects), includedFilters(inputs), inputs.heads);
   if (named === null) {
     if (all.length > 0) ctx.log(`boards: the filter ${board.filterId} of ${label(board)} restricts no project, so every project is recorded`);
     return uniq([...all, ...listed]);
@@ -221,8 +225,8 @@ function boardProjectIds(ctx: StageContext, board: BoardRec, listed: string[], c
 }
 
 interface BoardRefInputs {
-  fields: readonly JqlNamedField[];
-  systemFields: readonly JqlNamedField[];
+  /** built once per invocation from the fields (jqlRefIndex), not once per quick filter */
+  index: JqlRefIndex;
   lookup: (inc: JqlFilterInclusion) => InclusionTargets;
   filterRefs: ReadonlyMap<string, readonly JqlFieldRef[]>;
   notes: InclusionNotes;
@@ -231,7 +235,7 @@ interface BoardRefInputs {
 function refsOfBoard(board: BoardRec, inputs: BoardRefInputs): JqlFieldRef[] {
   const out: JqlFieldRef[] = [];
   const push = (sourceKind: 'board_quick_filter' | 'board_sub_filter', subId: string | null, jql: string, what: string) => {
-    for (const r of findJqlFieldRefs(jql, inputs.fields, inputs.systemFields)) {
+    for (const r of findJqlFieldRefsWith(jql, inputs.index)) {
       out.push({ sourceKind, sourceId: board.id, subId, fieldId: r.fieldId, form: r.form, asWritten: r.asWritten, place: r.place });
     }
     out.push(...inheritedBoardRefs({ sourceKind, boardId: board.id, subId, label: what, jql }, inputs.lookup, inputs.filterRefs, inputs.notes));
@@ -282,7 +286,7 @@ export const boardsStage: StageRunner = {
     const fields = await ctx.read('fields');
     const systemFields = await ctx.read('systemFields');
     const filters = await ctx.read('filters');
-    const inputs: BoardInputs = { projects, filtersById: new Map(filters.map((f) => [f.id, f])), lateFilters: new Map(), users: jqlUserFieldsOf(fields, systemFields) };
+    const inputs: BoardInputs = { projects, filtersById: new Map(filters.map((f) => [f.id, f])), lateFilters: new Map(), users: jqlUserFieldsOf(fields, systemFields), heads: jqlClauseHeadsOf(fields, systemFields) };
     const filterRefs = new Map<string, JqlFieldRef[]>();
     for (const r of existingRefs) if (r.sourceKind === 'filter') filterRefs.set(r.sourceId, [...(filterRefs.get(r.sourceId) ?? []), r]);
     // An unread inclusion is a warning (it reaches Not covered) unless the filters stage itself was not read: then Not
@@ -293,7 +297,7 @@ export const boardsStage: StageRunner = {
     const notes: InclusionNotes = filtersNotRead
       ? { warn: (t) => ctx.log(`${t} (the filters stage was ${ctx.stages?.filters.status ?? 'not run'})`), log: (t) => ctx.log(t) }
       : { warn: (t) => ctx.warn(t), log: (t) => ctx.log(t) };
-    const refInputs: BoardRefInputs = { fields, systemFields, lookup: filterLookup(filters), filterRefs, notes };
+    const refInputs: BoardRefInputs = { index: jqlRefIndex(fields, systemFields), lookup: filterLookup(filters), filterRefs, notes };
 
     const stored: BoardRec[] = ctx.cursor === null ? [] : await ctx.read('boards');
     // the service-desk list was refused on this resume: stored boards located in a service-desk project are kept

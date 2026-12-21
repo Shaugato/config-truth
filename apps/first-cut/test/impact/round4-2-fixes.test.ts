@@ -33,10 +33,10 @@ describe('removeFromFieldScheme NONE rows no longer say the JQL matches "the sto
     const r = impactOf(fs(), QF.targetRelease, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     const filter = find(r, 'filter', QFILTER.nextRelease);
     expect(filter).toMatchObject({ effect: 'NONE', rule: 'F-29' });
-    expect(filter?.consequence).toMatch(/^The JQL stays valid and still matches any values stored in (PAPI, PDASH|PDASH, PAPI), although the field is hidden there$/);
+    expect(filter?.consequence).toMatch(/^The JQL stays valid and still matches any values stored in (PAPI, PDASH|PDASH, PAPI), although the field is hidden there; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested$/);
     const board = find(r, 'board', QBOARD.platform);
     expect(board).toMatchObject({ effect: 'NONE', rule: 'F-29' });
-    expect(board?.consequence).toMatch(/^The board shows what its JQL returns: the JQL stays valid and still matches any values stored in (PAPI, PDASH|PDASH, PAPI), although the field is hidden there$/);
+    expect(board?.consequence).toMatch(/^The board shows what its JQL returns: the JQL stays valid and still matches any values stored in (PAPI, PDASH|PDASH, PAPI), although the field is hidden there; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested$/);
     for (const item of all(r)) expect(item.consequence).not.toContain('matches the stored values in');
   });
 

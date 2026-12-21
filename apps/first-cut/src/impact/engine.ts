@@ -1,6 +1,6 @@
 // The pure impact engine. These signatures are the contract the resolver and page use.
 import type { FieldOptions, FieldSummary } from '../api';
-import type { FieldRec, ProjectRec, Snapshot } from '../model/types';
+import type { FieldRec, FieldSchemeRec, ProjectRec, Snapshot } from '../model/types';
 import { buildIndex, defaultSchemeItem, hasLiveProject, requestTypeHasField } from './index';
 import { deleteItems } from './change-delete';
 import { renameItems } from './change-rename';
@@ -38,6 +38,16 @@ export function fieldSummaries(snapshot: Snapshot): FieldSummary[] {
     set.add(ref.sourceId);
     filtersByField.set(ref.fieldId, set);
   }
+  // whether a scheme has a live project depends on the scheme only: judged once per scheme, not once per field
+  const schemeLive = new Map<string, boolean>();
+  const liveScheme = (s: FieldSchemeRec): boolean => {
+    let live = schemeLive.get(s.id);
+    if (live === undefined) {
+      live = hasLiveProject(ix, s);
+      schemeLive.set(s.id, live);
+    }
+    return live;
+  };
   const summaries = snapshot.fields.map((field): FieldSummary => {
     const filters = filtersByField.get(field.id) ?? new Set<string>();
     const boards = new Set<string>();
@@ -56,7 +66,7 @@ export function fieldSummaries(snapshot: Snapshot): FieldSummary[] {
     // (each is a COSMETIC row in its delete and rename reports; a scheme no live project uses is a NONE row there and is
     // not counted); elsewhere the configurations that hide or require it
     const placements = ix.fieldModel === 'fieldSchemes'
-      ? ix.fieldSchemesOf(field.id).filter((s) => hasLiveProject(ix, s)).length
+      ? ix.fieldSchemesOf(field.id).filter(liveScheme).length
       : new Set(ix.configItemsOf(field.id).map((i) => i.configId)).size;
     // a field whose screens the crawl could not list has no screen rows: the count Jira gave with the field
     // (field/search screensCount) stands in, so the page never says 0 screens for screens it did not read

@@ -64,7 +64,7 @@ describe('delete and rename on a field-schemes site', () => {
     expect(items(r, 'data')[0]?.projectKeys).toEqual(['APPS', 'ITS']);
     expect(items(r, 'jql').map(label)).toEqual(['BREAKS F-06 10052 APPS,ITS', 'BREAKS F-06 10053 APPS,ITS']);
     const byImpact = items(r, 'jql')[1];
-    expect(byImpact?.what).toBe('Filter "Severity by customer impact" names "Severity" by id in its where clause as cf[10114] and by name in its ORDER BY as Severity');
+    expect(byImpact?.what).toBe('Filter "Severity by customer impact" names "Severity" by id in its where clause as cf[10114] and by name in its ORDER BY as Severity; its JQL does not limit the projects, but it matches only issues with a value in "Severity", so it can return issues from APPS, ITS, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)');
     // the where clause names it by id, only as `cf[10114] is not EMPTY`: strict validation fails; E4 saw a `~` clause by
     // cf[N] still match in the 30 s after the trash, an `is not EMPTY` one was never tried;
     // its ORDER BY Severity adds Jira's sort error, and search drops that sort (read-only probe P1)

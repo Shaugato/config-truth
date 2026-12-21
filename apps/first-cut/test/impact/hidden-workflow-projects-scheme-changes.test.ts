@@ -30,7 +30,9 @@ describe('removeFromFieldScheme 36: the workflow runs only in HIDDEN (10099), wa
     const start = transition(r, '21')!;
     expect(start).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-09', projectKeys: [] });
     expect(start.consequence.startsWith('If HIDDEN (10099) is live, transition "Start work" there no longer requires "Severity": Jira skips a field the project\'s field scheme does not hold')).toBe(true);
-    expect(start.consequence.endsWith(KNOWN)).toBe(true);
+    expect(start.consequence).toContain(KNOWN);
+    // Start work's screen holds Severity: the same item says users there no longer see or set it on that screen
+    expect(start.consequence.endsWith('if HIDDEN (10099) is live, users completing transition "Start work" there no longer see or set "Severity" on its screen "Quillbrook incident screen", although the screen still lists it')).toBe(true);
     expect(start.summary).toBe('If HIDDEN (10099) is live, Start work stops requiring Severity');
   });
 

@@ -17,7 +17,7 @@ describe('1. rename x a text whose where clause is cf[N] and whose ORDER BY says
   it('does not say the where clause "does not depend on the field"; it says the name is not used there', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'rename', newName: 'Severity (renamed)' });
     const byImpact = items(r, 'jql').find((i) => i.objectId === QFILTER.byImpact);
-    expect(byImpact?.what).toBe('Filter "Severity by customer impact" names "Severity" by id in its where clause as cf[10114] and by name in its ORDER BY as Severity');
+    expect(byImpact?.what).toBe('Filter "Severity by customer impact" names "Severity" by id in its where clause as cf[10114] and by name in its ORDER BY as Severity; its JQL does not limit the projects, but it matches only issues with a value in "Severity", so it can return issues from APPS, ITS, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)');
     expect(byImpact?.consequence).not.toContain('does not depend on the field');
     expect(byImpact?.consequence).toContain('the where clause names the field only by cf[10114], which a rename leaves alone, so the same issues come back');
     // the board sentence of the same shape

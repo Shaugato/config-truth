@@ -5,7 +5,7 @@ import { FIELD_SCHEMES_REFUSAL } from './field-model';
 import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, keyList, named } from './summary';
 import type { SnapshotIndex } from './index';
 import {
-  automationRuleSubject, automationRules, boardProjectIds, boardSubject, componentWords, contextReach, contextSubject, isEditOrCreateAction,
+  automationRuleSubject, automationRules, boardReachIds, boardSubject, componentWords, contextReach, contextSubject, isEditOrCreateAction,
   issuesSubject, q, requestTypeSubject, ruleRefSubject, verdict, ifWorkflowUsed, ruleHitOf,
 } from './dependents';
 import { jqlTextItems } from './change-screen';
@@ -94,19 +94,38 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
     items.push(unread ? ifWorkflowUsed(row, ref, ix.projectKeys(hit), field.name, unread, ruleOutcomes(ref, field.name)) : row);
   }
 
+  // the projects a board shows: its location and Jira's board list, less any its filter or sub-filter rules out
+  // (boardReachIds: `project != PDASH`), so a row never says it estimates issues from a project it cannot show
   for (const board of ix.snapshot.boards) {
-    const hit = boardProjectIds(board).filter((p) => lostSet.has(p));
-    if (hit.length === 0) continue;
+    if (board.estimationFieldId !== field.id && board.rankFieldId !== field.id) continue;
+    const shown = boardReachIds(ix, board);
+    const hit = shown.filter((p) => lostSet.has(p));
+    if (hit.length === 0) {
+      // its JQL rules out its own location, a dropped project: it shows no issue from there, but the location loses the
+      // field, and what Jira does with such a board was not tested
+      const location = board.projectId;
+      if (location === null || !lostSet.has(location) || shown.includes(location)) continue;
+      const loc = ix.projectKey(location);
+      for (const [use, id] of [['estimates with', board.estimationFieldId], ['ranks issues with', board.rankFieldId]] as const) {
+        if (id !== field.id) continue;
+        const what = use === 'estimates with' ? 'estimates' : 'ranking';
+        items.push(verdict('boards', 'MAY_CHANGE', 'F-13',
+          { ...boardSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)} and is located in ${loc}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`), projectKeys: [loc] },
+          `The field is no longer available in ${loc}, where the board is located; its JQL rules out ${loc}, so it shows no issue from there; what Jira does with a board whose location lacks the field it ${use === 'estimates with' ? 'estimates with' : 'ranks with'} was not tested`,
+          fit(`The board's location ${loc} loses the field, its effect on ${what} was not tested`, `The board's location loses the field, its effect on ${what} was not tested`)));
+      }
+      continue;
+    }
     const where = ix.projectKeys(hit).join(', ');
     if (board.estimationFieldId === field.id) {
       items.push(verdict('boards', 'BREAKS', 'F-13',
-        { ...boardSubject(ix, board, `Board ${q(board.name)} in ${where} estimates with ${q(field.name)}`, `estimationFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
+        { ...boardSubject(ix, board, `Board ${q(board.name)} estimates with ${q(field.name)} (shows issues from ${where})`, `estimationFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
         `The field is no longer available in ${where}; the estimation statistic becomes unavailable there`,
         fit(`Estimates stop for issues in ${where}`, 'Estimates stop for issues in the dropped projects')));
     }
     if (board.rankFieldId === field.id) {
       items.push(verdict('boards', 'BREAKS', 'F-13',
-        { ...boardSubject(ix, board, `Board ${q(board.name)} in ${where} ranks issues with ${q(field.name)}`, `rankFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
+        { ...boardSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(field.name)} (shows issues from ${where})`, `rankFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
         `The field is no longer available in ${where}; the board can no longer order those issues`,
         fit(`The board can no longer rank issues in ${where}`, 'The board can no longer rank issues in the dropped projects')));
     }

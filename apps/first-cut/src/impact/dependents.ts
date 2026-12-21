@@ -10,6 +10,7 @@ import { defaultSchemeItem, isAvailable, type ScreenChain, type SnapshotIndex } 
 import { jqlCoverIds, jqlProjectScope } from './jql-scope';
 import { ruleKindWord, ruleTypeLabel } from './rule-words';
 import { isInheritedRef, viaFilters } from '../crawl/filter-inclusions';
+import { transitionScreensOf, transitionsShowingScreen } from '../crawl/transition-screens';
 import { TRASHED_EMPTY_BOARD_NONE } from './verdicts';
 import { fit, keyList } from './summary';
 
@@ -51,19 +52,85 @@ export function chainText(chain: ScreenChain, ix: SnapshotIndex): string {
   return `Screen ${q(screenName)} -> scheme ${q(chain.scheme.name)} (${chain.operations.join(', ')}) -> issue type screen scheme ${q(chain.issueTypeScreenScheme.name)} -> project ${ix.projectKey(chain.projectId)}`;
 }
 
+/**
+ * A screen row's subject, for every change kind: the projects that reach the screen through their screen schemes, and
+ * the live projects of the workflows whose transitions show it (each workflow record lists them,
+ * src/crawl/transition-screens.ts; none for a snapshot stored before). The evidence gives each screen-scheme chain and
+ * each such transition, so a screen shown only by transitions ('Resolve Issue Screen') never reads as unused.
+ */
 export function screenSubject(ix: SnapshotIndex, screenId: string, field: FieldRec): Subject {
   const screen = ix.screensById.get(screenId);
   const name = screen?.name ?? `screen ${screenId}`;
   const chains = ix.screenChains(screenId);
+  const showing = transitionsShowingScreen(ix.snapshot.workflows, screenId) ?? [];
+  const viaWorkflows = showing.flatMap((t) => workflowProjectIds(ix, t.workflowId));
+  const shownBy = showing.map((t) => `transition ${q(t.transitionName)} of workflow ${q(t.workflowName)} shows it`);
+  const chainWords = chains.map((c) => chainText(c, ix));
   return {
     objectKind: 'screen',
     objectId: screenId,
     objectName: name,
-    projectKeys: ix.projectKeys(chains.map((c) => c.projectId)),
+    projectKeys: distinct([...ix.projectKeys(chains.map((c) => c.projectId)), ...ix.projectKeys(viaWorkflows)]),
     what: `${q(field.name)} sits on screen ${q(name)}`,
     link: linkFor({ kind: 'screen', screenId }),
-    evidence: chains.length === 0 ? `Screen ${q(name)} is not reached by any project through a screen scheme` : chains.map((c) => chainText(c, ix)).join('; '),
+    evidence: chainWords.length > 0 ? [...chainWords, ...shownBy].join('; ')
+      : shownBy.length > 0 ? `Screen ${q(name)} is shown by workflow transitions only: ${shownBy.join('; ')}`
+        : `Screen ${q(name)} is not reached by any project through a screen scheme`,
   };
+}
+
+/**
+ * The evidence of a row for a transition that shows a screen: which screen, where that was read, and the workflow
+ * schemes of its workflow, as ruleRefSubject gives them ('transition "Start work" shows screen "Quillbrook incident
+ * screen" (10062), read from the workflow's transitions; workflow scheme "Quillbrook incident workflow scheme"').
+ */
+export function transitionScreenEvidence(ix: SnapshotIndex, workflowId: string, transitionName: string, screenId: string, fromList: boolean, transitionId?: string): string {
+  const screenName = ix.screensById.get(screenId)?.name;
+  const schemes = (ix.workflowsById.get(workflowId)?.schemeIds ?? []).map((id) => q(ix.workflowSchemesById.get(id)?.name ?? id));
+  const via = schemes.length === 0 ? '' : `; workflow scheme${schemes.length === 1 ? '' : 's'} ${schemes.join(', ')}`;
+  const where = fromList ? "read from the workflow's transitions" : 'recorded on a workflow rule of the transition';
+  const id = transitionId !== undefined && hasNameTwin(ix, workflowId, transitionId, transitionName) ? ` (id ${transitionId})` : '';
+  return `transition ${q(transitionName)}${id} shows screen ${screenName === undefined ? screenId : `${q(screenName)} (${screenId})`}, ${where}${via}`;
+}
+
+/** Per index: the ids of each workflow's transitions by name (`workflowId` NUL name), from its lists and rule refs. */
+const transitionIdsByName = new WeakMap<object, Map<string, Set<string>>>();
+
+/**
+ * Whether another transition of the same workflow has the same name: Jira allows it (JSM's default service workflow
+ * has two "Resolved" transitions to "Done" on one screen), and the rows of the two would read the same. Read from the
+ * workflow's transition lists (src/crawl/transition-screens.ts) and the workflow rule refs.
+ */
+function hasNameTwin(ix: SnapshotIndex, workflowId: string, transitionId: string, transitionName: string): boolean {
+  let byName = transitionIdsByName.get(ix);
+  if (byName === undefined) {
+    byName = new Map();
+    const add = (wf: string, id: string, name: string): void => {
+      const k = `${wf}\u0000${name}`;
+      const set = byName!.get(k);
+      if (set) set.add(id);
+      else byName!.set(k, new Set([id]));
+    };
+    for (const w of ix.snapshot.workflows) for (const t of transitionScreensOf(w) ?? []) add(w.id, t.transitionId, t.transitionName);
+    for (const r of ix.snapshot.workflowRuleRefs) add(r.workflowId, r.transitionId, r.transitionName);
+    transitionIdsByName.set(ix, byName);
+  }
+  const ids = byName.get(`${workflowId}\u0000${transitionName}`);
+  return ids !== undefined && [...ids].some((id) => id !== transitionId);
+}
+
+/**
+ * What follows a transition's quoted name in a row's "what": ' (to "Done")', and, when another transition of the
+ * workflow has the same name (hasNameTwin), its id, so the two rows can be told apart: ' (id 121, to "Done")'.
+ */
+export function transitionTail(ix: SnapshotIndex, workflowId: string, transitionId: string, transitionName: string, toStatusName: string | null): string {
+  const parts = [...(hasNameTwin(ix, workflowId, transitionId, transitionName) ? [`id ${transitionId}`] : []), ...(toStatusName ? [`to ${q(toStatusName)}`] : [])];
+  return parts.length === 0 ? '' : ` (${parts.join(', ')})`;
+}
+
+/** A transition item's objectName: 'Resolved (W)', or 'Resolved (W, transition id 121)' when it has a name twin. */
+export function transitionObjectName(ix: SnapshotIndex, workflowId: string, transitionId: string, transitionName: string, workflowName: string): string {
+  return `${transitionName} (${workflowName}${hasNameTwin(ix, workflowId, transitionId, transitionName) ? `, transition id ${transitionId}` : ''})`;
 }
 
 export function projectSubject(project: ProjectRec, what: string, evidence: string | null): Subject {
@@ -311,6 +378,12 @@ const WARNINGS_DROPPED_RE = /^… and \d+ more warnings? not kept$/;
 export type UsageUnread = 'failed' | 'maybe';
 
 /**
+ * UsageUnread, or 'notAsked': the crawl did not ask which projects use the workflow (it asks only for one whose
+ * transition screen holds a custom field; src/crawl/transition-screens.ts workflowProjectsRead false).
+ */
+export type UsageUnknown = UsageUnread | 'notAsked';
+
+/**
  * Whether the crawl could not read which projects use the workflow, and why (UsageUnread): src/crawl/workflows-v2.ts
  * usageIds warns ("workflows: <status> on /rest/api/3/workflow/<id>/projectUsages; the projects using workflow <name>
  * could not be read") and stores no project ('failed'). A workflow with no project, in a workflows stage that dropped
@@ -337,15 +410,16 @@ export function workflowUsageUnread(ix: SnapshotIndex, workflowId: string): bool
  * seen ('workflow W lists no project, but the workflows stage did not keep all its warnings, so whether its projects
  * were read is not known'), never that the read failed.
  */
-export function usageUnreadWords(why: UsageUnread, W: string): string {
+export function usageUnreadWords(why: UsageUnknown, W: string): string {
+  if (why === 'notAsked') return `which projects use workflow ${W} was not read`;
   return why === 'failed'
     ? `which projects use workflow ${W} could not be read`
     : `workflow ${W} lists no project, but the workflows stage did not keep all its warnings, so whether its projects were read is not known`;
 }
 
 /** The short note a summary carries for it: '(its projects were not read)', or '(its projects are not known)'. */
-export function usageUnreadNote(why: UsageUnread): string {
-  return why === 'failed' ? '(its projects were not read)' : '(its projects are not known)';
+export function usageUnreadNote(why: UsageUnknown): string {
+  return why === 'maybe' ? '(its projects are not known)' : '(its projects were not read)';
 }
 
 /**
@@ -377,7 +451,7 @@ function dropKeys(text: string, keys: string, by: string): string {
  * (no condition, no project keys), tried after the row's summary and before the generic last resort, so a long summary
  * keeps saying what happens ("If a project uses this workflow, Reopen may leave issues without a required value").
  */
-export function ifWorkflowUsed(item: ImpactItem, ref: Pick<WorkflowRuleRef, 'workflowName' | 'transitionName'>, keys: readonly string[], fieldName: string, why: UsageUnread, outcomes: readonly string[] = []): ImpactItem {
+export function ifWorkflowUsed(item: ImpactItem, ref: Pick<WorkflowRuleRef, 'workflowName' | 'transitionName'>, keys: readonly string[], fieldName: string, why: UsageUnknown, outcomes: readonly string[] = []): ImpactItem {
   const list = keys.join(', ');
   const W = q(ref.workflowName);
   const effect: Effect = item.effect === 'BREAKS' ? 'MAY_CHANGE' : item.effect;
@@ -473,14 +547,14 @@ export function workflowInNoLiveProject(ix: SnapshotIndex, workflowId: string): 
 
 export function ruleRefSubject(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec): Subject {
   const wf = ix.workflowsById.get(ref.workflowId);
-  const to = ref.toStatusName ? ` (to ${q(ref.toStatusName)})` : '';
+  const to = transitionTail(ix, ref.workflowId, ref.transitionId, ref.transitionName, ref.toStatusName);
   const schemes = (wf?.schemeIds ?? []).map((id) => q(ix.workflowSchemesById.get(id)?.name ?? id));
   const screen = ref.hasScreen === null ? '' : ref.hasScreen ? '; the transition shows a screen' : '; the transition shows no screen';
   const via = schemes.length === 0 ? '' : `; workflow scheme${schemes.length === 1 ? '' : 's'} ${schemes.join(', ')}`;
   return {
     objectKind: 'transition',
     objectId: `${ref.workflowId}/${ref.transitionId}`,
-    objectName: `${ref.transitionName} (${ref.workflowName})`,
+    objectName: transitionObjectName(ix, ref.workflowId, ref.transitionId, ref.transitionName, ref.workflowName),
     projectKeys: ix.projectKeys(workflowProjectIds(ix, ref.workflowId)),
     what: `${ruleKindWord(ref)} ${q(ruleTypeLabel(ref.ruleType, ref.ruleSubType))} on transition ${q(ref.transitionName)}${to} in workflow ${q(ref.workflowName)} names ${q(field.name)}`,
     link: linkFor({ kind: 'workflow', workflowName: ref.workflowName, transitionId: ref.transitionId }),
@@ -806,11 +880,12 @@ export function mergeBoardConsequences(texts: readonly string[]): string {
 export function mergeBoardWhats(boardName: string, whats: readonly string[]): string {
   const subPrefix = `The sub-filter of board ${q(boardName)} `;
   const boardPrefix = `Board ${q(boardName)} `;
-  // the note on a filter that names no project is said once, last
-  const marker = `; ${BOARD_OPEN_LEAD}`;
+  // the note on a filter that names no project, or on a board located outside the projects its filter or sub-filter
+  // names (boardSetLocatedNote), is said once, last
+  const markers = [`; ${BOARD_OPEN_LEAD}`, `; ${BOARD_LOCATED_LEAD}`];
   const split = (w: string): [string, string | null] => {
-    const at = w.indexOf(marker);
-    return at < 0 ? [w, null] : [w.slice(0, at), w.slice(at)];
+    const at = markers.map((m) => w.indexOf(m)).filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), Infinity);
+    return at === Infinity ? [w, null] : [w.slice(0, at), w.slice(at)];
   };
   const note = whats.map((w) => split(w)[1]).find((n): n is string => n !== null) ?? '';
   const open = note !== '';
@@ -897,10 +972,26 @@ export function boardProjectIds(board: BoardRec): string[] {
   return distinct([...(board.projectId !== null ? [board.projectId] : []), ...(board.projectIds ?? [])]);
 }
 
-/** The board's filter, when it is in the snapshot and its where clause does not limit the projects. */
+/**
+ * The projects a board's sub-filter names in a positive project clause (`project = PAPI`, jqlProjectScope 'set'), or
+ * null when it has no sub-filter or its sub-filter does not name its projects. The board shows only what its filter and
+ * sub-filter both match, so it shows no issue from any other project.
+ */
+function subFilterProjectIds(ix: SnapshotIndex, board: BoardRec): string[] | null {
+  const sub = board.subFilterJql;
+  if (sub === null || sub.trim() === '') return null;
+  const scope = jqlProjectScope(ix, sub);
+  return scope.kind === 'set' ? scope.ids : null;
+}
+
+/**
+ * The board's filter, when it is in the snapshot, its where clause does not limit the projects, and the board's
+ * sub-filter does not name its projects either (subFilterProjectIds): only then can the board show issues from any
+ * project.
+ */
 function openFilterOf(ix: SnapshotIndex, board: BoardRec): FilterRec | null {
   const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
-  return filter !== undefined && jqlProjectScope(ix, filter.jql).kind === 'any' ? filter : null;
+  return filter !== undefined && jqlProjectScope(ix, filter.jql).kind === 'any' && subFilterProjectIds(ix, board) === null ? filter : null;
 }
 
 /**
@@ -919,7 +1010,10 @@ function openCoverIds(ix: SnapshotIndex, board: BoardRec, field: FieldRec, quick
  * The projects a board reaches for one field: its location and Jira's board project list; when its filter names no
  * project, its location and the projects that filter can return issues from (openCoverIds). The stored list is not
  * used then: for such a filter the crawl stores every project (src/crawl/boards.ts), which would undo the narrowing.
- * Without a field, boardProjectIds.
+ * Without a field, boardProjectIds. When the sub-filter names its projects (`project = PAPI`, subFilterProjectIds),
+ * its location and those projects (only those the filter names too, when it names some), with or without a field: the
+ * board shows only what its filter and sub-filter both match, and the stored list is every project when the filter
+ * names none.
  */
 export function boardReachIds(ix: SnapshotIndex, board: BoardRec, field?: FieldRec, quickFilterId: string | null = null): string[] {
   const cover = field === undefined ? null : openCoverIds(ix, board, field, quickFilterId);
@@ -928,7 +1022,19 @@ export function boardReachIds(ix: SnapshotIndex, board: BoardRec, field?: FieldR
   const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
   const quick = quickFilterId === null ? null : board.quickFilters.find((f) => f.id === quickFilterId)?.jql ?? null;
   const excluded = excludedIds(ix, [filter?.jql, board.subFilterJql, quick]);
-  const ids = cover === null ? boardProjectIds(board) : distinct([...(board.projectId !== null ? [board.projectId] : []), ...cover]);
+  const location = board.projectId !== null ? [board.projectId] : [];
+  const sub = subFilterProjectIds(ix, board);
+  let ids: string[];
+  if (sub !== null) {
+    const scope = filter === undefined ? null : jqlProjectScope(ix, filter.jql);
+    const stored = board.projectIds ?? [];
+    const shown = scope?.kind === 'any' ? sub
+      : scope?.kind === 'set' ? sub.filter((p) => scope.ids.includes(p))
+        : stored.length > 0 ? sub.filter((p) => stored.includes(p)) : sub;
+    ids = distinct([...location, ...shown]);
+  } else {
+    ids = cover === null ? boardProjectIds(board) : distinct([...location, ...cover]);
+  }
   return ids.filter((p) => !excluded.has(p));
 }
 
@@ -1000,8 +1106,25 @@ export const BOARD_OPEN_NOTE = `${BOARD_OPEN_LEAD}, so the board can show issues
  * projects where the field is available. Values stored in a project whose field scheme no longer holds the field are
  * hidden there but still match JQL [E2], and the snapshot does not record them, so the note says so.
  */
-export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[]): string =>
-  `${BOARD_OPEN_LEAD}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)`;
+export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[], lead: string = BOARD_OPEN_LEAD): string =>
+  `${lead}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)`;
+
+/**
+ * The lead of the note on a board whose filter names no project, and the projects its filter or sub-filter rules out
+ * (`project != PAPI`): "its filter does not limit the projects except to rule out PAPI", so the note never says the
+ * board can show issues from every project when it cannot (README "a row never names or counts X").
+ */
+function boardOpenLead(ix: SnapshotIndex, board: BoardRec): { lead: string; every: string; ruledOut: Set<string> } {
+  const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
+  const byFilter = excludedIds(ix, [filter?.jql]);
+  // a project only the sub-filter rules out is said to be ruled out by the sub-filter
+  const bySub = [...excludedIds(ix, [board.subFilterJql])].filter((p) => !byFilter.has(p));
+  const ruledOut = new Set([...byFilter, ...bySub]);
+  if (ruledOut.size === 0) return { lead: BOARD_OPEN_LEAD, every: 'every project', ruledOut };
+  const filterPart = byFilter.size === 0 ? BOARD_OPEN_LEAD : `${BOARD_OPEN_LEAD} except to rule out ${keyList(ix.projectKeys([...byFilter]))}`;
+  const subPart = bySub.length === 0 ? '' : `, and its sub-filter rules out ${keyList(ix.projectKeys(bySub))}`;
+  return { lead: `${filterPart}${subPart}`, every: 'every other project', ruledOut };
+}
 
 /**
  * Said after a narrowed note when the board's location is among the row's projects (boardReachIds keeps it) but not
@@ -1017,15 +1140,43 @@ const locatedNote = (ix: SnapshotIndex, board: BoardRec, ids: readonly string[],
 /** The note on a board whose filter names no project, for one field; null when its filter limits the projects. */
 function boardOpenNote(ix: SnapshotIndex, board: BoardRec, field?: FieldRec): string | null {
   if (openFilterOf(ix, board) === null) return null;
+  const { lead, every, ruledOut } = boardOpenLead(ix, board);
+  const open = `${lead}, so the board can show issues from ${every}`;
   const cover = field === undefined ? null : openCoverIds(ix, board, field);
-  if (cover === null) return BOARD_OPEN_NOTE;
-  const every = ix.snapshot.projects.every((p) => cover.includes(p.id));
-  return every ? BOARD_OPEN_NOTE : `${boardOpenNarrowNote(field!.name, ix.projectKeys(cover))}${locatedNote(ix, board, boardReachIds(ix, board, field), cover)}`;
+  if (cover === null) return open;
+  const all = ix.snapshot.projects.filter((p) => !ruledOut.has(p.id)).every((p) => cover.includes(p.id));
+  // a project the sub-filter rules out is never named as one the board can show issues from (jqlCoverIds leaves out
+  // only those the filter's own JQL rules out)
+  const shown = cover.filter((p) => !ruledOut.has(p));
+  return all ? open : `${boardOpenNarrowNote(field!.name, ix.projectKeys(shown), lead)}${locatedNote(ix, board, boardReachIds(ix, board, field), shown)}`;
+}
+
+/** How a located note opens (mergeBoardWhats says it once). */
+const BOARD_LOCATED_LEAD = 'the board is located in ';
+
+/**
+ * Said of a board whose filter or sub-filter names its projects (`project = APPS`) when the board is located in a
+ * project outside them that the row names (boardReachIds keeps the location): why the row names it. Null otherwise.
+ */
+function boardSetLocatedNote(ix: SnapshotIndex, board: BoardRec, ids: readonly string[]): string | null {
+  const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
+  const loc = board.projectId;
+  if (loc === null || !ids.includes(loc) || !ix.projectsById.has(loc)) return null;
+  const scope = filter === undefined ? null : jqlProjectScope(ix, filter.jql);
+  const byFilter = scope?.kind === 'set' ? scope.ids : null;
+  const bySub = subFilterProjectIds(ix, board);
+  const outsideFilter = byFilter !== null && !byFilter.includes(loc);
+  const outsideSub = bySub !== null && !bySub.includes(loc);
+  if (!outsideFilter && !outsideSub) return null;
+  const key = ix.projectKey(loc);
+  const many = distinct([...(outsideFilter ? byFilter! : []), ...(outsideSub ? bySub! : [])]).length > 1;
+  const who = outsideFilter && outsideSub ? 'its filter and sub-filter name' : outsideFilter ? 'its filter names' : 'its sub-filter names';
+  return `${BOARD_LOCATED_LEAD}${key}, outside the ${many ? 'projects' : 'project'} ${who}, so the row names ${key} too`;
 }
 
 export function boardSubject(ix: SnapshotIndex, board: BoardRec, what: string, evidence: string | null, field?: FieldRec): Subject {
   const ids = boardReachIds(ix, board, field);
-  const note = boardOpenNote(ix, board, field);
+  const note = boardOpenNote(ix, board, field) ?? boardSetLocatedNote(ix, board, ids);
   const reach = reachKeys(ix, ids);
   return {
     objectKind: 'board',
@@ -1051,11 +1202,15 @@ export function boardFieldUseSubject(ix: SnapshotIndex, board: BoardRec, what: s
   if (openFilterOf(ix, board) === null) return boardSubject(ix, board, what, evidence);
   // a project the app did not record: whether the field is available there is not known, so it is kept
   const held = base.filter((p) => !ix.projectsById.has(p) || isAvailable(ix.availabilityIn(field.id, p)) !== false);
-  if (held.length === base.length) return boardSubject(ix, board, what, evidence);
+  // available in none of them (no field scheme of a project it shows holds the field, or it is a team-managed project's
+  // own field): nothing narrows the projects, so the row keeps the board's own list and never says "available only in
+  // no project"
+  if (held.length === base.length || reachKeys(ix, held).keys.length === 0) return boardSubject(ix, board, what, evidence);
   const ids = distinct([...(board.projectId !== null && base.includes(board.projectId) ? [board.projectId] : []), ...held]);
   const reach = reachKeys(ix, ids);
   const heldKeys = reachKeys(ix, held).keys;
-  const note = `${BOARD_OPEN_LEAD}, so the board can show issues from every project, but ${q(field.name)} is available only in ${heldKeys.length === 0 ? 'no project' : keyList(heldKeys)}${locatedNote(ix, board, ids, held)}`;
+  const { lead, every } = boardOpenLead(ix, board);
+  const note = `${lead}, so the board can show issues from ${every}, but ${q(field.name)} is available only in ${keyList(heldKeys)}${locatedNote(ix, board, ids, held)}`;
   return {
     objectKind: 'board',
     objectId: board.id,
@@ -1120,6 +1275,43 @@ function placesText(ix: SnapshotIndex, source: JqlSource): string {
     .join(' and ');
 }
 
+/**
+ * Why a filter reaches the projects its row names (filterProjectIds). When its where clause names no project, as the
+ * board note says it for a board (boardOpenNote): its JQL can return issues from every project (every other one, when it
+ * rules some out), or, when it matches only issues with a value in the field, from where the field is available. Then,
+ * whatever its where clause, the projects the row names beyond those its JQL can return issues from: those it is shared
+ * with, the locations of the boards built on it, and those Jira lists for such a board, each said once. Null when there
+ * is nothing to say, or when its project clause cannot be resolved (`project in projectsLeadByUser()`).
+ */
+function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, ids: readonly string[]): string | null {
+  const scope = jqlProjectScope(ix, filter.jql);
+  if (scope.kind === 'unknown') return null;
+  const notes: string[] = [];
+  let cover: string[];
+  if (scope.kind === 'set') cover = scope.ids;
+  else {
+    const ruledOut = scope.excluded ?? [];
+    const lead = ruledOut.length === 0 ? 'its JQL does not limit the projects' : `its JQL does not limit the projects except to rule out ${keyList(ix.projectKeys(ruledOut))}`;
+    cover = jqlCoverIds(ix, filter.jql, field) ?? [];
+    const all = ix.snapshot.projects.filter((p) => !ruledOut.includes(p.id)).every((p) => cover.includes(p.id));
+    notes.push(all
+      ? `${lead}, so it can return issues from ${ruledOut.length === 0 ? 'every' : 'every other'} project`
+      : `${lead}, but it matches only issues with a value in ${q(field.name)}, so it can return issues from ${listKeys(ix.projectKeys(cover))}, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)`);
+  }
+  // the projects the row names beyond those: shared with, the location of a board built on it, or listed for such a board
+  const extra = ids.filter((p) => !cover.includes(p) && ix.projectsById.has(p));
+  const shared = extra.filter((p) => (filter.sharedProjectIds ?? []).includes(p));
+  const boards = ix.boardsByFilterId.get(filter.id) ?? [];
+  const located = extra.filter((p) => !shared.includes(p) && boards.some((b) => b.projectId === p));
+  const listed = extra.filter((p) => !shared.includes(p) && !located.includes(p));
+  const them = (n: number): string => (n === 1 ? 'it' : 'them');
+  const where = scope.kind === 'set' ? `, outside the ${scope.ids.length === 1 ? 'project' : 'projects'} its JQL names` : '';
+  if (shared.length > 0) notes.push(`it is shared with ${keyList(ix.projectKeys(shared))}${where}, so the row names ${them(shared.length)} too`);
+  if (located.length > 0) notes.push(`a board built on it is located in ${keyList(ix.projectKeys(located))}${where}, so the row names ${them(located.length)} too`);
+  if (listed.length > 0) notes.push(`Jira lists ${keyList(ix.projectKeys(listed))} among the projects of a board built on it, so the row names ${them(listed.length)} too`);
+  return notes.length === 0 ? null : notes.join('; ');
+}
+
 /** A filter, quick filter or sub-filter whose JQL names the field. Null when the source is not in the snapshot. */
 export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: FieldRec): Subject | null {
   const places = placesText(ix, source);
@@ -1127,13 +1319,16 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
   if (source.sourceKind === 'filter') {
     const filter = ix.filtersById.get(source.sourceId);
     if (!filter) return null;
-    const reach = reachKeys(ix, filterProjectIds(ix, filter, field));
+    const ids = filterProjectIds(ix, filter, field);
+    const reach = reachKeys(ix, ids);
+    const open = filterReachNote(ix, filter, field, ids);
+    const what = `Filter ${q(filter.name)} names ${q(field.name)} ${places}`;
     return {
       objectKind: 'filter',
       objectId: filter.id,
       objectName: filter.name,
       projectKeys: reach.keys,
-      what: withReachNote(`Filter ${q(filter.name)} names ${q(field.name)} ${places}`, reach.note),
+      what: withReachNote(open === null ? what : `${what}; ${open}`, reach.note),
       link: linkFor({ kind: 'filter', filterId: filter.id }),
       evidence: filter.jql,
     };
@@ -1151,7 +1346,7 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
       objectName: `${name} (board ${q(board.name)})`,
       // a board whose location its own JQL rules out (boardReachIds) does not fall back to its location's key
     projectKeys: ids.length > 0 || board.projectId !== null ? reach.keys : board.projectKey ? [board.projectKey] : [],
-      what: withReachNote(`Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`, reach.note),
+      what: withReachNote(withReachNote(`Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`, boardSetLocatedNote(ix, board, ids)), reach.note),
       link: linkFor({ kind: 'board', boardId: board.id }),
       evidence: quick?.jql ?? first,
     };

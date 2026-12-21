@@ -24,14 +24,40 @@ const SCHEME_LEFT_OUT_RE = /^fieldSchemes: \d+ on .*; scheme .* was not found, s
  * On a field-schemes snapshot whose schemes were all read (the fieldSchemes stage finished, left no scheme out and kept
  * all its warnings), the custom fields that no field scheme a live project uses holds (hasLiveProject, which counts a
  * project the app cannot see). Jira does not know such a field in JQL, by name or by cf[N]: strict validation answers
- * "Field 'Design' does not exist ..." [E3, E2d]. Null when that cannot be told.
+ * "Field 'Design' does not exist ..." [E3, E2d]. A team-managed project's own field, which no field scheme holds but JQL
+ * knows, is left out (listOnlyFieldIds). Null when that cannot be told.
  */
 export function fieldsUnknownToJql(ix: SnapshotIndex): Set<string> | null {
   if (ix.fieldModel !== 'fieldSchemes') return null;
   const warnings = ix.snapshot.stages.fieldSchemes?.warnings ?? [];
   if (warnings.some((w) => SCHEME_LEFT_OUT_RE.test(w)) || unseenProjectSchemeIds(warnings).maybeMore) return null;
   const held = new Set((ix.snapshot.fieldSchemes ?? []).filter((s) => hasLiveProject(ix, s)).flatMap((s) => s.fieldIds));
-  return new Set(ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id)));
+  const listOnly = listOnlyFieldIds(ix);
+  return new Set(ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id) && !listOnly.has(id)));
+}
+
+/** src/crawl/fields.ts: the warning for custom fields GET /rest/api/3/field lists but field/search does not return. */
+const LIST_ONLY_RE = /^fields: \d+ custom fields? (?:is|are) listed by GET \/rest\/api\/3\/field but not returned by field\/search/;
+
+/**
+ * The custom fields the fields stage recorded from GET /rest/api/3/field's list alone (src/crawl/fields.ts
+ * fieldFromListOnly: no searcher, lock state, screen, context or last-used facts, but clause names), when the snapshot
+ * says such fields may exist: the fields stage warned about them, or a team-managed project is recorded. A team-managed
+ * project keeps its own fields outside field schemes; GET /field lists them, while field/search, which lists the fields
+ * of company-managed projects, does not. GET /field lists only fields used in a project the app can browse (a read-only
+ * probe on the test site, 21 Dec 2026; README, filters stage), so a field it alone lists is in use somewhere, and no
+ * field scheme holding it does not make it unknown to JQL.
+ */
+function listOnlyFieldIds(ix: SnapshotIndex): Set<string> {
+  const warned = (ix.snapshot.stages.fields?.warnings ?? []).some((w) => LIST_ONLY_RE.test(w));
+  if (!warned && !ix.snapshot.projects.some((p) => p.simplified)) return new Set();
+  return new Set(ix.snapshot.fields.filter((f) => f.clauseNames.length > 0 && f.searcherKey === null && f.screensCount === null
+    && f.contextsCount === null && f.lastUsedType === null).map((f) => f.id));
+}
+
+/** Whether the field is one listOnlyFieldIds gives: recorded from GET /field's list alone, such as a team-managed project's own field. */
+export function isListOnlyField(ix: SnapshotIndex, fieldId: string): boolean {
+  return listOnlyFieldIds(ix).has(fieldId);
 }
 
 function nameIndex(ix: SnapshotIndex): JqlNameIndex {
@@ -479,6 +505,27 @@ export function whereNamesField(ix: SnapshotIndex, jql: string, field: FieldRec,
   return whereNames(ix, parse(tokens), field, seen);
 }
 
+/**
+ * Whether a JQL text's ORDER BY has a sort key that names, or may name, the field (mayNameField, as whereNamesField
+ * reads a clause head): `... ORDER BY Severity ASC, created DESC`.
+ */
+export function orderByNamesField(ix: SnapshotIndex, jql: string, field: FieldRec): boolean {
+  const tokens = tokeniseJql(jql);
+  const where = whereTokens(tokens);
+  if (where.length === tokens.length) return false;
+  // after ORDER BY: sort keys split by commas, each led by the field it sorts by
+  let atKey = true;
+  for (const t of tokens.slice(where.length + 2)) {
+    if (t.kind === 'comma') {
+      atKey = true;
+      continue;
+    }
+    if (atKey && mayNameField(ix, t, field)) return true;
+    atKey = false;
+  }
+  return false;
+}
+
 /** Whether a clause's head token names the field: cf[N], customfield_N, "cf[N]", or one of its clause names no other field shares (fieldMatch). */
 function namesField(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
   return fieldMatch(ix, head, field) !== null;
@@ -789,7 +836,8 @@ export function onlyNotEmptyClauses(ix: SnapshotIndex, jql: string, field: Field
 /**
  * The projects a JQL text can return issues from, for one field: its project clause when it has one; with none, the
  * projects where the field is available when the text (or one AND-ed to it: a board's sub-filter or quick filter) can
- * match only issues that hold a value in the field (requiresFieldValue), else every project: an `is EMPTY` clause, an
+ * match only issues that hold a value in the field (requiresFieldValue) and it is available in some project, else every
+ * project: an `is EMPTY` clause, an
  * OR with another clause, or a field named only in ORDER BY can return issues from anywhere. Null when the clause
  * limits the projects to values the snapshot cannot resolve.
  */
@@ -800,7 +848,11 @@ export function jqlCoverIds(ix: SnapshotIndex, jql: string, field: FieldRec, and
   const narrows = [jql, ...andJql].some((text) => text !== null && text.trim() !== '' && requiresFieldValue(ix, text, field));
   // a negated project clause (`project not in (X)`) rules X out: the text returns no issue from there
   const excluded = new Set(scope.excluded ?? []);
-  return (narrows ? ix.fieldProjectIds(field.id) : ix.snapshot.projects.map((p) => p.id)).filter((id) => !excluded.has(id));
+  // where the field is available names no project (no field scheme of a project the app can see holds it, or it is a
+  // team-managed project's own field, which no field scheme holds): that bounds nothing, since search still returned the
+  // values of a field in no field scheme [E3] and a team-managed project's field lives in a project no scheme lists
+  const available = narrows ? ix.fieldProjectIds(field.id) : [];
+  return (available.length > 0 ? available : ix.snapshot.projects.map((p) => p.id)).filter((id) => !excluded.has(id));
 }
 
 /** The intersection of several covers (each an upper bound; null = unknown, which bounds nothing). Null when all are unknown. */

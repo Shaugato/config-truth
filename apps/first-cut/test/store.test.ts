@@ -4,7 +4,7 @@ import { memoryKvs } from '../src/store/kvs';
 import type { AutomationRef, CrawlStatus } from '../src/model/types';
 import { fieldModelOf } from '../src/impact/field-model';
 import type { KvsLike } from '../src/store/kvs';
-import { CHUNK_BYTES, SnapshotStore, autoIdsKey, autoKey, chunkRecords, recordBytes, runStatusKey, snapChunkKey } from '../src/store/snapshot-store';
+import { CHUNK_BYTES, SnapshotStore, autoIdsKey, autoKey, chunkRecords, recordBytes, runIndexKey, runStatusKey, snapChunkKey } from '../src/store/snapshot-store';
 
 describe('chunkRecords', () => {
   it('keeps every chunk under the byte limit and preserves order', () => {
@@ -232,7 +232,9 @@ describe('SnapshotStore', () => {
     await kvs.set('ct:snap:keep:projects:meta', { chunks: 0, count: 0 });
 
     expect(await store.deleteRun('old')).toBe(chunks + 1 + 1);
-    expect(deleted).toHaveLength(chunks + 2);
+    // the run's chunks and metas, then its run index entry, last
+    expect(deleted).toHaveLength(chunks + 3);
+    expect(deleted.at(-1)).toBe(runIndexKey('old'));
     expect([...kvs.map.keys()].filter((k) => k.startsWith('ct:snap:old:'))).toEqual(['ct:snap:old:fields:7']);
     expect(kvs.map.has('ct:snap:keep:projects:meta')).toBe(true);
     // the listing has caught up: the sweep finds the orphan

@@ -5,7 +5,7 @@ import { isAvailable, type Requirement, type ScreenChain, type SnapshotIndex } f
 import {
   automationRuleSubject, automationRules, boardSubject, chainText, configItemSubject, isEditOrCreateAction, jqlSources, jqlSourceSubject,
   orList, projectSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, unsureSchemeWords, workTypeWords, verdict, workflowProjectIds,
-  ifWorkflowUsed, ruleHitOf, usageUnreadWords, workflowUsageUnreadWhy, hiddenLabels, ifHiddenLive, workflowHiddenProjects,
+  ifWorkflowUsed, ruleHitOf, usageUnreadWords, workflowUsageUnreadWhy, hiddenLabels, ifHiddenLive, workflowHiddenProjects, transitionScreenEvidence, transitionObjectName, transitionTail,
 } from './dependents';
 import { hiddenMayHaveField } from './change-delete';
 import { linkFor } from './links';
@@ -216,14 +216,10 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     return items;
   }
   // the transitions that show this screen (each workflow record lists them; null for a snapshot stored before): the
-  // screen row names the live projects of their workflows too, and each transition gets a row below
+  // screen row names the live projects of their workflows too (screenSubject, as every change kind's screen row does),
+  // and each transition gets a row below
   const showing = transitionsShowingScreen(ix.snapshot.workflows, screenId);
-  const viaWorkflows = (showing ?? []).flatMap((t) => workflowProjectIds(ix, t.workflowId));
-  const screenKeys = [...new Set([...screen.projectKeys, ...ix.projectKeys(viaWorkflows)])];
-  const shownBy = (showing ?? []).map((t) => `transition ${q(t.transitionName)} of workflow ${q(t.workflowName)} shows it`);
-  items.push(verdict('screens', 'COSMETIC', 'F-32',
-    { ...screen, projectKeys: screenKeys, evidence: shownBy.length === 0 ? screen.evidence : `${screen.evidence}; ${shownBy.join('; ')}` },
-    'The field leaves the screen', 'The field leaves the screen'));
+  items.push(verdict('screens', 'COSMETIC', 'F-32', screen, 'The field leaves the screen', 'The field leaves the screen'));
 
   const chains = ix.screenChains(screenId);
   const editProjects = new Set<string>();
@@ -533,12 +529,12 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     const t = q(T);
     const W = q(tr.workflowName);
     const F = q(field.name);
-    const to = tr.toStatusName ? ` (to ${q(tr.toStatusName)})` : '';
+    const to = transitionTail(ix, tr.workflowId, tr.transitionId, T, tr.toStatusName);
     const base = {
-      objectKind: 'transition' as const, objectId: key, objectName: `${T} (${tr.workflowName})`,
+      objectKind: 'transition' as const, objectId: key, objectName: transitionObjectName(ix, tr.workflowId, tr.transitionId, T, tr.workflowName),
       what: `Transition ${t}${to} in workflow ${W} shows screen ${q(screen.objectName)}`,
       link: linkFor({ kind: 'workflow', workflowName: tr.workflowName, transitionId: tr.transitionId }),
-      evidence: `transitionScreenId=${screenId} (read from the workflow's transitions)`,
+      evidence: transitionScreenEvidence(ix, tr.workflowId, T, screenId, true, tr.transitionId),
     };
     const summaries = [...named(field.name, (f) => `${T} no longer shows ${f} on its screen`), `${T} no longer shows the field on its screen`,
       'The transition no longer shows the field on its screen'];

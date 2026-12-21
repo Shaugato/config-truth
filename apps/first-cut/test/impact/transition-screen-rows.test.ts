@@ -44,7 +44,7 @@ describe('make required: a transition whose screen holds the field and carries n
     const t = transition(r, '51')!;
     expect(t).toMatchObject({ area: 'workflows', effect: 'MAY_CHANGE', rule: 'F-26', projectKeys: ['ITS'] });
     expect(t.consequence).toContain('Transition "Triage" in ITS shows screen');
-    expect(t.evidence).toBe(`transitionScreenId=${QSCREEN.incident} (read from the workflow's transitions)`);
+    expect(t.evidence).toBe(`transition "Triage" shows screen "Quillbrook incident screen" (${QSCREEN.incident}), read from the workflow's transitions; workflow scheme "Quillbrook incident workflow scheme"`);
     expect(summaryFits(t.summary)).toBe(true);
     // Start work has no rule on Affected service either: it gets the same row
     expect(transition(r, '21')).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-26', projectKeys: ['ITS'] });

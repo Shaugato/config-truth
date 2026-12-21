@@ -317,6 +317,17 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   const projectKey = (projectId: string): string => projectsById.get(projectId)?.key ?? unseenKeys.get(projectId) ?? projectId;
   const configProjectIds = (configId: string): string[] => distinct((configSchemesByConfigId.get(configId) ?? []).flatMap((s) => s.projectIds));
   const schemeItem = (schemeId: string, fieldId: string): FieldSchemeItem | null => schemeItems.get(`${schemeId}|${fieldId}`) ?? null;
+  // whether a scheme holds a field, by a Set of its field ids built once per scheme: a scheme can hold every field on the
+  // site, and fieldSummaries asks this for every field in every project of every scheme holding it
+  const schemeFieldSets = new WeakMap<FieldSchemeRec, Set<string>>();
+  const schemeHolds = (scheme: FieldSchemeRec, fieldId: string): boolean => {
+    let set = schemeFieldSets.get(scheme);
+    if (!set) {
+      set = new Set(scheme.fieldIds);
+      schemeFieldSets.set(scheme, set);
+    }
+    return set.has(fieldId);
+  };
   const projectWorkTypes = (projectId: string): string[] | null => projectWorkTypesById.get(projectId) ?? null;
 
   const contextProjectIds = (fieldId: string): string[] => {
@@ -327,7 +338,7 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
 
   /** The work types a scheme gives the field in the project ('all', some, or [] when it does not hold the field). */
   const workTypesBy = (scheme: FieldSchemeRec | undefined, fieldId: string, projectId: string): string[] | 'all' => {
-    if (!scheme || !scheme.fieldIds.includes(fieldId)) return [];
+    if (!scheme || !schemeHolds(scheme, fieldId)) return [];
     const item = schemeItem(scheme.id, fieldId);
     if (!item || item.workTypeIds.length === 0) return 'all';
     const offered = projectWorkTypes(projectId);
@@ -383,11 +394,14 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     return types !== 'all' && types.length === 0 && !contextsReadFor(fieldId) ? 'unknown' : types;
   };
 
+  // the live project ids, and the company-managed ones on no recorded field scheme: the same for every field
+  let liveProjectIds: Set<string> | null = null;
+  let unschemedProjectIds: string[] | null = null;
   const fieldProjectIds = (fieldId: string): string[] => {
     if (fieldModel !== 'fieldSchemes') return contextProjectIds(fieldId);
     // the projects of the schemes that hold it; a project offering none of the work types the field is restricted to has
     // it nowhere; a company-managed project on no recorded scheme may have it (the crawl could not tell)
-    const live = new Set(snapshot.projects.map((p) => p.id));
+    const live = (liveProjectIds ??= new Set(snapshot.projects.map((p) => p.id)));
     const held = distinct((schemesByField.get(fieldId) ?? []).flatMap((s) => s.projectIds))
       .filter((id) => live.has(id))
       .filter((id) => {
@@ -395,12 +409,12 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
         const types = availabilityIn(fieldId, id);
         return types === 'unknown' || types === 'all' || types.length > 0;
       });
-    return distinct([...held, ...snapshot.projects.map((p) => p.id).filter(noSchemeRecorded)]);
+    return distinct([...held, ...(unschemedProjectIds ??= snapshot.projects.map((p) => p.id).filter(noSchemeRecorded))]);
   };
 
   /** Where the scheme makes the field required in the project, honouring the work types it gives the field there. */
   const requirementUnder = (scheme: FieldSchemeRec, fieldId: string, projectId: string): Requirement | null => {
-    if (!scheme.fieldIds.includes(fieldId)) return null;
+    if (!schemeHolds(scheme, fieldId)) return null;
     const item = schemeItem(scheme.id, fieldId);
     if (!item) return null;
     const source = `field scheme "${scheme.name}"`;

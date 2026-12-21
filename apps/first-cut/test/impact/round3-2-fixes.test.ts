@@ -187,7 +187,8 @@ describe('9. removeFromFieldScheme NONE row for 10053 is keyed to the project it
     const row = items(r, 'jql').find((i) => i.objectId === QFILTER.byImpact);
     expect(row).toMatchObject({ effect: 'NONE', rule: 'F-29' });
     expect(row?.projectKeys).toContain('ITS');
-    expect(row?.consequence).toBe('The JQL stays valid and still matches any values stored in ITS, although the field is hidden there');
+    // its ORDER BY sorts by Severity too: E2 counted issues, not their order
+    expect(row?.consequence).toBe('The JQL stays valid and still matches any values stored in ITS, although the field is hidden there; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested');
   });
 });
 

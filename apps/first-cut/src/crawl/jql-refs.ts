@@ -528,7 +528,24 @@ export type JqlToken = Token;
  * `cf[10114] is not EMPTY AND Severity = "S1 Critical"` and reports both clauses. Otherwise the first spelling is kept.
  */
 export function findJqlFieldRefs(jql: string, fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlRefFound[] {
-  const idx = indexNames(fields, systemFields);
+  return findJqlFieldRefsWith(jql, jqlRefIndex(fields, systemFields));
+}
+
+/**
+ * The field-name index findJqlFieldRefsWith reads, built from the fields once (see indexNames). Building it costs time in
+ * proportion to the number of fields (a set per custom field, plus a displayNameClauses pass), so a caller that reads
+ * many JQL texts against the same fields (every saved filter, every quick filter of every board) builds it once and
+ * passes it to each call; the cost of one call is then that of tokenising its own JQL. The index is read-only.
+ */
+export type JqlRefIndex = Readonly<NameIndex>;
+
+/** Builds the index of findJqlFieldRefsWith from the custom fields and the system fields. */
+export function jqlRefIndex(fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlRefIndex {
+  return indexNames(fields, systemFields);
+}
+
+/** findJqlFieldRefs with an index built once by jqlRefIndex: the same rows for the same fields. */
+export function findJqlFieldRefsWith(jql: string, idx: JqlRefIndex): JqlRefFound[] {
   const found: JqlRefFound[] = [];
   const at = new Map<string, number>();
   walkFieldPositions(tokeniseJql(jql), (tok, _i, place) => {
@@ -651,11 +668,10 @@ function splitTop(tokens: readonly Token[], a: number, b: number, at: (t: Token 
   return parts;
 }
 
-/** The literal values of a positive `<clause> = X` or `<clause> in (X, Y)` over tokens[a, b), with its lower-cased name; else null. */
-function positiveClause(tokens: readonly Token[], a: number, b: number): { name: string; values: string[] } | null {
+/** The literal values of a positive `<clause> = X` or `<clause> in (X, Y)` over tokens[a, b), with its head token; else null. */
+function positiveClause(tokens: readonly Token[], a: number, b: number): { head: Token; values: string[] } | null {
   const head = tokens[a];
-  const text = head?.kind === 'string' || head?.kind === 'word' ? head.value : null;
-  if (text === null) return null;
+  if (head === undefined || (head.kind !== 'string' && head.kind !== 'word')) return null;
   const op = tokens[a + 1];
   const values: string[] = [];
   if (op?.kind === 'op' && op.raw === '=' && b === a + 3) {
@@ -671,7 +687,49 @@ function positiveClause(tokens: readonly Token[], a: number, b: number): { name:
       values.push(v);
     }
   } else return null;
-  return values.length > 0 ? { name: written(text), values } : null;
+  return values.length > 0 ? { head, values } : null;
+}
+
+/**
+ * How jqlProjectSet reads a clause head. `project`: the lower-cased names Jira reads as the system project clause,
+ * `project` and the system project field's clause names from GET /rest/api/3/field (["project","spaceJira"] on the
+ * test site: strict jql/parse accepts `spaceJira in (APPS, ITS)` and it counts the same issues as `project in (APPS,
+ * ITS)`, read-only probe, 21 Dec 2026). `isCustomName`: whether a custom field answers to this lower-cased whole name
+ * in JQL, so a bracketed `name[key]` that is a custom field's own clause name is not read as `name`.
+ */
+export interface JqlClauseHeads {
+  project: ReadonlySet<string>;
+  isCustomName: (name: string) => boolean;
+}
+
+/** Only the literal `project` clause, and no custom field names: what jqlProjectSet uses when given no heads. */
+export const PLAIN_CLAUSE_HEADS: JqlClauseHeads = { project: new Set(['project']), isCustomName: () => false };
+
+/**
+ * The clause heads of a site, read as the impact engine reads them (src/impact/jql-scope.ts jqlProjectScope and
+ * headIs): `project` plus the system field `project`'s clause names; a custom field's clause names, or its display
+ * name when the crawl matches it by display name (displayNameClauses).
+ */
+export function jqlClauseHeadsOf(fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlClauseHeads {
+  const project = new Set<string>(['project']);
+  for (const s of systemFields) if (s.id === 'project') for (const n of s.clauseNames) if (norm(n) !== '') project.add(norm(n));
+  const custom = new Set<string>();
+  for (const f of fields) for (const n of f.clauseNames) if (norm(n) !== '') custom.add(norm(n));
+  for (const key of displayNameClauses(fields, systemFields).values()) custom.add(key);
+  return { project, isCustomName: (name) => custom.has(name.trim()) };
+}
+
+/**
+ * Whether a clause head resolves to one of `names` (lower-cased): by its whole name, or, for a bracketed `name[key]`
+ * whose whole name no custom field answers to, by the name alone (jqlClauseNames: Jira ignores the key, so
+ * `project[x] = APPS` counts the issues of `project = APPS` and `filter[x] = 10052` those of `filter = 10052`, read-only
+ * probe on the test site, 21 Dec 2026).
+ */
+function headIsOneOf(head: Token, names: ReadonlySet<string>, heads: JqlClauseHeads): boolean {
+  const [whole, base] = jqlClauseNames(head);
+  if (whole === undefined) return false;
+  if (names.has(whole)) return true;
+  return base !== undefined && !heads.isCustomName(whole) && names.has(base);
 }
 
 /** The stored filters a saved-filter clause value names (by id, or by name in any letter case; a shared name names each). */
@@ -679,29 +737,33 @@ export type IncludedFilters = (value: string) => readonly { id: string; jql: str
 
 interface ProjectSetCtx {
   resolve: (value: string) => string | null;
+  heads: JqlClauseHeads;
   included: IncludedFilters | null;
   /** the filters already being followed (a loop guard) */
   seen: ReadonlySet<string>;
 }
 
 /**
- * `project = X` / `project in (X, Y)` with literal values: the ids `resolve` gives for them. A positive saved-filter
- * clause (`filter = 10052`, `filter in (...)`) runs the named filters' queries [P2], so it limits the projects as their
- * where clauses do: the union over the named filters, when every one of them limits them. A value naming no stored
- * filter, or a filter already being followed (a loop), limits nothing. Anything else: null.
+ * `project = X` / `project in (X, Y)` with literal values (any project clause name, `spaceJira = X`, `project[x] = X`:
+ * ctx.heads): the ids `resolve` gives for them. A positive saved-filter clause (`filter = 10052`, `filter in (...)`,
+ * `filter[x] = 10052`) runs the named filters' queries [P2], so it limits the projects as their where clauses do: the
+ * union over the named filters, when every one of them limits them. A value naming no stored filter, or a filter
+ * already being followed (a loop), limits nothing. Anything else: null.
  */
 function clauseProjectIds(tokens: readonly Token[], a: number, b: number, ctx: ProjectSetCtx): Set<string> | null {
   const clause = positiveClause(tokens, a, b);
   if (clause === null) return null;
   const ids = new Set<string>();
-  if (clause.name === 'project') {
+  // the saved-filter clause first, as the engine's clauseScope reads it
+  const isFilter = headIsOneOf(clause.head, FILTER_CLAUSES, ctx.heads);
+  if (!isFilter && headIsOneOf(clause.head, ctx.heads.project, ctx.heads)) {
     for (const v of clause.values) {
       const id = ctx.resolve(v);
       if (id !== null) ids.add(id);
     }
     return ids;
   }
-  if (!FILTER_CLAUSES.has(clause.name) || ctx.included === null) return null;
+  if (!isFilter || ctx.included === null) return null;
   for (const v of clause.values) {
     const named = ctx.included(v);
     if (named.length === 0 || named.some((f) => ctx.seen.has(f.id))) return null;
@@ -770,9 +832,17 @@ function projectSetOf(jql: string, ctx: ProjectSetCtx): Set<string> | null {
  * With `included`, an AND-ed positive saved-filter clause (`filter = 10052 AND assignee is EMPTY`) limits the projects
  * as the named filters' where clauses do, followed through further saved-filter clauses with a loop guard: the same
  * rule as the impact engine's jqlProjectScope (src/impact/jql-scope.ts), so the boards stage and the engine agree on
- * which boards are limited. Without it, a saved-filter clause limits nothing.
+ * which boards are limited. Without it, a saved-filter clause limits nothing. `heads` says which clause heads are the
+ * project clause (`spaceJira` too, where the system project field lists it) and which bracketed names are custom
+ * fields' own (jqlClauseHeadsOf, as the engine's headIs reads them); without it only `project` and a bracketed
+ * `project[x]` / `filter[x]` are read as those clauses.
  */
-export function jqlProjectSet(jql: string, resolve: (value: string) => string | null, included?: IncludedFilters): string[] | null {
-  const set = projectSetOf(jql, { resolve, included: included ?? null, seen: new Set() });
+export function jqlProjectSet(
+  jql: string,
+  resolve: (value: string) => string | null,
+  included?: IncludedFilters,
+  heads: JqlClauseHeads = PLAIN_CLAUSE_HEADS,
+): string[] | null {
+  const set = projectSetOf(jql, { resolve, heads, included: included ?? null, seen: new Set() });
   return set === null ? null : [...set];
 }

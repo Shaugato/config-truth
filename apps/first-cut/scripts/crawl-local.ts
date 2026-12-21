@@ -390,6 +390,34 @@ export function valuesLine(v: { count: number | null; jql: string; note: string 
   return `Values: ${v.count ?? 'unknown'} (\`${v.jql}\`${said}).`;
 }
 
+/**
+ * fields.list answers one page at a time (Forge refuses an invoke answer over 5 MB): ask for every page and join them,
+ * as the page's wholeFieldsList does. The runner is the only writer of its store, so every page has the same asOf; a
+ * page that changes it, or a next offset that does not move forward, is an error.
+ */
+export async function wholeFieldList(methods: Pick<ResolverMethods, 'fields.list'>): ReturnType<ResolverMethods['fields.list']> {
+  const first = await methods['fields.list']({});
+  if (!first.ok) return first;
+  const { asOf } = first.value;
+  const fields = [...first.value.fields];
+  const idleSchemeUse = { ...(first.value.idleSchemeUse ?? {}) };
+  const usedToo = { ...(first.value.unseenSchemeUseOfUsedFields ?? {}) };
+  let offset = 0;
+  let next = first.value.nextOffset;
+  while (next !== undefined) {
+    if (!Number.isSafeInteger(next) || next <= offset) return { ok: false, error: { code: 'BAD_ANSWER', message: `fields.list gave next offset ${String(next)} after ${offset}` } };
+    offset = next;
+    const page = await methods['fields.list']({ offset });
+    if (!page.ok) return page;
+    if (page.value.asOf !== asOf) return { ok: false, error: { code: 'SNAPSHOT_CHANGED', message: 'the snapshot changed between fields.list pages' } };
+    fields.push(...page.value.fields);
+    Object.assign(idleSchemeUse, page.value.idleSchemeUse ?? {});
+    Object.assign(usedToo, page.value.unseenSchemeUseOfUsedFields ?? {});
+    next = page.value.nextOffset;
+  }
+  return { ok: true, value: { asOf, fields, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, total: fields.length } };
+}
+
 export interface WrittenOutputs {
   outDir: string;
   files: string[];
@@ -458,7 +486,7 @@ export async function writeOutputs(r: LocalCrawlResult, outDir: string, opts: { 
   const coverage = await r.methods['snapshot.coverage']({});
   const siteInfo = await r.methods['site.info']({});
   out('coverage.json', { ...runner, siteInfo: valueOr(siteInfo), ...(coverage.ok ? coverage.value : { error: coverage.error }) });
-  const list = await r.methods['fields.list']({});
+  const list = await wholeFieldList(r.methods);
   out('fields.json', valueOr(list));
   const summaries = new Map<string, FieldSummary>(list.ok ? list.value.fields.map((f) => [f.field.id, f]) : []);
 

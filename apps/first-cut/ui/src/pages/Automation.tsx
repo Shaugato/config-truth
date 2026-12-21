@@ -14,6 +14,8 @@
 // The parser matches a reference, by name or by id, only against the snapshot's fields (fields.list), so the file's JSON
 // is kept and parsed again whenever the field list arrives, and Import is offered only once the field list has answered:
 // an import parsed against no field would store the rules with no reference and the reports would call automation covered.
+// The field list is asked for only once a file is chosen: on a large site it takes several fields.list calls, each
+// reading every array of the list from storage, and opening the page to read the current import needs none of them.
 //
 // The chosen file and the import's progress are an AutomationSession, which the App holds (useAutomationSession) and
 // passes in: a nav click remounts this page, and an import running part by part must keep its progress, keep the file
@@ -107,12 +109,14 @@ export function AutomationPage({ transport, session, storageRetryMs = STORAGE_RE
   const own = useAutomationSession();
   const { chosen, setChosen, reading, setReading, importState, setImportState, inputKey, bumpInputKey, storedEpoch, bumpStored } = session ?? own;
   const coverage = useAnswer(transport, 'snapshot.coverage', {}, `coverage:${storedEpoch}`);
-  const list = useAnswer(transport, 'fields.list', {}, 'fields');
+  /** a file is chosen or being read: only then are the field names needed */
+  const wantList = chosen !== null || reading;
+  const list = useAnswer(transport, 'fields.list', {}, 'fields', wantList);
   const importing = importState.phase === 'running';
   const clearAction = useAction(transport, 'automation.clear');
 
   const fieldIndex: FieldNameIndex[] = useMemo(() => (list.load.value?.fields ?? []).map((f) => ({ id: f.field.id, name: f.field.name, clauseNames: f.field.clauseNames })), [list.load.value]);
-  const fieldsReady = list.load.state === 'ok';
+  const fieldsReady = wantList && list.load.state === 'ok';
   // parsed again when the field list arrives or changes, so a file chosen early is matched against the real fields
   const parsed: Parsed | null = useMemo(() => {
     if (!chosen) return null;
@@ -239,8 +243,8 @@ export function AutomationPage({ transport, session, storageRetryMs = STORAGE_RE
           <li>Choose the file below. The parser finds every rule component that names a custom field, by name or by id.</li>
           <li>Review the summary, then Import. Reports then list the rules that refer to a field.</li>
         </ol>
-        {!fieldsReady && list.load.state !== 'error' ? <Loading what="field names for matching" /> : null}
-        {list.load.state === 'error' ? (
+        {wantList && !fieldsReady && list.load.state !== 'error' ? <Loading what="field names for matching" /> : null}
+        {wantList && list.load.state === 'error' ? (
           <Notice kind="warning">
             {list.load.error.code === 'NO_SNAPSHOT'
               ? 'No crawl has completed yet, so no field is known: references, by name or by id, cannot be matched until a crawl completes. Import is turned off until then.'

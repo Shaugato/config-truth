@@ -8,19 +8,22 @@
 //     `mergeAutomationImport`), so the fixture transport refuses and answers exactly as the resolver does;
 //   - `importAutomationPart`: automation.import, with a file sent in parts staged and stored once at its last part;
 //   - `readLiveFieldDescription`: the field's description, read from Jira for field.options and never stored;
-//   - `workTypesByScheme`, `workTypeRequiredByScheme`, `liveProjectCount`, `liveProjectKeys` and `idleSchemes`, the additions to the field.options answer (see FieldOptionsAnswer);
-//   - `idleSchemeUseByField`, the fields.list answer's idleSchemeUse;
+//   - `workTypesByScheme`, `workTypeRequiredByScheme`, `liveProjectCount`, `liveProjectKeys`, `idleSchemes` and `summary`,
+//     the additions to the field.options answer (see FieldOptionsAnswer, built by fieldOptionsAnswerOf);
+//   - `jiraQuotaResetOf` and the notes built from it: Jira's hourly app quota, which a retry in a moment cannot get past;
+//   - `idleSchemeUseMaps` (`idleSchemeUseByField`, `unseenSchemeUseOfUsedFields`), the fields.list answer's idle-scheme maps;
+//   - `fieldsListOffsetOf` / `fieldsListPage`: the fields.list answer, one page at a time under Forge's 5 MB invoke answer limit;
 //   - `packImpactReport` / `unpackImpactReport`: the field.impact answer kept under Forge's 5 MB invoke answer limit;
 //   - `parseValueCountPayload` and `emptyValuesJql`: field.valueCount's optional `requiredIn` scope, which counts the
 //     issues without a value for "Make required in field scheme" with the engine's own JQL.
-import type { AnswerOf, FieldOptions, IdleSchemeUse, ImportPart } from './api';
+import type { AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse, ImportPart } from './api';
 import { unseenProjectsByScheme } from './crawl/field-schemes';
-import { impactOf } from './impact/engine';
+import { fieldOptions, fieldSummaries, impactOf } from './impact/engine';
 import { defaultSchemeItem, intersectWorkTypes, requiredForWorkType } from './impact/index';
 import { notCovered } from './impact/text';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from './impact/field-model';
 import type { ChangeSpec, Effect, ImpactGroup, ImpactItem, ImpactReport } from './impact/types';
-import type { JiraFetch } from './jira/fetch';
+import type { JiraFetch, JiraResponse } from './jira/fetch';
 import type { AutomationImport, AutomationRef, FieldSchemeItem, Snapshot, StageMeta } from './model/types';
 import { STAGES } from './model/types';
 import type { KvsLike } from './store/kvs';
@@ -105,6 +108,56 @@ export const FORBIDDEN = 'FORBIDDEN';
 /** Jira did not answer the permission check (rate limit, outage), so the caller's admin right is not known. */
 export const ADMIN_CHECK_FAILED = 'ADMIN_CHECK_FAILED';
 
+// ---------- Jira's long waits: the hourly app quota ----------
+
+/**
+ * How Jira's REST rate limiting names its hourly app quota in the RateLimit-Reason header of a 429
+ * (jira-quota-global-based, jira-quota-tenant-based; developer.atlassian.com/cloud/jira/platform/rate-limiting). Once
+ * the quota is spent, Jira refuses the app's calls until the next full UTC hour, so a retry in a moment cannot help.
+ */
+export const JIRA_QUOTA_REASON_PREFIX = 'jira-quota';
+
+/** A 429 whose Retry-After asks for more seconds than this is a long wait, not one a retry in a moment gets past. */
+export const LONG_RETRY_AFTER_S = 60;
+
+/** A long wait Jira asked for: until when, and whether it is the hourly app quota. */
+export interface JiraLongWait {
+  until: Date;
+  quota: boolean;
+}
+
+/**
+ * The long wait a Jira answer asks for, or null: null for anything but a 429, and for a 429 that is neither the hourly
+ * app quota (RateLimit-Reason starting with JIRA_QUOTA_REASON_PREFIX) nor a Retry-After over LONG_RETRY_AFTER_S (a burst
+ * limit, which a retry in a moment gets past). `until` is now plus Retry-After, rounded up to the minute; a quota 429
+ * without a usable Retry-After waits until the next full UTC hour, when Jira resets the quota.
+ */
+export function jiraLongWaitOf(res: Pick<JiraResponse, 'status' | 'headers'>, now: Date): JiraLongWait | null {
+  if (res.status !== 429) return null;
+  const reason = (res.headers.get('ratelimit-reason') ?? '').trim().toLowerCase();
+  const quota = reason.startsWith(JIRA_QUOTA_REASON_PREFIX);
+  const raw = (res.headers.get('retry-after') ?? '').trim();
+  const seconds = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  const hasSeconds = Number.isSafeInteger(seconds) && seconds > 0;
+  if (!quota && !(hasSeconds && seconds > LONG_RETRY_AFTER_S)) return null;
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const until = hasSeconds ? Math.ceil((now.getTime() + seconds * 1000) / MINUTE) * MINUTE : Math.floor(now.getTime() / HOUR) * HOUR + HOUR;
+  return { until: new Date(until), quota };
+}
+
+/** A long wait's time as the page says it: HH:MM UTC (with the date when it is not today's, in UTC). */
+export function longWaitTime(wait: JiraLongWait, now: Date): string {
+  const iso = wait.until.toISOString();
+  const hm = `${iso.slice(11, 16)} UTC`;
+  return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${hm} on ${iso.slice(0, 10)}`;
+}
+
+/** What a long wait is, in words: the hourly app quota, or a wait Jira asked for. */
+function longWaitCause(wait: JiraLongWait): string {
+  return wait.quota ? 'Jira’s hourly limit on this app’s calls is used up' : 'Jira asked the app to wait before calling again';
+}
+
 /**
  * Whether the account holds Jira's global ADMINISTER permission ("Administer Jira", the permission that shows a
  * jira:adminPage). True or false from Jira's answer; throws AnswerError(ADMIN_CHECK_FAILED) when Jira does not answer it.
@@ -119,7 +172,7 @@ export type AdminCheck = (accountId: string) => Promise<boolean>;
  * with no accountId Jira answers for the caller itself (the app user, an admin), so a request without an account id is
  * never sent: the resolver refuses it before asking. 200 decides; 404 is false; any other answer throws.
  */
-export function jiraAdminCheck(jiraFetch: JiraFetch): AdminCheck {
+export function jiraAdminCheck(jiraFetch: JiraFetch, now: () => Date = () => new Date()): AdminCheck {
   return async (accountId) => {
     if (accountId.trim() === '') return false;
     const res = await jiraFetch('/rest/api/3/permissions/check', {
@@ -128,6 +181,12 @@ export function jiraAdminCheck(jiraFetch: JiraFetch): AdminCheck {
       body: JSON.stringify({ accountId, globalPermissions: ['ADMINISTER'] }),
     });
     if (res.status === 404) return false;
+    // the hourly app quota (or another long wait): "in a moment" would be wrong, so the message names the time
+    const at = now();
+    const wait = jiraLongWaitOf(res, at);
+    if (wait !== null) {
+      throw new AnswerError(ADMIN_CHECK_FAILED, `Config Truth could not check that you are a Jira admin: ${longWaitCause(wait)}. Try again after ${longWaitTime(wait, at)}.`);
+    }
     if (res.status !== 200) {
       throw new AnswerError(ADMIN_CHECK_FAILED, `Config Truth could not check that you are a Jira admin: Jira answered ${res.status} to the permission check. Try again in a moment.`);
     }
@@ -782,6 +841,12 @@ export type FieldOptionsAnswer = FieldOptions & {
    * Empty when no field id was given, or on a site that does not use field schemes.
    */
   idleSchemes: IdleFieldScheme[];
+  /**
+   * the field's own row of the field list (src/impact/engine.ts fieldSummaries over the same snapshot): its lock state,
+   * type, reach and dependent counts. The Field page reads it here instead of asking for the whole field list, which on
+   * a large site takes several fields.list calls, each reading every array of the list again.
+   */
+  summary?: FieldSummary;
 };
 
 export function workTypesByScheme(snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'>): Record<string, string[]> {
@@ -831,6 +896,18 @@ export function withWorkTypesByScheme(
     unreachedConfigIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? null : unreachedConfigIds(snapshot, fieldId),
     idleSchemes: fieldId === undefined || options.fieldModel !== 'fieldSchemes' ? [] : idleFieldSchemes(snapshot, fieldId),
   };
+}
+
+/**
+ * The field.options answer for one field, as the resolver and the fixture transport send it: FieldOptions with the
+ * additions of FieldOptionsAnswer and the field's own FieldSummary. Throws Error('FIELD_NOT_FOUND') when the snapshot
+ * lacks the field. The summary is computed over every field (a JQL name can be shared by several fields, so a field's
+ * counts depend on the others), then the one asked for is kept.
+ */
+export function fieldOptionsAnswerOf(snapshot: Snapshot, fieldId: string): FieldOptionsAnswer {
+  const answer = withWorkTypesByScheme(snapshot, fieldOptions(snapshot, fieldId), fieldId);
+  const summary = fieldSummaries(snapshot).find((f) => f.field.id === fieldId);
+  return summary === undefined ? answer : { ...answer, summary };
 }
 
 /** FieldOptionsAnswer.hasGlobalContext: a global context the snapshot holds is true; false only when every context is held. */
@@ -947,8 +1024,11 @@ export const VALUE_COUNT_RETRY = 'Try again in a moment.';
  * The note of a field.valueCount answer with no count because Jira answered `status` (not 2xx) to one of its two calls:
  * the strict JQL check (`check`) or the count (`count`). A rate limit (429) or a server error (5xx) can pass, so those
  * notes end with VALUE_COUNT_RETRY; a refusal (400, 401, 403, 404) gives the same answer when asked again, so they do not.
+ * Nor does a 429 with a long wait (`longWait`, from jiraLongWaitOf: the hourly app quota): its note names the time instead.
  */
-export function valueCountStatusNote(step: 'check' | 'count', status: number): string {
+export function valueCountStatusNote(step: 'check' | 'count', status: number, longWait: { wait: JiraLongWait; now: Date } | null = null): string {
+  // the hourly app quota (or another long wait): no Try again, since a second ask before that time gets the same 429
+  if (status === 429 && longWait !== null) return `${longWaitCause(longWait.wait)}, so no count is shown. Try again after ${longWaitTime(longWait.wait, longWait.now)}.`;
   if (status === 429) return `Jira rate-limited the ${step === 'check' ? 'JQL check' : 'count'} (429). ${VALUE_COUNT_RETRY}`;
   if (step === 'count' && status === 400) return 'Jira rejected the JQL (400); the field may not be searchable.';
   const base = step === 'check' ? `Jira answered ${status} to the JQL check, so no count is shown.` : `Jira answered ${status} to the count request.`;
@@ -1269,7 +1349,24 @@ export function idleFieldSchemes(snapshot: Pick<Snapshot, 'stages' | 'fieldSchem
  * use among them. Empty on a snapshot that is not from a field-schemes site, or that has no project list.
  */
 export function idleSchemeUseByField(snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes'> & Partial<Pick<Snapshot, 'projects'>>): Record<string, IdleSchemeUse> {
-  if (fieldModelOf(snapshot) !== 'fieldSchemes' || !snapshot.projects) return {};
+  return idleSchemeUseMaps(snapshot).idleOnly;
+}
+
+/**
+ * The fields.list answer's unseenSchemeUseOfUsedFields: every field that a scheme a listed project uses holds and that a
+ * scheme with no listed project also holds, when a project the app cannot see uses or may use such a scheme (the
+ * strongest use). Empty on a snapshot that is not from a field-schemes site, or that has no project list.
+ */
+export function unseenSchemeUseOfUsedFields(snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes'> & Partial<Pick<Snapshot, 'projects'>>): Record<string, Exclude<IdleSchemeUse, 'none'>> {
+  return idleSchemeUseMaps(snapshot).alsoUsed;
+}
+
+/** Both idle-scheme maps of the fields.list answer, from one pass over the field schemes. */
+export function idleSchemeUseMaps(snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes'> & Partial<Pick<Snapshot, 'projects'>>): {
+  idleOnly: Record<string, IdleSchemeUse>;
+  alsoUsed: Record<string, Exclude<IdleSchemeUse, 'none'>>;
+} {
+  if (fieldModelOf(snapshot) !== 'fieldSchemes' || !snapshot.projects) return { idleOnly: {}, alsoUsed: {} };
   const live = new Set(snapshot.projects.map((p) => p.id));
   const use = idleSchemeUseOf(snapshot);
   const heldByUsed = new Set<string>();
@@ -1285,9 +1382,67 @@ export function idleSchemeUseByField(snapshot: Pick<Snapshot, 'stages' | 'fieldS
       if (was === undefined || IDLE_USE_RANK[u] > IDLE_USE_RANK[was]) idle.set(f, u);
     }
   }
-  const out: Record<string, IdleSchemeUse> = {};
-  for (const [f, u] of idle) if (!heldByUsed.has(f)) out[f] = u;
-  return out;
+  const idleOnly: Record<string, IdleSchemeUse> = {};
+  const alsoUsed: Record<string, Exclude<IdleSchemeUse, 'none'>> = {};
+  for (const [f, u] of idle) {
+    if (!heldByUsed.has(f)) idleOnly[f] = u;
+    else if (u !== 'none') alsoUsed[f] = u;
+  }
+  return { idleOnly, alsoUsed };
+}
+
+// ---------- the fields.list answer, one page at a time under Forge's invoke answer limit ----------
+
+/**
+ * Bytes of JSON one fields.list answer is kept under. Forge refuses a front-end invoke answer over 5 MB
+ * (developer.atlassian.com/platform/forge/limits-invocation); a FieldSummary is about 600 bytes, so one page holds
+ * several thousand fields and most sites need one page.
+ */
+export const FIELDS_LIST_ANSWER_BUDGET = 4_000_000;
+
+/** The offset of a fields.list payload: 0 when absent; Error('BAD_PAYLOAD') when it is not a whole number from 0. */
+export function fieldsListOffsetOf(payload: unknown): number {
+  if (payload === undefined || payload === null) return 0;
+  if (!isRecord(payload)) throw new Error('BAD_PAYLOAD');
+  const offset = payload['offset'];
+  if (offset === undefined) return 0;
+  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new Error('BAD_PAYLOAD');
+  return offset;
+}
+
+/**
+ * One page of the fields.list answer: the fields from `offset` that fit in `budget` bytes of JSON (at least one, so the
+ * list always moves on), each idle-scheme map cut to those fields, the total, and `nextOffset` when fields are left.
+ * An offset past the end answers an empty last page.
+ */
+export function fieldsListPage(
+  asOf: string,
+  fields: readonly FieldSummary[],
+  maps: { idleOnly: Record<string, IdleSchemeUse>; alsoUsed: Record<string, Exclude<IdleSchemeUse, 'none'>> },
+  offset: number,
+  budget: number = FIELDS_LIST_ANSWER_BUDGET,
+): AnswerOf<'fields.list'> {
+  const total = fields.length;
+  // the answer's frame at its largest: the numbers at their longest, the two maps empty
+  let size = jsonBytes({ asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, total: Number.MAX_SAFE_INTEGER, nextOffset: Number.MAX_SAFE_INTEGER });
+  const page: FieldSummary[] = [];
+  const idleSchemeUse: Record<string, IdleSchemeUse> = {};
+  const usedToo: Record<string, Exclude<IdleSchemeUse, 'none'>> = {};
+  let i = Math.min(offset, total);
+  for (; i < total; i++) {
+    const f = fields[i] as FieldSummary;
+    const id = f.field.id;
+    const idle = maps.idleOnly[id];
+    const also = maps.alsoUsed[id];
+    // the summary and a comma, and each map entry ("id":"use" and a comma)
+    const cost = jsonBytes(f) + 1 + (idle !== undefined ? jsonBytes(id) + jsonBytes(idle) + 2 : 0) + (also !== undefined ? jsonBytes(id) + jsonBytes(also) + 2 : 0);
+    if (page.length > 0 && size + cost > budget) break;
+    size += cost;
+    page.push(f);
+    if (idle !== undefined) idleSchemeUse[id] = idle;
+    if (also !== undefined) usedToo[id] = also;
+  }
+  return { asOf, fields: page, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, total, ...(i < total ? { nextOffset: i } : {}) };
 }
 
 // ---------- the field.impact answer, kept under Forge's invoke answer limit ----------

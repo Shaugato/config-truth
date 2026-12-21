@@ -2,7 +2,7 @@
 // Try again (a crawl that replaces the snapshot while the list is read answers SNAPSHOT_CHANGED).
 import { useMemo, useState } from 'react';
 import { Empty, ErrorNotice, Loading } from '../components';
-import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, plural, reachCountLabel, reachLabel, sortFields } from '../format';
+import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, plural, reachCountLabel, reachLabel, sortFields } from '../format';
 import type { FieldSort, NoReachReason } from '../format';
 import type { FieldSummary } from '../../../src/api';
 import { useAnswer } from '../hooks';
@@ -25,9 +25,11 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
   const contextsMeta = coverage.load.state === 'ok' ? coverage.load.value.stages.find((s) => s.stage === 'contexts') : undefined;
   // why a field-schemes field reaches no project: only schemes no listed project uses hold it (the answer's
   // idleSchemeUse), or a scheme a project uses holds it only for work types its projects do not use (counts.fieldConfigs
-  // counts the schemes with a project that hold it on a field-schemes site)
+  // counts the schemes with a project that hold it on a field-schemes site), unless a scheme a project the app cannot see
+  // uses (or may use) holds it as well (the answer's unseenSchemeUseOfUsedFields): then work types are not the whole reason
   const idleSchemeUse = list.load.value?.idleSchemeUse ?? {};
-  const noReachOf = (f: FieldSummary): NoReachReason | undefined => idleSchemeUse[f.field.id] ?? (f.counts.fieldConfigs > 0 ? 'workTypes' : undefined);
+  const usedToo = list.load.value?.unseenSchemeUseOfUsedFields ?? {};
+  const noReachOf = (f: FieldSummary): NoReachReason | undefined => noReachReasonOf(f.field.id, f.counts.fieldConfigs > 0, idleSchemeUse, usedToo);
   const reachText = (f: FieldSummary): string => {
     const fieldId = f.field.id;
     const projectReach = f.projectReach;

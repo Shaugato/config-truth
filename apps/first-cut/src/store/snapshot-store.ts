@@ -35,6 +35,16 @@
 // value it now names (readConsistent); a chunk missing under a meta that did not change throws, never a shorter value.
 // A delete removes the meta before the chunks, so no meta is ever left naming chunks that are gone.
 //   ct:site:baseUrl                  { baseUrl } of the site, from GET /rest/api/3/serverInfo (independent of runs)
+//   ct:run:<runId>                   { runId, oldRecords } the run index: one small value per run that has keys under
+//                                    ct:snap:<runId>:, written before the run's first write and removed last by
+//                                    deleteRun. deleteRunsExcept learns which runs exist by listing ct:run: (the Forge
+//                                    query returns each key with its value, so listing ct:snap: would read every chunk
+//                                    of every run). `oldRecords`: when the run was indexed, an array scrubStoredRecords
+//                                    cleans was already stored (a run an earlier version started), so scrubRun is due
+//   ct:runs:indexed                  { v: 1 } once indexLegacyRuns has listed ct:snap: and indexed every run it found
+//                                    (the runs earlier versions stored had no ct:run: key). It lists ct:snap: when a
+//                                    crawl starts, before the new run writes anything, so the listing reads only the
+//                                    runs already stored, never the new run as well
 // Chunk size is measured in UTF-8 bytes (what Forge's 240 KiB value limit counts), not in UTF-16 code units.
 // Personal data: the app stores none. Versions up to 3.3.0 stored each saved filter's owner (ownerAccountId,
 // ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses), versions up to 3.4.0
@@ -63,6 +73,19 @@ export interface ExpectedEvent {
 const KEY_LATEST = 'ct:snap:latest';
 const KEY_AUTO = 'ct:auto:import';
 const KEY_BASE_URL = 'ct:site:baseUrl';
+const RUN_INDEX_PREFIX = 'ct:run:';
+const KEY_RUNS_INDEXED = 'ct:runs:indexed';
+
+/** The key of a run's entry in the run index (see ct:run:<runId> above). */
+export function runIndexKey(runId: string): string {
+  return `${RUN_INDEX_PREFIX}${runId}`;
+}
+
+/** A run's entry in the run index. */
+interface RunIndexEntry {
+  runId: string;
+  oldRecords: boolean;
+}
 
 export type ArrayKey = Exclude<keyof Snapshot, 'runId' | 'asOf' | 'stages' | 'automation'>;
 
@@ -369,7 +392,41 @@ const SCRUBBED_KEYS: readonly ArrayKey[] = ['filters', 'boards', 'fields', 'fiel
 const SNAPSHOT_RUN_ATTEMPTS = 3;
 
 export class SnapshotStore {
+  /** the runs this store has seen in the run index (or put there), so each write does not read ct:run:<runId> again */
+  private readonly indexedRuns = new Set<string>();
+
   constructor(private readonly kvs: KvsLike) {}
+
+  /**
+   * Puts a run in the run index (ct:run:<runId>) before its first write under ct:snap:<runId>:, unless it is there.
+   * `oldRecords` is true when one of the arrays scrubStoredRecords cleans is already stored for the run: the run was
+   * started by an earlier version, which wrote it with no index entry.
+   */
+  private async indexRun(runId: string): Promise<void> {
+    if (this.indexedRuns.has(runId)) return;
+    const key = runIndexKey(runId);
+    if ((await this.kvs.get(key)) == null) {
+      let oldRecords = false;
+      for (const k of SCRUBBED_KEYS) {
+        if ((await this.kvs.get(snapKey(runId, k, 'meta'))) != null) {
+          oldRecords = true;
+          break;
+        }
+      }
+      const entry: RunIndexEntry = { runId, oldRecords };
+      await this.kvs.set(key, entry);
+    }
+    this.indexedRuns.add(runId);
+  }
+
+  /**
+   * Whether a run's arrays may hold personal data an earlier version stored, so scrubRun is due: true when the run index
+   * says an earlier version wrote them, or when the run has no index entry (it cannot be told).
+   */
+  async runMayHoldOldRecords(runId: string): Promise<boolean> {
+    const entry = await this.kvs.get<Partial<RunIndexEntry>>(runIndexKey(runId));
+    return entry == null || entry.oldRecords !== false;
+  }
 
   /**
    * The running or last run's status, with every stage's warnings whole (see setCurrent). A KVS error while reading the
@@ -519,6 +576,7 @@ export class SnapshotStore {
 
   /** Keeps the status a run finished with under the run's own keys (call it before setLatest names the run). */
   async setRunStatus(status: CrawlStatus): Promise<void> {
+    await this.indexRun(status.runId);
     await this.kvs.set(runStatusKey(status.runId), await this.packStatus(status, { runId: status.runId }));
   }
 
@@ -634,6 +692,7 @@ export class SnapshotStore {
 
   /** Writes one array of a run, replacing any earlier chunks of the same array. */
   async writeArray<K extends ArrayKey>(runId: string, arrayKey: K, records: Snapshot[K]): Promise<{ chunks: number }> {
+    await this.indexRun(runId);
     const chunks = await this.writeChunks(records as readonly unknown[], (i, g) => snapChunkKey(runId, arrayKey, g, i), snapKey(runId, arrayKey, 'meta'), (n) => ({ chunks: n, count: records.length }));
     return { chunks };
   }
@@ -723,7 +782,9 @@ export class SnapshotStore {
 
   /**
    * Removes every key of a run: each array's meta, then the chunks it named (the same for the stage warnings its status
-   * kept outside), then (as the key listing is only eventually consistent) whatever a prefix listing still finds.
+   * kept outside), then whatever a listing of ct:snap:<runId>: still finds: by then only keys no meta names (chunks of a
+   * write or a delete that stopped part way), so the listing does not read the run's data. Its run index entry goes
+   * last, so a later deleteRunsExcept still finds a run whose delete stopped part way.
    * The meta goes first, so a delete that stops part way never leaves a meta naming chunks that are gone (a reader would
    * get StoredValueIncompleteError for good); the chunks it leaves are found by the prefix listing of a later delete.
    * Answers how many keys were deleted.
@@ -755,28 +816,52 @@ export class SnapshotStore {
     }
     const leftovers = await this.kvs.listKeys(`ct:snap:${runId}:`);
     for (const key of leftovers) await this.kvs.delete(key);
+    await this.kvs.delete(runIndexKey(runId));
+    this.indexedRuns.delete(runId);
     return removed + leftovers.length;
   }
 
   /**
    * Removes the keys of every run except `keep` (the latest snapshot, and the current run while it is wanted): a
    * failed run, one replaced while it was stale, or one killed before it finished leaves its arrays behind, and no
-   * other call removes them. Finds the runs by listing `ct:snap:` (ct:snap:latest is not a run). Answers the runs
-   * removed and how many keys went.
+   * other call removes them. Finds the runs by listing the run index (`ct:run:`, one small value per run), never
+   * `ct:snap:` (the Forge query answers each key with its value: that would read every chunk of the run kept and of
+   * each run removed, and on a large site the per-minute read limit refuses it). A run an earlier version stored has
+   * no index entry until indexLegacyRuns finds it. The runs go one by one, so a run whose delete fails stays in the
+   * index for the next call. Answers the runs removed and how many keys went.
    */
   async deleteRunsExcept(keep: readonly string[]): Promise<{ runIds: string[]; keys: number }> {
     const keeping = new Set(keep);
     const runIds = new Set<string>();
-    for (const key of await this.kvs.listKeys('ct:snap:')) {
-      const rest = key.slice('ct:snap:'.length);
-      const colon = rest.indexOf(':');
-      if (colon <= 0) continue;
-      const runId = rest.slice(0, colon);
-      if (!keeping.has(runId)) runIds.add(runId);
+    for (const key of await this.kvs.listKeys(RUN_INDEX_PREFIX)) {
+      const runId = key.slice(RUN_INDEX_PREFIX.length);
+      if (runId !== '' && !keeping.has(runId)) runIds.add(runId);
     }
     let keys = 0;
     for (const runId of runIds) keys += await this.deleteRun(runId);
     return { runIds: [...runIds], keys };
+  }
+
+  /**
+   * Puts the runs earlier versions stored (no ct:run: entry) in the run index, once per installation: lists
+   * `ct:snap:` (ct:snap:latest is not a run), indexes every run it finds, then sets ct:runs:indexed. The next
+   * deleteRunsExcept removes each of them but the ones it keeps. Called when a crawl starts, before the new run's
+   * first write: the listing then reads only what is already stored (the latest snapshot, which every whole-snapshot
+   * read reads anyway, and what earlier versions left), never the new run too. A listing that fails (the per-minute
+   * read limit) throws and sets nothing, so the next crawl start tries again; runs already in the index are removed
+   * by deleteRunsExcept meanwhile. Answers the runs it indexed ([] when the index was already complete).
+   */
+  async indexLegacyRuns(): Promise<string[]> {
+    if ((await this.kvs.get(KEY_RUNS_INDEXED)) != null) return [];
+    const found = new Set<string>();
+    for (const key of await this.kvs.listKeys('ct:snap:')) {
+      const rest = key.slice('ct:snap:'.length);
+      const colon = rest.indexOf(':');
+      if (colon > 0) found.add(rest.slice(0, colon));
+    }
+    for (const runId of found) await this.indexRun(runId);
+    await this.kvs.set(KEY_RUNS_INDEXED, { v: 1 });
+    return [...found];
   }
 
   /**

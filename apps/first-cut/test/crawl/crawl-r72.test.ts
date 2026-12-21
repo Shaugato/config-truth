@@ -21,7 +21,7 @@ import { STAGE_RUNNERS } from '../../src/crawl/registry';
 import type { BoardRec, CrawlStatus, FieldRec, FilterRec } from '../../src/model/types';
 import { emptySnapshot } from '../../src/model/types';
 import { memoryKvs } from '../../src/store/kvs';
-import { SnapshotStore, scrubStoredRecords } from '../../src/store/snapshot-store';
+import { SnapshotStore, runIndexKey, scrubStoredRecords } from '../../src/store/snapshot-store';
 import { BOARDS_RAW, BOARD_1_CONFIG_RAW, BOARD_1_PROJECTS_RAW, FILTERS_RAW } from '../fixtures/jira/filters-boards';
 import { FIELDS, PROJECTS, SYSTEM_FIELDS } from '../fixtures/jira/site';
 import { fakeCtx, seed } from './fake-ctx';
@@ -277,6 +277,9 @@ describe('store: personal data a 3.3.0 snapshot holds is never served and is rem
     await store.writeArray(runId, 'fields', FIELDS);
     await store.writeArray(runId, 'systemFields', SYSTEM_FIELDS);
     await store.writeArray(runId, 'filters', [oldFilter as unknown as FilterRec]);
+    // 3.3.0 kept no run index: the run has no ct:run: entry, and the upgraded app starts with a new store
+    await kvs.delete(runIndexKey(runId));
+    const upgraded = new SnapshotStore(kvs);
     const jira = fakeJira([
       { path: /\/rest\/agile\/1\.0\/board/, status: 404 },
       { path: /\/rest\/servicedeskapi\/servicedesk/, status: 404 },
@@ -285,11 +288,11 @@ describe('store: personal data a 3.3.0 snapshot holds is never served and is rem
     let event: CrawlEvent = { runId, stage: 'boards' };
     for (let i = 0; i < 10; i++) {
       const before = queue.length;
-      await runCrawlEvent(event, { store, fetch: jira.fetch, runners: STAGE_RUNNERS, enqueue: async (e) => void queue.push(e), now: () => new Date('2026-12-21T00:01:00Z') });
+      await runCrawlEvent(event, { store: upgraded, fetch: jira.fetch, runners: STAGE_RUNNERS, enqueue: async (e) => void queue.push(e), now: () => new Date('2026-12-21T00:01:00Z') });
       if (queue.length === before) break;
       event = queue[queue.length - 1]!;
     }
-    expect((await store.getLatest())?.runId).toBe(runId);
+    expect((await upgraded.getLatest())?.runId).toBe(runId);
     // published, and no page has read the snapshot yet: KVS already holds no owner
     for (const [key, value] of kvs.map) {
       expect(value, key).not.toMatch(ANY_ACCOUNT_ID);

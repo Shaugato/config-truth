@@ -237,6 +237,7 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
   lines.push('Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types');
   lines.push('Board swimlanes, card colours, card layout and the detail view: not read by this version');
   lines.push('Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version');
+  lines.push('Workflow rules from other apps: a field they name only by its display name, or inside a script, is not found');
   if (model === 'fieldSchemes') {
     lines.push(PRODUCT_MANAGED_CAVEAT);
     lines.push(REST_INTEGRATIONS_LINE);

@@ -6,7 +6,16 @@
 // customFieldId) that resolves to a known field id. The JSON path of each hit is recorded, e.g.
 // `configuration.fieldIds[0]`; the root label is `configuration` for the classic `{type, configuration}` rule shape and
 // `parameters` for the newer `{ruleKey, parameters}` shape (pass `root`).
-
+//
+// Rules from Connect and Forge apps (connect:expression-validator, connect:remote-workflow-function,
+// forge:expression-validator, ...) keep their own settings in `parameters.config`, a JSON payload string, and often name
+// fields inside a Jira expression (`issue.customfield_10114 != null`). So: a string that starts with `{` or `[` and
+// parses as JSON is walked like the rest, its path marked `(JSON)` (`parameters.config(JSON).fieldId`); an object key
+// equal to `customfield_NNNNN` is a reference; and a known field id that appears as a whole word inside longer text
+// (`issue.customfield_10114`) is a reference, except in the value a rule sets or compares (`value`, `fieldValue`), which
+// is the admin's own text. A field such a rule names only by its display name, or inside a script the app cannot read,
+// is not found. Keys of an app's JSON payload that are not plain names (they may hold an account id or an email) are
+// written `*` in the path, so the stored path never holds them.
 export interface RuleRefFound {
   fieldId: string;
   path: string;
@@ -84,8 +93,35 @@ export function isRequiredFieldValidator(ruleKind: string, ruleType: string, rul
 }
 
 const FIELD_KEYS = new Set(['fieldid', 'fieldids', 'field', 'fields', 'fieldsrequired', 'sourcefieldid', 'destinationfieldid', 'fieldkey', 'customfieldid']);
+/** the value an Update field post function sets or a value condition compares: the admin's own text */
+const VALUE_KEYS = new Set(['value', 'fieldvalue']);
 const CF_IN_TEXT = /cf\s*\[\s*(\d+)\s*\]/gi;
 const CUSTOM_ID = /^customfield_(\d+)$/i;
+/** a field id as a whole word inside longer text: `issue.customfield_10114`, `issue['customfield_10114']` */
+const CUSTOM_ID_IN_TEXT = /\bcustomfield_(\d+)\b/gi;
+/** a key kept as written in a path: a plain name; anything else (an account id, an email, a display name) is `*` */
+const PLAIN_KEY = /^[A-Za-z_$][\w$-]{0,63}$/;
+const HEX_ID = /^[0-9a-f]{24}$/i;
+/** JSON payloads nested in JSON strings are followed this deep */
+const MAX_JSON_DEPTH = 4;
+/** a longer string is not parsed (it is still searched as text) */
+const MAX_JSON_CHARS = 200_000;
+
+function pathKey(k: string): string {
+  return PLAIN_KEY.test(k) && !HEX_ID.test(k) ? k : '*';
+}
+
+/** The parsed value of a string that is a JSON object or array; undefined for any other string. */
+function parseJsonPayload(trimmed: string): unknown {
+  const first = trimmed[0];
+  if ((first !== '{' && first !== '[') || trimmed.length > MAX_JSON_CHARS) return undefined;
+  try {
+    const v: unknown = JSON.parse(trimmed);
+    return v !== null && typeof v === 'object' ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function scanRuleForFieldRefs(rule: RuleLike, knownFieldIds: ReadonlySet<string>, root: 'configuration' | 'parameters' = 'configuration'): RuleRefFound[] {
   const found: RuleRefFound[] = [];
@@ -97,9 +133,9 @@ export function scanRuleForFieldRefs(rule: RuleLike, knownFieldIds: ReadonlySet<
     found.push({ fieldId, path });
   };
 
-  const visit = (value: unknown, path: string, underFieldKey: boolean): void => {
+  const visit = (value: unknown, path: string, underFieldKey: boolean, underValueKey: boolean, jsonDepth: number): void => {
     if (typeof value === 'string') {
-      visitString(value, path, underFieldKey);
+      visitString(value, path, underFieldKey, underValueKey, jsonDepth);
       return;
     }
     if (typeof value === 'number' && Number.isInteger(value) && underFieldKey) {
@@ -108,17 +144,22 @@ export function scanRuleForFieldRefs(rule: RuleLike, knownFieldIds: ReadonlySet<
       return;
     }
     if (Array.isArray(value)) {
-      value.forEach((v, i) => visit(v, `${path}[${i}]`, underFieldKey));
+      value.forEach((v, i) => visit(v, `${path}[${i}]`, underFieldKey, underValueKey, jsonDepth));
       return;
     }
     if (value !== null && typeof value === 'object') {
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        visit(v, `${path}.${k}`, FIELD_KEYS.has(k.toLowerCase()));
+        const childPath = `${path}.${pathKey(k)}`;
+        // an app's payload may key its settings by field: {"customfield_10114": {...}}
+        const keyId = CUSTOM_ID.exec(k.trim());
+        if (keyId) add(`customfield_${keyId[1]}`, childPath);
+        const low = k.toLowerCase();
+        visit(v, childPath, FIELD_KEYS.has(low), VALUE_KEYS.has(low), jsonDepth);
       }
     }
   };
 
-  const visitString = (text: string, path: string, underFieldKey: boolean): void => {
+  const visitString = (text: string, path: string, underFieldKey: boolean, underValueKey: boolean, jsonDepth: number): void => {
     const trimmed = text.trim();
     const direct = CUSTOM_ID.exec(trimmed);
     if (direct) {
@@ -130,6 +171,15 @@ export function scanRuleForFieldRefs(rule: RuleLike, knownFieldIds: ReadonlySet<
       if (knownFieldIds.has(id)) add(id, path);
       return;
     }
+    // a Connect or Forge rule's `config`: a JSON payload string, walked like the rest of the rule (not the value a rule
+    // sets or compares, which may itself be JSON text)
+    if (!underValueKey && jsonDepth < MAX_JSON_DEPTH) {
+      const parsed = parseJsonPayload(trimmed);
+      if (parsed !== undefined) {
+        visit(parsed, `${path}(JSON)`, underFieldKey, false, jsonDepth + 1);
+        return;
+      }
+    }
     if (trimmed.includes(',')) {
       for (const part of trimmed.split(',')) {
         const m = CUSTOM_ID.exec(part.trim());
@@ -139,9 +189,16 @@ export function scanRuleForFieldRefs(rule: RuleLike, knownFieldIds: ReadonlySet<
     }
     // Jira reads the number in cf[...] as a number: `cf[010114]` is cf[10114] (strict jql/parse on the test site, 21 Dec 2026)
     for (const m of text.matchAll(CF_IN_TEXT)) add(`customfield_${(m[1] ?? '').replace(/^0+(?=\d)/, '')}`, path);
+    // a known field id inside a Jira expression or other text; not in the value a rule sets or compares
+    if (!underValueKey) {
+      for (const m of text.matchAll(CUSTOM_ID_IN_TEXT)) {
+        const id = `customfield_${m[1] ?? ''}`;
+        if (knownFieldIds.has(id)) add(id, path);
+      }
+    }
     if (underFieldKey && knownFieldIds.has(trimmed)) add(trimmed, path);
   };
 
-  visit(rule.configuration, root, false);
+  visit(rule.configuration, root, false, false, 0);
   return found;
 }

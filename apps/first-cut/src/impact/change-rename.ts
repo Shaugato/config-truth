@@ -12,6 +12,7 @@ import { FIELD_DOES_NOT_EXIST, clauseAsJiraNamesIt, jqlErrorFor, sourceJql, spli
 import { answersTo, byNameClauseUse, fieldsAnswering, fieldsUnknownToJql, saysName, writtenName } from './jql-scope';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
+import { isBuiltInRule } from './rule-words';
 import { fit } from './summary';
 import {
   BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, RENAME_ALSO_SORTS_LIKELY, RENAME_AUTOMATION_JQL_VERDICT, RENAME_BOARD_BY_NAME_SOME_VERDICT, RENAME_BOARD_BY_NAME_VERDICT, RENAME_JQL_BY_NAME_SOME_VERDICTS, RENAME_BOARD_ORDER_ONLY_VERDICT, RENAME_JQL_BY_NAME_VERDICT, RENAME_JQL_ORDER_ONLY_VERDICT, RENAME_THEN,
@@ -32,6 +33,13 @@ const RENAME_RULE_CONSEQUENCE = 'The rule refers to the field by id; the workflo
  */
 export const RENAME_VALIDATOR_CONSEQUENCE = `${RENAME_RULE_CONSEQUENCE}; a custom error message on the validator that spells the field's name keeps the old name (the app does not keep validator error messages)`;
 export const RENAME_VALIDATOR_SUMMARY = 'Nothing stops working, a custom error message may still say the old name';
+/**
+ * Another app's rule (rule-words.ts isBuiltInRule): the crawl found the field's id inside the app's own settings or
+ * expression, which the app shows as it keeps them, so the workflow editor is not said to show the new name; a name the
+ * app shows, or a message it gives, may keep the old one.
+ */
+export const RENAME_APP_RULE_CONSEQUENCE = 'The rule, from another app, names the field by id inside its own settings, so the rename does not change what it refers to; a name it shows or a message it gives may keep the old name';
+export const RENAME_APP_RULE_SUMMARY = "Another app's rule names the field by id, it may still show the old name";
 
 /**
  * Jira's validation sentence for a JQL text whose where clause says the old name: that error, and, when its ORDER BY
@@ -261,12 +269,19 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
   // starting work." on the test site); the rename does not touch it, and the crawl does not keep it, so the row says it may. The
   // rows of one transition merge into one item (onePerObject), so every rule on a transition with such a validator gets
   // the validator's words: the item never says "nothing stops working" alone while its validator's message may not
+  // another app's rule (isBuiltInRule) names the field by id inside its own settings or expression, which the workflow
+  // editor shows as the app keeps it: its row never says the editor shows the new name. Its rows come first on their
+  // transition, so the transition's one item opens on (and is summed up by) what the app may keep
   const refs = ix.ruleRefsOf(field.id);
-  const withValidator = new Set(refs.filter((r) => r.ruleKind === 'validator').map((r) => `${r.workflowId}/${r.transitionId}`));
-  for (const ref of refs) {
-    items.push(withValidator.has(`${ref.workflowId}/${ref.transitionId}`)
-      ? verdict('workflows', 'COSMETIC', 'F-05', ruleRefSubject(ix, ref, field), RENAME_VALIDATOR_CONSEQUENCE, RENAME_VALIDATOR_SUMMARY)
-      : verdict('workflows', 'COSMETIC', 'F-05', ruleRefSubject(ix, ref, field), RENAME_RULE_CONSEQUENCE, NEW_NAME_SUMMARY));
+  const withValidator = new Set(refs.filter((r) => r.ruleKind === 'validator' && isBuiltInRule(r)).map((r) => `${r.workflowId}/${r.transitionId}`));
+  const transitionOrder = [...new Set(refs.map((r) => `${r.workflowId}/${r.transitionId}`))];
+  const rank = (r: (typeof refs)[number]): number => transitionOrder.indexOf(`${r.workflowId}/${r.transitionId}`) * 2 + (isBuiltInRule(r) ? 1 : 0);
+  for (const ref of [...refs].sort((a, b) => rank(a) - rank(b))) {
+    items.push(!isBuiltInRule(ref)
+      ? verdict('workflows', 'COSMETIC', 'F-05', ruleRefSubject(ix, ref, field), RENAME_APP_RULE_CONSEQUENCE, RENAME_APP_RULE_SUMMARY)
+      : withValidator.has(`${ref.workflowId}/${ref.transitionId}`)
+        ? verdict('workflows', 'COSMETIC', 'F-05', ruleRefSubject(ix, ref, field), RENAME_VALIDATOR_CONSEQUENCE, RENAME_VALIDATOR_SUMMARY)
+        : verdict('workflows', 'COSMETIC', 'F-05', ruleRefSubject(ix, ref, field), RENAME_RULE_CONSEQUENCE, NEW_NAME_SUMMARY));
   }
   for (const rt of ix.requestTypesOf(field.id)) {
     // a field kept on the form only as a hidden preset shows customers no name at all

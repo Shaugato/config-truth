@@ -32,7 +32,7 @@ export const STAGE_EXPLAINER: Record<Stage, string> = {
   workflows: 'Reads every workflow and scans each transition\u2019s conditions, validators and post functions for the field id.',
   filters: 'Reads every saved filter\u2019s JQL and finds the field by name, alias or cf[id], in the WHERE clause or ORDER BY.',
   boards: 'Reads every board: its filter, estimation and ranking field, quick filters and kanban sub-filter.',
-  requestTypes: 'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal).',
+  requestTypes: 'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal). Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read.',
 };
 
 /** What the app never reads, whatever the crawl did. Shown on every coverage list. */
@@ -128,9 +128,26 @@ export function fieldTypeLabel(field: Pick<FieldRec, 'typeKey' | 'schemaType'>):
 /**
  * Why a field on a field-schemes site reaches no project, for its Reach cell: an IdleSchemeUse when only field schemes
  * no listed project uses hold it (the fields.list answer's idleSchemeUse), 'workTypes' when a scheme a project uses
- * holds it only for work types those projects do not use, and undefined when no field scheme holds it.
+ * holds it only for work types those projects do not use, and undefined when no field scheme holds it. A field that a
+ * scheme a project uses holds only for such work types, and that a scheme a project the app cannot see uses also holds
+ * (the answer's unseenSchemeUseOfUsedFields), is 'unseen'; when that project only may use it, 'workTypesMaybeUnseen'.
  */
-export type NoReachReason = IdleSchemeUse | 'workTypes';
+export type NoReachReason = IdleSchemeUse | 'workTypes' | 'workTypesMaybeUnseen';
+
+/** The NoReachReason of a field-schemes field from the fields.list answer's maps (see NoReachReason). */
+export function noReachReasonOf(
+  fieldId: string,
+  heldByUsedScheme: boolean,
+  idleSchemeUse: Readonly<Record<string, IdleSchemeUse>>,
+  usedToo: Readonly<Record<string, Exclude<IdleSchemeUse, 'none'>>>,
+): NoReachReason | undefined {
+  const idle = idleSchemeUse[fieldId];
+  if (idle !== undefined) return idle;
+  const also = usedToo[fieldId];
+  if (also === 'unseen') return 'unseen';
+  if (also === 'maybeUnseen') return 'workTypesMaybeUnseen';
+  return heldByUsedScheme ? 'workTypes' : undefined;
+}
 
 /**
  * The Reach column of the fields list: the engine's FieldSummary.projectReach. On a field-schemes site the engine counts
@@ -146,6 +163,7 @@ export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfi
       if (noReach === 'unseen') return 'No projects the app can see (in a field scheme a project the app cannot see uses)';
       if (noReach === 'maybeUnseen') return 'No projects the app can see (only in field schemes no project the app can see uses)';
       if (noReach === 'workTypes') return 'No projects (its field schemes hold it only for work types their projects do not use)';
+      if (noReach === 'workTypesMaybeUnseen') return 'No projects the app can see (a project the app cannot see may use one of its field schemes)';
       return 'No projects (in no field scheme)';
     }
     return `${plural(projectReach, 'project')} (field schemes)`;
@@ -534,6 +552,15 @@ export function idleSchemesPhrase(idle: readonly IdleScheme[]): string | null {
       : `${where}, which no project the app can see uses (a project the app cannot see uses at least one of them), so available in no project the app can see`;
   }
   return `${where}, which no project the app can see uses (a project the app cannot see may use ${one ? 'it' : 'one of them'}), so available in no project the app can see`;
+}
+
+/**
+ * The Field page's "available in …" words for a field that no listed project gets: "no project", or "no project the app
+ * can see" when a project the app cannot see uses (or may use) a field scheme that holds it (`idle`).
+ */
+export function noProjectText(idle: readonly IdleScheme[]): string {
+  const use = idleUse(idle);
+  return use === 'unseen' || use === 'maybeUnseen' ? 'no project the app can see' : 'no project';
 }
 
 /** How an idle field scheme is used, for the Field page's "Field schemes" row: "used by no project" and the like. */

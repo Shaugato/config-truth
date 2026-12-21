@@ -25,7 +25,7 @@ import { AUTOMATION_META_KEY, automationSummaryOf } from '../src/resolver';
 import { coverageOf } from '../src/resolver-deps';
 import type { KvsLike } from '../src/store/kvs';
 import { FIXTURE_FIELD_DESCRIPTIONS, FIXTURE_VALUE_COUNTS, FX_FIELD, FX_SCHEME, fixtureJqlCheckErrors, fixtureSnapshot } from '../ui/src/fixture-snapshot';
-import { IMPORT_PARTS_MISSING, IMPORT_STAGING_KEY, idleSchemeUseByField, packImpactReport, readLiveFieldDescription, splitForStaging, unpackImpactReport } from '../src/resolver-deps';
+import { FIELDS_LIST_ANSWER_BUDGET, fieldOptionsAnswerOf, jiraLongWaitOf, longWaitTime, IMPORT_PARTS_MISSING, IMPORT_STAGING_KEY, fieldsListPage, idleSchemeUseByField, idleSchemeUseMaps, packImpactReport, unseenSchemeUseOfUsedFields, utf8Length, readLiveFieldDescription, splitForStaging, unpackImpactReport } from '../src/resolver-deps';
 import type { ImpactAnswer } from '../src/resolver-deps';
 import { memoryKvs } from '../src/store/kvs';
 import { CONFIG, F, FILTER, P, quillbrookSnapshot } from './fixtures/snapshot';
@@ -2000,15 +2000,18 @@ describe('KVS reads: fields.list, field.options and the Make-required count read
       const whole = await h.store.readSnapshot();
       if (!whole) throw new Error('no snapshot');
       h.read.length = 0;
-      expect(expectOk(await h.methods['fields.list']({}))).toEqual({ asOf: whole.asOf, fields: fieldSummaries(whole), idleSchemeUse: idleSchemeUseByField(whole) });
+      expect(expectOk(await h.methods['fields.list']({}))).toEqual({ asOf: whole.asOf, fields: fieldSummaries(whole), idleSchemeUse: idleSchemeUseByField(whole), unseenSchemeUseOfUsedFields: unseenSchemeUseOfUsedFields(whole), total: whole.fields.length });
       const listRead = arraysRead(h.read, snap.runId);
       for (const k of ['filters', 'workflows', 'workflowSchemes', 'screens', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields', 'fieldConfigs', 'fieldConfigSchemes', 'workTypes']) expect(listRead.has(k), k).toBe(false);
       for (const f of whole.fields) {
         h.read.length = 0;
-        expect(expectOk(await h.methods['field.options']({ fieldId: f.id })), f.id).toEqual(withWorkTypesByScheme(whole, fieldOptions(whole, f.id), f.id));
+        const opts = expectOk(await h.methods['field.options']({ fieldId: f.id })) as FieldOptionsAnswer;
+        expect(opts, f.id).toEqual(fieldOptionsAnswerOf(whole, f.id));
+        expect(opts, f.id).toMatchObject(withWorkTypesByScheme(whole, fieldOptions(whole, f.id), f.id));
+        // the field's own row of the list, as fields.list answers it from the whole snapshot
+        expect(opts.summary, f.id).toEqual(fieldSummaries(whole).find((x) => x.field.id === f.id));
         const optRead = arraysRead(h.read, snap.runId);
-        for (const k of ['filters', 'jqlFieldRefs', 'boards', 'requestTypes', 'workflows', 'workflowRuleRefs', 'systemFields']) expect(optRead.has(k), `${f.id} ${k}`).toBe(false);
-        expect(h.read.some((k) => k.startsWith('ct:auto:')), f.id).toBe(false);
+        for (const k of ['filters', 'workflows', 'workflowSchemes', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields']) expect(optRead.has(k), `${f.id} ${k}`).toBe(false);
       }
     });
   }
@@ -2553,5 +2556,245 @@ describe('field schemes no listed project uses: field.options idleSchemes and fi
     await storeSnapshot(h.store, fieldConfigurationsSnapshot());
     expect((expectOk(await h.methods['field.options']({ fieldId: FX_FIELD.severity })) as FieldOptionsAnswer).idleSchemes).toEqual([]);
     expect(expectOk(await h.methods['fields.list']({})).idleSchemeUse).toEqual({});
+  });
+});
+
+describe('fields.list: a field a used scheme holds only for work types its projects do not use, and a scheme a project the app cannot see uses also holds', () => {
+  /**
+   * Customer impact out of the ITS scheme, held by the Quillbrook Apps scheme only for "General request" (which APPS
+   * does not use), and by scheme 2, which no listed project uses.
+   */
+  function workTypesAndIdle(extra?: (s: Snapshot) => void): Snapshot {
+    const snap = fixtureSnapshot();
+    const ci = FX_FIELD.customerImpact;
+    for (const s of snap.fieldSchemes) if (s.id === FX_SCHEME.its) s.fieldIds = s.fieldIds.filter((f) => f !== ci);
+    snap.fieldSchemeItems = snap.fieldSchemeItems.filter((i) => i.fieldId !== ci);
+    snap.fieldSchemeItems.push({ schemeId: FX_SCHEME.apps, fieldId: ci, isRequired: false, workTypeIds: ['10016'], workTypeRequired: [{ workTypeId: '10016', isRequired: false }], canRemove: true, canChangeRequired: true });
+    snap.fieldSchemes.push({ id: '2', name: 'Service desk lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [ci], reportedFieldsCount: 31 });
+    extra?.(snap);
+    return snap;
+  }
+
+  it('the field reaches no listed project; unseenSchemeUseOfUsedFields marks it "unseen" (or "maybeUnseen"), idleSchemeUse leaves it out', async () => {
+    const { unseenProjectWarning } = await import('../src/crawl/field-schemes');
+    const h = harness();
+    await storeSnapshot(h.store, workTypesAndIdle((s) => s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'))));
+    const list = expectOk(await h.methods['fields.list']({}));
+    const ci = list.fields.find((f) => f.field.id === FX_FIELD.customerImpact);
+    expect(ci?.projectReach).toBe(0);
+    expect(ci?.counts.fieldConfigs).toBeGreaterThan(0);
+    expect(list.idleSchemeUse).toEqual({});
+    expect(list.unseenSchemeUseOfUsedFields).toEqual({ [FX_FIELD.customerImpact]: 'unseen' });
+
+    const h2 = harness();
+    await storeSnapshot(h2.store, workTypesAndIdle((s) => {
+      s.fieldSchemes.push({ id: '3', name: 'Old lab field scheme', description: null, isDefault: false, projectIds: [], fieldIds: [], reportedFieldsCount: 0 });
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '2', name: 'Service desk lab field scheme' }, '10099', 'LAB'));
+      s.stages.fieldSchemes.warnings.push(unseenProjectWarning({ id: '3', name: 'Old lab field scheme' }, '10099', 'LAB'));
+    }));
+    expect(expectOk(await h2.methods['fields.list']({})).unseenSchemeUseOfUsedFields).toEqual({ [FX_FIELD.customerImpact]: 'maybeUnseen' });
+  });
+
+  it('a scheme no project uses at all adds nothing to unseenSchemeUseOfUsedFields (work types are then the whole reason)', async () => {
+    const h = harness();
+    await storeSnapshot(h.store, workTypesAndIdle());
+    const list = expectOk(await h.methods['fields.list']({}));
+    expect(list.idleSchemeUse).toEqual({});
+    expect(list.unseenSchemeUseOfUsedFields).toEqual({});
+    expect(idleSchemeUseMaps(workTypesAndIdle())).toEqual({ idleOnly: {}, alsoUsed: {} });
+  });
+});
+
+describe("fields.list in pages, each answer under Forge's 5 MB invoke answer limit", () => {
+  const NAMES = ['Customer tier', 'Escalation team', 'Vendor ticket reference', 'Root cause category', 'Change window', 'Billing region'];
+  /** The fixture with `n` more custom fields (realistic names, as a large site has them). */
+  function manyFields(n: number): Snapshot {
+    const snap = fixtureSnapshot();
+    const base = snap.fields.find((f) => f.id === FX_FIELD.affectedService) as Snapshot['fields'][number];
+    for (let i = 0; i < n; i++) {
+      const num = 20000 + i;
+      const name = `${NAMES[i % NAMES.length] as string} ${Math.floor(i / NAMES.length) + 1}`;
+      snap.fields.push({ ...base, id: `customfield_${num}`, name, clauseNames: [name, `cf[${num}]`] });
+    }
+    return snap;
+  }
+  const wireBytes = (a: unknown) => Buffer.byteLength(JSON.stringify(a), 'utf8');
+
+  it('10,000 more custom fields: every answer is under 4.5 MB, and the pages joined are the whole list in order', async () => {
+    const h = harness();
+    const snap = manyFields(10_000);
+    await storeSnapshot(h.store, snap);
+    const pages: Answer<unknown>[] = [];
+    const joined: FieldSummary[] = [];
+    let offset: number | undefined = 0;
+    while (offset !== undefined) {
+      const a = await h.methods['fields.list']({ offset });
+      pages.push(a);
+      const v = expectOk(a);
+      expect(v.total).toBe(snap.fields.length);
+      expect(v.asOf).toBe(snap.asOf);
+      joined.push(...v.fields);
+      offset = v.nextOffset;
+      expect(pages.length).toBeLessThan(10);
+    }
+    expect(pages.length).toBeGreaterThan(1);
+    for (const a of pages) expect(wireBytes(a)).toBeLessThan(4_500_000);
+    expect(joined).toEqual(fieldSummaries(snap));
+
+    // the page joins them the same way
+    const { wholeFieldsList } = await import('../ui/src/hooks');
+    const whole = expectOk(await wholeFieldsList({ invoke: (m, p) => h.methods[m](p) as never }));
+    expect(whole.fields).toEqual(fieldSummaries(snap));
+    expect(whole.nextOffset).toBeUndefined();
+  }, 120000);
+
+  it('a page holds what fits its budget (at least one field), and each map only that page\'s fields', () => {
+    const snap = fixtureSnapshot();
+    const fields = fieldSummaries(snap);
+    const maps = { idleOnly: { [fields[1]!.field.id]: 'none' as const }, alsoUsed: { [fields[3]!.field.id]: 'unseen' as const } };
+    const one = fieldsListPage(snap.asOf, fields, maps, 0, 10);
+    expect(one.fields).toHaveLength(1);
+    expect(one.nextOffset).toBe(1);
+    expect(one.idleSchemeUse).toEqual({});
+    const second = fieldsListPage(snap.asOf, fields, maps, 1, 10);
+    expect(second.idleSchemeUse).toEqual(maps.idleOnly);
+    expect(second.unseenSchemeUseOfUsedFields).toEqual({});
+    // a budget that fits two fields: the answer never goes over it
+    const two = utf8Length(JSON.stringify(fieldsListPage(snap.asOf, fields.slice(0, 2), { idleOnly: {}, alsoUsed: {} }, 0))) + 100;
+    const page = fieldsListPage(snap.asOf, fields, { idleOnly: {}, alsoUsed: {} }, 0, two);
+    expect(page.fields).toHaveLength(2);
+    expect(utf8Length(JSON.stringify(page))).toBeLessThanOrEqual(two);
+    // the whole list in one page under the default budget, with no next offset
+    const all = fieldsListPage(snap.asOf, fields, maps, 0);
+    expect(all.fields).toEqual(fields);
+    expect(all.nextOffset).toBeUndefined();
+    expect(FIELDS_LIST_ANSWER_BUDGET).toBeLessThan(4_500_000);
+    // past the end: an empty last page
+    expect(fieldsListPage(snap.asOf, fields, maps, fields.length + 5)).toEqual({ asOf: snap.asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, total: fields.length });
+  });
+
+  it('a malformed offset is BAD_PAYLOAD before the store is read', async () => {
+    const h = harness();
+    for (const offset of [-1, 1.5, '2', Number.NaN, null]) expectError(await h.methods['fields.list']({ offset }), 'BAD_PAYLOAD');
+    // no snapshot: a good offset reads the store and finds none
+    expectError(await h.methods['fields.list']({ offset: 0 }), 'NO_SNAPSHOT');
+  });
+});
+
+describe('fields.list on a large field-schemes site answers well inside the 25 s resolver limit', () => {
+  const NAMES = ['Customer tier', 'Escalation team', 'Vendor ticket reference', 'Root cause category', 'Change window', 'Billing region'];
+  const TEAMS = ['Payments', 'Checkout', 'Mobile', 'Data platform', 'Identity'];
+  /**
+   * The fixture plus 2,000 custom fields and 500 company-managed projects on 10 field schemes that each hold every field:
+   * a mid-size site whose admins add fields to every scheme. Each scheme's field list is as long as the site's.
+   */
+  function largeSchemesSite(): Snapshot {
+    const snap = fixtureSnapshot();
+    const base = snap.fields.find((f) => f.id === FX_FIELD.affectedService) as Snapshot['fields'][number];
+    for (let i = 0; i < 2000; i++) {
+      const num = 20000 + i;
+      const name = `${NAMES[i % NAMES.length] as string} ${Math.floor(i / NAMES.length) + 1}`;
+      snap.fields.push({ ...base, id: `customfield_${num}`, name, clauseNames: [name, `cf[${num}]`] });
+    }
+    const workTypeIds = snap.workTypes.map((w) => w.id);
+    const projectIds: string[] = [];
+    for (let i = 0; i < 500; i++) {
+      const id = String(30000 + i);
+      projectIds.push(id);
+      snap.projects.push({ id, key: `PL${i}`, name: `${TEAMS[i % TEAMS.length] as string} ${Math.floor(i / TEAMS.length) + 1}`, typeKey: 'software', simplified: false });
+      snap.projectWorkTypes.push({ projectId: id, workTypeIds });
+    }
+    const fieldIds = snap.fields.map((f) => f.id);
+    for (let k = 0; k < 10; k++) {
+      snap.fieldSchemes.push({
+        id: String(500 + k), name: `${TEAMS[k % TEAMS.length] as string} field scheme ${k + 1}`, description: null, isDefault: false,
+        projectIds: projectIds.filter((_, i) => i % 10 === k), fieldIds, reportedFieldsCount: fieldIds.length,
+      });
+    }
+    return snap;
+  }
+
+  it('2,000 custom fields x 500 projects x 10 schemes holding every field: fields.list answers in under 3 s, with every field\'s reach and scheme count', async () => {
+    const h = harness();
+    const snap = largeSchemesSite();
+    await storeSnapshot(h.store, snap);
+    const t0 = performance.now();
+    const list = expectOk(await h.methods['fields.list']({}));
+    const ms = performance.now() - t0;
+    expect(list.total).toBe(snap.fields.length);
+    expect(list.nextOffset).toBeUndefined();
+    const added = list.fields.find((f) => f.field.id === 'customfield_20007');
+    // on the 500 new projects only (the fixture's schemes do not hold it), in all 10 new schemes, each with live projects
+    expect(added?.projectReach).toBe(500);
+    expect(added?.counts.fieldConfigs).toBe(10);
+    // Forge's resolver function stops at 25 s on a slower CPU than a developer machine: the budget leaves room for that
+    expect(ms).toBeLessThan(3000);
+  }, 120_000);
+});
+
+describe('field.options carries the field\'s own row of the field list, so the Field page reads no fields.list page', () => {
+  it('summary equals the fields.list row; a field the snapshot lacks is FIELD_NOT_FOUND', async () => {
+    const h = harness();
+    const snap = fixtureSnapshot();
+    await storeSnapshot(h.store, snap);
+    const list = expectOk(await h.methods['fields.list']({}));
+    for (const row of list.fields) {
+      const opts = expectOk(await h.methods['field.options']({ fieldId: row.field.id })) as FieldOptionsAnswer;
+      expect(opts.summary, row.field.id).toEqual(row);
+    }
+    expectError(await h.methods['field.options']({ fieldId: 'customfield_19999' }), 'FIELD_NOT_FOUND');
+  });
+
+  it('the fixture transport answers the same summary', async () => {
+    const t = createFixtureTransport();
+    const a = await t.invoke('field.options', { fieldId: FX_FIELD.severity });
+    const list = await t.invoke('fields.list', {});
+    expect((expectOk(a) as FieldOptionsAnswer).summary).toEqual(expectOk(list).fields.find((f) => f.field.id === FX_FIELD.severity));
+  });
+});
+
+describe("Jira's hourly app quota: a 429 that a retry in a moment cannot get past names when to try again", () => {
+  const quota429 = (headers: Record<string, string>): JiraFetch => async () => ({ status: 429, headers: { get: (n: string) => headers[n.toLowerCase()] ?? null }, text: async () => '' });
+
+  it('jiraLongWaitOf: a quota reason waits until now plus Retry-After (rounded up to the minute), or the next full UTC hour without one; a burst 429 is not a long wait', () => {
+    const at = new Date('2026-12-20T14:29:13.000Z');
+    const res = (status: number, headers: Record<string, string>) => ({ status, headers: { get: (n: string) => headers[n.toLowerCase()] ?? null } });
+    expect(jiraLongWaitOf(res(429, { 'ratelimit-reason': 'jira-quota-global-based', 'retry-after': '1847' }), at)).toEqual({ until: new Date('2026-12-20T15:00:00.000Z'), quota: true });
+    expect(jiraLongWaitOf(res(429, { 'ratelimit-reason': 'jira-quota-tenant-based' }), at)).toEqual({ until: new Date('2026-12-20T15:00:00.000Z'), quota: true });
+    expect(jiraLongWaitOf(res(429, { 'retry-after': '600' }), at)).toEqual({ until: new Date('2026-12-20T14:40:00.000Z'), quota: false });
+    expect(jiraLongWaitOf(res(429, { 'ratelimit-reason': 'jira-burst-based', 'retry-after': '5' }), at)).toBeNull();
+    expect(jiraLongWaitOf(res(429, {}), at)).toBeNull();
+    expect(jiraLongWaitOf(res(503, { 'retry-after': '600' }), at)).toBeNull();
+    expect(longWaitTime({ until: new Date('2026-12-20T15:00:00.000Z'), quota: true }, at)).toBe('15:00 UTC');
+    expect(longWaitTime({ until: new Date('2026-12-21T00:00:00.000Z'), quota: true }, new Date('2026-12-20T23:40:00.000Z'))).toBe('00:00 UTC on 2026-12-21');
+  });
+
+  it('the admin gate says the hourly limit is used up and when to try again, not "in a moment"; a burst 429 keeps the old message', async () => {
+    const at = new Date('2026-12-20T14:29:13.000Z');
+    const check = jiraAdminCheck(quota429({ 'ratelimit-reason': 'jira-quota-global-based', 'retry-after': '1847' }), () => at);
+    await expect(check('712020:admin')).rejects.toMatchObject({
+      code: ADMIN_CHECK_FAILED,
+      message: 'Config Truth could not check that you are a Jira admin: Jira’s hourly limit on this app’s calls is used up. Try again after 15:00 UTC.',
+    });
+    // through the definitions: every method answers it
+    const h = harness({ fetch: quota429({ 'ratelimit-reason': 'jira-quota-global-based', 'retry-after': '1847' }), now: at });
+    const defs = buildResolverDefinitions(h.deps);
+    const a = (await defs({ call: { functionKey: 'crawl.status', payload: {} as never }, context: {} as never }, { installContext: 'ari:cloud:jira::site/aaaa', principal: { accountId: '712020:admin' } })) as Answer<unknown>;
+    expect(a).toEqual({ ok: false, error: { code: ADMIN_CHECK_FAILED, message: 'Config Truth could not check that you are a Jira admin: Jira’s hourly limit on this app’s calls is used up. Try again after 15:00 UTC.' } });
+    await expect(jiraAdminCheck(quota429({ 'ratelimit-reason': 'jira-burst-based', 'retry-after': '2' }), () => at)('a')).rejects.toMatchObject({
+      message: 'Config Truth could not check that you are a Jira admin: Jira answered 429 to the permission check. Try again in a moment.',
+    });
+  });
+
+  it('field.valueCount: a quota 429 is a note with the time and no Try again', async () => {
+    const at = new Date('2026-12-20T14:29:13.000Z');
+    const h = harness({ fetch: quota429({ 'ratelimit-reason': 'jira-quota-global-based', 'retry-after': '1847' }), now: at });
+    const v = expectOk(await h.methods['field.valueCount']({ fieldId: 'customfield_10031' }));
+    expect(v.count).toBeNull();
+    expect(v.note).toBe('Jira’s hourly limit on this app’s calls is used up, so no count is shown. Try again after 15:00 UTC.');
+    expect(valueCountNoteAsksRetry(v.note)).toBe(false);
+    // a burst 429 still asks to try again in a moment
+    const b = harness({ fetch: quota429({ 'ratelimit-reason': 'jira-burst-based', 'retry-after': '2' }), now: at });
+    expect(valueCountNoteAsksRetry(expectOk(await b.methods['field.valueCount']({ fieldId: 'customfield_10031' })).note)).toBe(true);
   });
 });

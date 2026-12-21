@@ -4,8 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { forgeLimitedKvs, main, parseArgs, plannedChanges, LOCAL_BUDGET_MS } from '../scripts/crawl-local';
-import type { FieldOptions } from '../src/api';
+import { forgeLimitedKvs, main, parseArgs, plannedChanges, wholeFieldList, LOCAL_BUDGET_MS } from '../scripts/crawl-local';
+import type { FieldOptions, FieldSummary } from '../src/api';
+import type { ResolverMethods } from '../src/resolver';
+import { fieldsListPage } from '../src/resolver-deps';
 import type { FieldRec } from '../src/model/types';
 import type { JiraFetch, JiraInit } from '../src/jira/fetch';
 import { basicAuthHeader, nodeJiraFetch, readOnlyGuard } from '../src/jira/node-fetch';
@@ -352,5 +354,42 @@ describe('main', () => {
     expect(spy).not.toHaveBeenCalled();
     expect(lines.join('\n')).toMatch(/SITE_API_TOKEN/);
     expect(await main(['--nope'], { env: ENV, print: () => undefined })).toBe(64);
+  });
+});
+
+describe('wholeFieldList: the runner joins every fields.list page', () => {
+  const summary = (id: string) => ({ field: { id, name: id }, projectReach: 0, counts: {} }) as unknown as FieldSummary;
+  const all = ['customfield_1', 'customfield_2', 'customfield_3', 'customfield_4', 'customfield_5'].map(summary);
+  const maps = { idleOnly: { customfield_2: 'unseen' as const }, alsoUsed: { customfield_5: 'maybeUnseen' as const } };
+  // a budget that fits about two fields a page, so the list takes several pages
+  const budget = Buffer.byteLength(JSON.stringify(all.slice(0, 2)), 'utf8') + 400;
+  const pagedMethods = (asOfFor: (offset: number) => string = () => '2026-12-22T00:00:00.000Z') => {
+    const asked: number[] = [];
+    const method = async (payload: { offset?: number }) => {
+      const offset = payload.offset ?? 0;
+      asked.push(offset);
+      return { ok: true as const, value: fieldsListPage(asOfFor(offset), all, maps, offset, budget) };
+    };
+    return { asked, methods: { 'fields.list': method } as unknown as Pick<ResolverMethods, 'fields.list'> };
+  };
+
+  it('asks for every page and answers the whole list in order, with both maps joined', async () => {
+    const { asked, methods } = pagedMethods();
+    const answer = await wholeFieldList(methods);
+    expect(asked.length).toBeGreaterThan(1);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.value.fields.map((f) => f.field.id)).toEqual(all.map((f) => f.field.id));
+    expect(answer.value.total).toBe(5);
+    expect(answer.value.nextOffset).toBeUndefined();
+    expect(answer.value.idleSchemeUse).toEqual({ customfield_2: 'unseen' });
+    expect(answer.value.unseenSchemeUseOfUsedFields).toEqual({ customfield_5: 'maybeUnseen' });
+  });
+
+  it('a page from another snapshot is SNAPSHOT_CHANGED, not a list mixed from two snapshots', async () => {
+    const { methods } = pagedMethods((offset) => (offset === 0 ? '2026-12-22T00:00:00.000Z' : '2026-12-22T01:00:00.000Z'));
+    const answer = await wholeFieldList(methods);
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.error.code).toBe('SNAPSHOT_CHANGED');
   });
 });

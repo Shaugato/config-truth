@@ -10,6 +10,14 @@ import type { Transport } from '../transport';
 
 const POLL_MS = 3000;
 
+/**
+ * Jira's hourly quota on an app's REST calls (developer.atlassian.com/cloud/jira/platform/rate-limiting): on the default
+ * tier one quota is shared by every site that installs the app, and once it is spent Jira refuses the app's calls until
+ * the next full UTC hour.
+ */
+export const JIRA_QUOTA_NOTE =
+  'Jira limits the calls an app makes in an hour, and by default every site that installs the app shares one limit. When it is used up, Jira refuses the app’s calls until the next full hour (UTC): until then a crawl cannot read the site, and the pages cannot check that you are a Jira admin.';
+
 export function OverviewPage({ transport }: { transport: Transport }) {
   const status = useAnswer(transport, 'crawl.status', {}, 'status');
   const coverage = useAnswer(transport, 'snapshot.coverage', {}, 'coverage');
@@ -93,6 +101,7 @@ export function OverviewPage({ transport }: { transport: Transport }) {
           <p className="muted small">
             Ten stages, read in order through <code>asApp()</code> REST calls. A stage that Jira refuses (no Jira Software, no JSM) is skipped and listed under Not covered, never guessed.
           </p>
+          <p className="muted small">{JIRA_QUOTA_NOTE}</p>
           <button type="button" className="btn btn--primary" onClick={onStart} disabled={(running && !stale) || start.pending || status.load.state === 'loading'}>
             {running && !stale ? 'Crawl running…' : start.pending ? 'Starting…' : stale ? 'Restart crawl' : 'Start crawl'}
           </button>

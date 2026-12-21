@@ -41,6 +41,23 @@ export function ruleTypeLabel(ruleType: string, ruleSubType: string | null = nul
   return RULE_TYPE_LABEL[low] ?? ruleType;
 }
 
+/**
+ * A rule Jira itself ships: a newer rule key `system:*` (system:update-field, system:check-field-value,
+ * system:validate-field-value, ...), or a legacy type, written as Jira's older API writes its own rules
+ * (FieldRequiredValidator, UpdateIssueFieldFunction: a bare name) or under Jira's own `com.atlassian.jira.` package;
+ * and the field was not found inside a JSON payload (a path marked `(JSON)`, src/crawl/rule-scan.ts), which is how an
+ * app keeps its settings. Every other rule is another app's: a key with an app prefix (connect:*, forge:*), or a
+ * vendor's class. The trash experiments tried only built-in rules [E4, E7], so what such a rule does is never said as
+ * seen.
+ */
+export function isBuiltInRule(ref: Pick<WorkflowRuleRef, 'ruleType' | 'path'>): boolean {
+  if (ref.path.includes('(JSON)')) return false;
+  const low = ref.ruleType.trim().toLowerCase();
+  if (low.startsWith('system:')) return true;
+  if (low.includes(':')) return false;
+  return !low.includes('.') || low.startsWith('com.atlassian.jira.');
+}
+
 /** A validator that requires the field to hold a value (legacy FieldRequiredValidator, or validate-field-value/fieldRequired). */
 export function requiresField(ref: WorkflowRuleRef): boolean {
   return isRequiredFieldValidator(ref.ruleKind, ref.ruleType, ref.ruleSubType);

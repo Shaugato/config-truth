@@ -207,6 +207,8 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
 
   let stage: Stage | null = await acceptEvent(event, status, deps, log);
   if (stage === null) return { ran, handedOver: false };
+  // the run has written nothing yet: the one time a listing of ct:snap: reads only the runs already stored
+  if (STAGES.every((s) => status.stages[s].status === 'pending')) await indexLegacyRuns(deps, log);
   let cursor: string | null = event.stage ? (event.cursor ?? null) : null;
 
   while (stage !== null) {
@@ -296,6 +298,8 @@ async function save(deps: ConsumerDeps, status: CrawlStatus): Promise<void> {
  * failure while publishing leaves the run running and markRunFailed can record it (failed, or done when ct:snap:latest
  * already names the run). Then every other run's keys are removed: the previous latest, and any run that failed, was
  * replaced while stale, or was killed before it finished (deleteRunsExcept), so no run's arrays stay in KVS for good.
+ * A KVS error while removing them is logged: the runs stay in the run index, and removing them is tried again after
+ * the next finished crawl.
  */
 async function finish(deps: ConsumerDeps, status: CrawlStatus, log: (l: string) => void): Promise<void> {
   const coreFailed = CORE_STAGES.some((s) => status.stages[s].status !== 'done');
@@ -330,6 +334,8 @@ async function finish(deps: ConsumerDeps, status: CrawlStatus, log: (l: string) 
  */
 async function scrubPublished(deps: ConsumerDeps, runId: string, log: (l: string) => void): Promise<void> {
   try {
+    // a run this version started and wrote (the run index says so) holds no such record: its arrays are not read again
+    if (!(await deps.store.runMayHoldOldRecords(runId))) return;
     const rewritten = await deps.store.scrubRun(runId);
     if (rewritten.length > 0) log(`run ${runId}: ${rewritten.join(', ')} rewritten without personal data an earlier version stored`);
   } catch (e) {
@@ -337,7 +343,28 @@ async function scrubPublished(deps: ConsumerDeps, runId: string, log: (l: string
   }
 }
 
+/**
+ * Removes every run's keys but `keep`. A KVS error is logged, not thrown: the run is already saved (done or failed), and
+ * the runs left stay in the run index, so removing them is tried again after the next finished crawl.
+ */
 async function removeOtherRuns(deps: ConsumerDeps, keep: readonly string[], log: (l: string) => void): Promise<void> {
-  const removed = await deps.store.deleteRunsExcept(keep);
-  if (removed.runIds.length > 0) log(`removed ${removed.keys} keys of ${removed.runIds.join(', ')}`);
+  try {
+    const removed = await deps.store.deleteRunsExcept(keep);
+    if (removed.runIds.length > 0) log(`removed ${removed.keys} keys of ${removed.runIds.join(', ')}`);
+  } catch (e) {
+    log(`the keys of earlier runs could not all be removed now (${errorLine(e)}); they are tried again after the next finished crawl`);
+  }
+}
+
+/**
+ * Indexes the runs earlier versions stored (SnapshotStore indexLegacyRuns), when a run starts. A KVS error is logged,
+ * not thrown: the crawl goes on, and the next crawl start tries again.
+ */
+async function indexLegacyRuns(deps: ConsumerDeps, log: (l: string) => void): Promise<void> {
+  try {
+    const found = await deps.store.indexLegacyRuns();
+    if (found.length > 0) log(`runs an earlier version of the app stored: ${found.join(', ')}; a finished crawl removes them, except the latest snapshot`);
+  } catch (e) {
+    log(`runs an earlier version of the app stored could not be looked for now (${errorLine(e)}); they are looked for when the next crawl starts`);
+  }
 }

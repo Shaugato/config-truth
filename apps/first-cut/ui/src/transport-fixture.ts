@@ -3,12 +3,12 @@
 // opened as static/admin/index.html?fixture=1 outside Forge and shows the same answers, refusals and messages included. A started crawl advances one stage per
 // crawl.status poll (about 3 s each on the Overview), so the activity trace can be watched and screenshotted.
 import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
-import { fieldOptions, fieldSummaries, impactOf } from '../../src/impact/engine';
+import { fieldSummaries, impactOf } from '../../src/impact/engine';
 import type { CrawlStatus, Snapshot, Stage } from '../../src/model/types';
 import { STAGES, emptySnapshot, numericFieldId } from '../../src/model/types';
 import {
-  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, idleSchemeUseByField, importAutomationPart, packImpactReport, parseChange, parseValueCountPayload,
-  toAnswerError, uncountableAnswer, withWorkTypesByScheme,
+  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, packImpactReport, parseChange, parseValueCountPayload,
+  toAnswerError, uncountableAnswer,
 } from '../../src/resolver-deps';
 import type { FieldOptionsAnswer } from '../../src/resolver-deps';
 import { memoryKvs } from '../../src/store/kvs';
@@ -26,6 +26,8 @@ export interface FixtureOptions {
   now?: () => Date;
   /** how many crawl.status polls one stage takes (default 1) */
   pollsPerStage?: number;
+  /** the fields.list page budget in bytes of JSON (default the resolver's FIELDS_LIST_ANSWER_BUDGET); small in tests of paging */
+  fieldsListBudget?: number;
 }
 
 export class FixtureBackend {
@@ -37,9 +39,11 @@ export class FixtureBackend {
   readonly importStaging: KvsLike = memoryKvs();
   private readonly now: () => Date;
   private readonly pollsPerStage: number;
+  private readonly fieldsListBudget: number | undefined;
 
   constructor(o: FixtureOptions = {}) {
     this.now = o.now ?? (() => new Date());
+    this.fieldsListBudget = o.fieldsListBudget;
     this.pollsPerStage = Math.max(1, o.pollsPerStage ?? 1);
     this.snapshot = fixtureSnapshot();
     this.current = { runId: FIXTURE_RUN_ID, startedAt: FIXTURE_STARTED_AT, finishedAt: this.snapshot.asOf, state: 'done', stages: fixtureStages(), lastEventAt: this.snapshot.asOf };
@@ -107,8 +111,9 @@ export class FixtureBackend {
       case 'snapshot.coverage':
         return coverageOf(this.snapshotOrThrow());
       case 'fields.list': {
+        const offset = fieldsListOffsetOf(payload);
         const snap = this.snapshotOrThrow();
-        return { asOf: snap.asOf, fields: fieldSummaries(snap), idleSchemeUse: idleSchemeUseByField(snap) };
+        return fieldsListPage(snap.asOf, fieldSummaries(snap), idleSchemeUseMaps(snap), offset, this.fieldsListBudget);
       }
       case 'field.impact': {
         const fieldId = fieldIdOf(payload);
@@ -121,7 +126,7 @@ export class FixtureBackend {
       case 'field.options': {
         const fieldId = fieldIdOf(payload);
         const snap = this.snapshotOrThrow();
-        const answer: FieldOptionsAnswer = withWorkTypesByScheme(snap, fieldOptions(snap, fieldId), fieldId);
+        const answer: FieldOptionsAnswer = fieldOptionsAnswerOf(snap, fieldId);
         // the description the resolver reads live from Jira (the snapshot holds none)
         return snap.fields.some((f) => f.id === fieldId) ? { ...answer, liveDescription: FIXTURE_FIELD_DESCRIPTIONS[fieldId] ?? null } : answer;
       }

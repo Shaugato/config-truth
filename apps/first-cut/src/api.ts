@@ -92,9 +92,14 @@ export interface Methods {
       notCovered: string[];
     };
   };
-  /** Every custom field with its dependent counts, for the list page. */
+  /**
+   * Every custom field with its dependent counts, for the list page, one page at a time: Forge refuses an invoke answer
+   * over 5 MB, so an answer holds the fields from `offset` (default 0) that fit its budget (src/resolver-deps.ts
+   * fieldsListPage), and `nextOffset` is where the next page starts (absent on the last page). The page asks for every
+   * page and joins them (ui/src/hooks.ts wholeFieldsList); the maps cover the fields of their own page.
+   */
   'fields.list': {
-    payload: Record<string, never>;
+    payload: { offset?: number };
     answer: {
       asOf: string;
       fields: FieldSummary[];
@@ -104,6 +109,17 @@ export interface Methods {
        * missing here is in a scheme a listed project uses, or in no field scheme at all.
        */
       idleSchemeUse?: Record<string, IdleSchemeUse>;
+      /**
+       * Field-schemes sites: the fields that a scheme a listed project uses holds AND that a scheme no listed project
+       * uses also holds, when a project the app cannot see uses ('unseen') or may use ('maybeUnseen') such a scheme
+       * (the strongest of them). Such a field that reaches no listed project may still be available in a project the
+       * app cannot see, so its Reach cell must not blame work types alone.
+       */
+      unseenSchemeUseOfUsedFields?: Record<string, Exclude<IdleSchemeUse, 'none'>>;
+      /** how many custom fields the snapshot holds (every page) */
+      total?: number;
+      /** the offset of the next page; absent on the last page */
+      nextOffset?: number;
     };
   };
   /** The impact of one change to one field. */

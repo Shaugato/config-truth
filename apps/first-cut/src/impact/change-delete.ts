@@ -2,7 +2,7 @@
 import { numericFieldId, type FieldRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
 import { linkFor } from './links';
 import { hasLiveProject, isAvailable, type SnapshotIndex } from './index';
-import { byNameClauseUse, emptyClauseUse, fieldsUnknownToJql, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
+import { byNameClauseUse, emptyClauseUse, fieldsUnknownToJql, isListOnlyField, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
 import { fit, named } from './summary';
 import {
   andList, automationRuleSubject, automationRules, boardFieldUseSubject, boardSubject, componentWords, configItemSubject, contextSubject,
@@ -15,7 +15,7 @@ import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
 import {
   BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, TRASHED_RULE_NOTE, jqlUnknownFieldError,
-  jqlUnknownSortError, ruleCaseOf, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
+  jqlUnknownSortError, ruleCaseOf, UNTESTED_RULE_CASES, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
 } from './verdicts';
 
 /**
@@ -75,6 +75,16 @@ export const TRASHED_FIELD_NOTE = 'Atlassian: a trashed field is removed from an
  * field may still store values, hidden there, which JQL still matches [E2]; the snapshot does not record them.
  */
 export const HIDDEN_VALUES_ELSEWHERE = 'the projects named are those where the field is available; a project whose field scheme no longer holds it may still store values, hidden there (JQL still matches them), which the snapshot does not record';
+
+/**
+ * Said instead of HIDDEN_VALUES_ELSEWHERE when the field is available in no project the app can see, so the row names
+ * none: a field recorded from GET /field's list alone may be a team-managed project's own field, which no field scheme
+ * holds (jql-scope.ts listOnlyFieldIds), and the crawl does not read which project holds it; any other such field may
+ * still have values stored, hidden, in projects whose field scheme no longer holds it [E2].
+ */
+export const NO_PROJECT_NAMED = (listOnly: boolean): string => listOnly
+  ? 'the row names no project: no field scheme of a project the app can see holds the field; it may be a team-managed project\'s own field (a team-managed project keeps its fields outside field schemes), and which project holds it was not read'
+  : 'the row names no project: the field is available in no project the app can see; a project whose field scheme no longer holds it may still store values, hidden there (JQL still matches them), which the snapshot does not record';
 
 /** Restoring the field from the trash brings back what names it (README F-11 row; observed in E4). */
 const RESTORE_REPAIRS = 'restoring the field from the trash within 60 days repairs it';
@@ -208,7 +218,7 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
       : `workflow ${W} lists no project, but the workflows stage did not keep all its warnings, so whether its projects were read, and so whether any project runs transition ${t}, is not known`;
     const text = ruleText(t, unread);
     return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
-      kind === 'otherValidator' ? text : `If a project uses workflow ${W}, ${lowerFirst(text)}`,
+      UNTESTED_RULE_CASES.has(kind) ? text : `If a project uses workflow ${W}, ${lowerFirst(text)}`,
       DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, why));
   }
   const without = ruleProjectsWithoutField(ix, ref, field);
@@ -264,7 +274,8 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
   }
   const notTested = kind === 'postFunction' ? `whether it also fails in ${where}, was not tested`
     : kind === 'condition' ? `whether it is also hidden in ${where}, was not tested`
-      : `in ${where}, what the validator checks was not tested either`;
+      : kind === 'otherValidator' || kind === 'appValidator' ? `in ${where}, what the validator checks was not tested either`
+        : `in ${where}, what the rule does was not tested either`;
   return verdict('workflows', open.effect, open.rule, subject, open.consequence(t, name, `${used}; ${notTested}`), ruleSummaryWhenGone(ref, name));
 }
 
@@ -365,7 +376,7 @@ function hiddenRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec,
   }
   const text = kind === 'requiredValidator' && stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop) : open.consequence(t, name, used);
   return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
-    kind === 'otherValidator' ? text : `${cond}, ${lowerFirst(text)}`,
+    UNTESTED_RULE_CASES.has(kind) ? text : `${cond}, ${lowerFirst(text)}`,
     DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, 'hidden'));
 }
 
@@ -382,6 +393,9 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   // field scheme no longer holds the field are hidden there but still match JQL [E2], and the snapshot cannot see them
   const where = ix.fieldProjectIds(field.id);
   const elsewhere = ix.fieldModel === 'fieldSchemes' && ix.snapshot.projects.some((p) => !p.simplified && !where.includes(p.id));
+  // with no project named, the note says why rather than "the projects named are ..."
+  const whereNote = ix.fieldModel !== 'fieldSchemes' ? null
+    : where.length === 0 ? NO_PROJECT_NAMED(isListOnlyField(ix, field.id)) : elsewhere ? HIDDEN_VALUES_ELSEWHERE : null;
   // a field no field scheme a live project uses holds is already unknown to JQL and its values already hidden [E3, E2d]:
   // nothing stops showing at once, and validation does not newly fail (fieldsUnknownToJql)
   const idle = fieldsUnknownToJql(ix)?.has(field.id) === true;
@@ -390,7 +404,7 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
       withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field), DELETE_IDLE_DATA_VERDICT.consequence, DELETE_IDLE_DATA_VERDICT.summary)
     : verdict('data', 'BREAKS', 'F-11',
       withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field),
-      `Values stop showing and editing at once (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good${elsewhere ? `; ${HIDDEN_VALUES_ELSEWHERE}` : ''}`,
+      `Values stop showing and editing at once (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good${whereNote === null ? '' : `; ${whereNote}`}`,
       'Values stop showing at once, and can be restored from the trash for 60 days'));
 
   // one item per JQL text; how it names the field decides what search still returns, and Jira's error quotes that clause.
@@ -485,8 +499,22 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   const transitionOrder = [...new Set(refs.map((r) => `${r.workflowId}/${r.transitionId}`))];
   const rank = (ref: WorkflowRuleRef): number => transitionOrder.indexOf(`${ref.workflowId}/${ref.transitionId}`) * 2
     + (ruleCaseOf(ref) === 'postFunction' || ruleCaseOf(ref) === 'condition' ? 0 : 1);
+  // another app's post function or condition on the same transition: what it does was not tested, so a required-field
+  // validator's row that says Jira lets the transition complete says that rule may still stop it
+  const appBeside = new Map<string, 'post function' | 'condition'>();
+  for (const ref of refs) {
+    const kind = ruleCaseOf(ref);
+    const key = `${ref.workflowId}/${ref.transitionId}`;
+    if (kind === 'appPostFunction') appBeside.set(key, 'post function');
+    else if (kind === 'appCondition' && !appBeside.has(key)) appBeside.set(key, 'condition');
+  }
   for (const ref of [...refs].sort((a, b) => rank(a) - rank(b))) {
-    items.push(deleteRuleRow(ix, ref, field, stops.get(`${ref.workflowId}/${ref.transitionId}`) ?? null));
+    const key = `${ref.workflowId}/${ref.transitionId}`;
+    const row = deleteRuleRow(ix, ref, field, stops.get(key) ?? null);
+    const app = appBeside.get(key);
+    items.push(app !== undefined && ruleCaseOf(ref) === 'requiredValidator' && stops.get(key) === undefined
+      ? { ...row, consequence: `${row.consequence}; another app's ${app} on the transition also names the field, and whether it stops the transition was not tested` }
+      : row);
   }
 
   for (const rt of ix.requestTypesOf(field.id)) {

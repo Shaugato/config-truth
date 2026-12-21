@@ -28,7 +28,7 @@ describe('removeFromFieldScheme while another live scheme holds the field: NONE 
   it('an EMPTY clause: the same issues as before, never "still matches any values stored"', () => {
     const f = filterRow(impactOf(withFilter('20101', 'project = ITS AND Severity is EMPTY ORDER BY created DESC', ['where']), QF.severity, removeIts), '20101');
     expect(f).toMatchObject({ effect: 'NONE', rule: 'F-29' });
-    expect(f.consequence).toBe("The JQL stays valid, and its clauses on the field match the same issues in ITS as before, although the field is hidden there (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)");
+    expect(f.consequence).toBe("The JQL stays valid, and its clauses on the field match the same issues as before in ITS, although the field is hidden there (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)");
     expect(f.consequence).not.toContain('still matches any values stored');
     expect(f.summary).toBe('Not affected: the JQL stays valid and matches the same issues');
   });
@@ -36,7 +36,7 @@ describe('removeFromFieldScheme while another live scheme holds the field: NONE 
   it('a clause OR-ed with others: the same issues as before', () => {
     const f = filterRow(impactOf(withFilter('20102', 'project = ITS AND (Severity = "S1 Critical" OR priority = Highest)', ['where']), QF.severity, removeIts), '20102');
     expect(f.effect).toBe('NONE');
-    expect(f.consequence).toContain('its clauses on the field match the same issues in ITS as before');
+    expect(f.consequence).toContain('its clauses on the field match the same issues as before in ITS');
   });
 
   it('only in ORDER BY: the same issues come back, and the sort by hidden values was not tested', () => {
@@ -63,7 +63,7 @@ describe('removeFromFieldScheme while another live scheme holds the field: NONE 
     const r = impactOf(s, QF.targetRelease, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     const b = all(r).find((i) => i.objectKind === 'board' && i.objectId === QBOARD.papi)!;
     expect(b.effect).toBe('NONE');
-    expect(b.consequence).toMatch(/^The board shows what its JQL returns: the JQL stays valid, and its clauses on the field match the same issues in PAPI as before/);
+    expect(b.consequence).toMatch(/^The board shows what its JQL returns: the JQL stays valid, and its clauses on the field match the same issues as before in PAPI/);
     expect(b.summary).toBe("Not affected: the board's JQL stays valid and matches the same issues");
   });
 

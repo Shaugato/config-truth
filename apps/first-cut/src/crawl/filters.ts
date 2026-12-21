@@ -16,10 +16,10 @@
 import { query } from '../jira/fetch';
 import type { FilterRec, JqlFieldRef } from '../model/types';
 import { inheritedFilterRefs, isInheritedRef } from './filter-inclusions';
-import { displayNameClauses, findJqlFieldRefs } from './jql-refs';
+import { displayNameClauses, findJqlFieldRefsWith, jqlRefIndex } from './jql-refs';
 import { NO_USER_FIELDS, jqlUserFieldsOf, redactJqlUsers } from './jql-redact';
 import type { JqlUserFields } from './jql-redact';
-import type { JqlNamedField } from './jql-refs';
+import type { JqlNamedField, JqlRefIndex } from './jql-refs';
 import type { StageContext, StageRunner } from './stage';
 import { asArr, asObj, idStr, mergeByKey, num, pageFromCursor, seqCursor, str } from './shared';
 
@@ -75,9 +75,10 @@ export function parseFilter(raw: unknown, users: JqlUserFields = NO_USER_FIELDS)
   };
 }
 
-function refsOfFilter(f: FilterRec, fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlFieldRef[] {
+/** A filter's rows; `index` is built once per invocation from the fields (jqlRefIndex), not once per filter. */
+function refsOfFilter(f: FilterRec, index: JqlRefIndex): JqlFieldRef[] {
   if (f.jql === '') return [];
-  return findJqlFieldRefs(f.jql, fields, systemFields).map((ref) => ({
+  return findJqlFieldRefsWith(f.jql, index).map((ref) => ({
     sourceKind: 'filter' as const,
     sourceId: f.id,
     subId: null,
@@ -141,7 +142,8 @@ export const filtersStage: StageRunner = {
     const filters = mergeByKey(existing, added, (f) => f.id);
     // inherited rows are recomputed from the direct ones once every filter is read
     const kept = existingRefs.filter((r) => !isInheritedRef(r) && (r.sourceKind !== 'filter' || !seen.has(r.sourceId)));
-    const fresh = added.flatMap((f) => refsOfFilter(f, fields, systemFields));
+    const index = jqlRefIndex(fields, systemFields);
+    const fresh = added.flatMap((f) => refsOfFilter(f, index));
     logDisplayNameRefs(ctx, 'filters', fresh, fields, systemFields);
     const direct = [...kept, ...fresh];
     const inherited = page.nextStartAt === null ? inheritedFilterRefs(filters, direct, { warn: (t) => ctx.warn(t), log: (t) => ctx.log(t) }) : [];

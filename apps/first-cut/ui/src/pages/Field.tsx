@@ -37,8 +37,14 @@
 // ticking none and is sent as that. Long project-key lists (the lede, the snapshot card, the scheme selector) show the
 // first keys and "and N more projects", with every key in a title. A "Make required" report's data row shows the live
 // count of issues without a value (field.valueCount with requiredIn; the resolver rebuilds the engine's JQL).
-// Whether Delete and Rename apply (the field's lock) is known only once fields.list answers, so until then no change is
-// evaluated and no chip is active: the page says it is reading the field instead of showing Delete as the change.
+// The field's own row of the field list (lock state, type, reach, dependent counts) comes with field.options
+// (FieldOptionsAnswer.summary): the page never asks for the whole field list, which on a large site takes several
+// fields.list calls that each read every array of the list again. Whether Delete and Rename apply (the field's lock) is
+// known only once field.options answers, so until then no change is evaluated and no chip is active: the page says it
+// is reading the field instead of showing Delete as the change. When field.options cannot be read the Delete report is
+// asked for anyway. A field the snapshot does not hold (FIELD_NOT_FOUND: deleted in Jira, or created after the last
+// crawl, and opened from a list read before) gets one info notice, no active chip and no report: asking again gives the
+// same answer until a new crawl, so there is no Try again (as for BAD_REQUEST).
 // The field's description comes from field.options, which reads it live from Jira (the app stores none); when that
 // read fails, the card shows no Description row and nothing else changes.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -50,7 +56,7 @@ import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, VALUE_COUNT_SCOPE, r
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
   EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
-  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, noLinkReason, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
+  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, noLinkReason, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
   rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
@@ -73,6 +79,12 @@ export const SELECTION_DEBOUNCE_MS = 350;
 
 /** The Remove from screen chip's title while field.options has not answered (not listed with the blocked chips: it is not a refusal). */
 const SCREENS_LOADING = 'Reading the field’s screens…';
+
+/** The info notice for a field the latest snapshot does not hold (field.options or field.impact answered FIELD_NOT_FOUND). */
+export const FIELD_NOT_IN_SNAPSHOT =
+  'This field is not in the latest snapshot. It may have been deleted in Jira, or created after the last crawl. Go back to All fields to see the fields the snapshot holds.';
+/** The title of every change chip of a field the latest snapshot does not hold. */
+const NOT_IN_SNAPSHOT_CHIP = 'The field is not in the latest snapshot.';
 
 /** Why Hide in field configuration is disabled when field.options lists no field configuration. */
 const NO_CONFIG_REASON = 'The snapshot lists no field configuration that a project uses (the field configurations stage may not have completed).';
@@ -139,7 +151,7 @@ function emptyValuesRowJql(report: ImpactReport): string | null {
 
 /**
  * `fieldName` is the name the Fields page showed for the field (the route carries it), so the title is the field's name
- * from the first frame instead of its id until fields.list answers; the snapshot's name replaces it once it is read.
+ * from the first frame instead of its id until field.options answers; the snapshot's name replaces it once it is read.
  */
 export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading = false, onBack }: {
   transport: Transport;
@@ -150,15 +162,21 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   siteReading?: boolean;
   onBack: () => void;
 }) {
-  const list = useAnswer(transport, 'fields.list', {}, 'fields');
   const count = useAnswer(transport, 'field.valueCount', { fieldId }, `count:${fieldId}`);
   const options = useAnswer(transport, 'field.options', { fieldId }, `options:${fieldId}`);
-  const listSummary: FieldSummary | null = list.load.value?.fields.find((f) => f.field.id === fieldId) ?? null;
-  // the Delete report is asked for once the field list says the field is not locked (Jira forbids deleting a locked one);
-  // when the list cannot be read, it is asked for anyway
-  const listSettled = list.load.value !== null || list.load.state === 'error';
+  /**
+   * the field's own row of the field list, from the last field.options answer (kept while a Try again runs or fails);
+   * null until it answers, or when the answer has none
+   */
+  const optionsSummary = (options.load.value as (FieldOptions & Partial<FieldOptionsAnswer>) | null)?.summary;
+  const fieldSummary: FieldSummary | null = optionsSummary?.field.id === fieldId ? optionsSummary : null;
+  /** the latest snapshot does not hold the field: no change applies, and asking again gives the same answer until a new crawl */
+  const notInSnapshot = options.load.state === 'error' && options.load.error.code === 'FIELD_NOT_FOUND';
+  // the Delete report is asked for once field.options says the field is not locked (Jira forbids deleting a locked one);
+  // when the options cannot be read, it is asked for anyway; never for a field the snapshot does not hold
+  const fieldSettled = options.load.value !== null || options.load.state === 'error';
   const baselineKey = `impact:${fieldId}:delete`;
-  const baseline = useAnswer(transport, 'field.impact', { fieldId, change: { kind: 'delete' } }, baselineKey, listSettled && listSummary?.field.isLocked !== true);
+  const baseline = useAnswer(transport, 'field.impact', { fieldId, change: { kind: 'delete' } }, baselineKey, fieldSettled && !notInSnapshot && fieldSummary?.field.isLocked !== true);
 
   const [kind, setKind] = useState<Kind>('delete');
   const [newName, setNewName] = useState('');
@@ -171,7 +189,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   /** the picked direction of "Make required/optional", used when the scheme holds the field required for some work types and optional for others */
   const [direction, setDirection] = useState<'required' | 'optional'>('required');
 
-  const summary = listSummary;
+  const summary = fieldSummary;
   const baseReport: ImpactReport | null = baseline.load.state === 'ok' ? baseline.load.value : null;
 
   const opts = useMemo(() => normaliseOptions(options.load.state === 'ok' ? options.load.value : null), [options.load]);
@@ -265,6 +283,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
 
   /** Why a chip is disabled, or null when its change can be evaluated. */
   function chipBlock(k: Kind): string | null {
+    if (notInSnapshot) return NOT_IN_SNAPSHOT_CHIP;
     if (locked && (k === 'delete' || k === 'rename')) return LOCKED_FIELD_REFUSAL;
     if (k === 'removeFromScreen' && opts && screens.length === 0) return 'The field sits on no screen in the snapshot.';
     // the options call failed: there is no screen to pick, so the change cannot be judged
@@ -284,8 +303,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   }
 
   const available: readonly Kind[] = offered.filter((k) => chipBlock(k) === null);
-  /** the field list has not answered: whether the field is locked (so whether Delete and Rename apply) is not known yet */
-  const readingField = !listSettled;
+  /** field.options has not answered: whether the field is locked (so whether Delete and Rename apply) is not known yet */
+  const readingField = !fieldSettled;
   /** the picked change when it applies, else the first that does; null when none does, or while the field is being read */
   const effectiveKind: Kind | null = readingField ? null : available.includes(kind) ? kind : (available[0] ?? null);
   const activeScheme = effectiveKind === 'removeFromFieldScheme' ? removeScheme : effectiveKind === 'setRequiredInFieldScheme' ? requiredScheme : null;
@@ -408,6 +427,10 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
    */
   const availableSet = new Set(availableKeys);
   const granting = holding.filter((s) => s.projectKeys.some((k) => availableSet.has(k)));
+  /** the schemes that hold the field and that no listed project uses (the Field schemes row lists them after the others) */
+  const idleSchemes = opts?.idleSchemes ?? [];
+  /** every scheme holding the field makes it available somewhere: the lede says "available in X through N field schemes" */
+  const grantsThroughAll = granting.length === holding.length && idleSchemes.length === 0;
   /** the projects the field is available in, shortened: "all projects" when the engine's reach says every project (as the Fields page) */
   const availableText = projectKeysText(availableKeys, (summary?.projectReach ?? 0) < 0 && availableKeys.length > 1);
   const liveProjectCount = opts?.liveProjectCount ?? null;
@@ -415,8 +438,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const schemeKeysText = (s: SchemeOption) => projectKeysText(s.projectKeys, schemeCoversEveryProject(s, liveProjectCount));
 
   const chipLabel = (k: Kind): string => kindLabel(k, makeRequired);
-  /** every chip's state is known: the field list and the options answered (or failed), so no chip can still become disabled */
-  const chipsSettled = listSettled && (opts !== null || options.load.state === 'error');
+  /** every chip's state is known: the options answered (or failed), so no chip can still become disabled */
+  const chipsSettled = opts !== null || options.load.state === 'error';
   /** said only once every chip's state is known: before that, a change named here could still turn out not to apply */
   const lockedNote = locked && chipsSettled && available.length > 0
     ? `Jira locks this field, so it cannot be deleted or renamed. ${andList(available.map(chipLabel))} still ${available.length === 1 ? 'applies' : 'apply'}.`
@@ -452,13 +475,13 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   }
 
   const schemeKind: SchemeKind | null = effectiveKind === 'removeFromFieldScheme' || effectiveKind === 'setRequiredInFieldScheme' ? effectiveKind : null;
-  const blockedChips = offered.map((k) => ({ k, block: chipBlock(k) })).filter((c) => c.block !== null && c.block !== SCREENS_LOADING && !(locked && (c.k === 'delete' || c.k === 'rename')));
+  // a field the snapshot does not hold has one notice, not a reason per chip
+  const blockedChips = notInSnapshot ? [] : offered.map((k) => ({ k, block: chipBlock(k) })).filter((c) => c.block !== null && c.block !== SCREENS_LOADING && !(locked && (c.k === 'delete' || c.k === 'rename')));
   /**
-   * What the section says while it cannot yet show a change: the field list has not answered, or (a locked field, whose
-   * only change left waits for its screens) no change applies yet and the options have not answered. Without it the
-   * section would be disabled chips with no text, their reasons only in hover titles.
+   * What the section says while it cannot yet show a change: field.options (the lock and the change options) has not
+   * answered. Without it the section would be disabled chips with no text, their reasons only in hover titles.
    */
-  const readingLine = readingField ? 'Reading the field…' : !chipsSettled && effectiveKind === null ? 'Reading which changes apply…' : null;
+  const readingLine = readingField ? 'Reading the field…' : null;
   const readingLineId = useId();
 
   return (
@@ -467,11 +490,16 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
         ← All fields
       </button>
 
-      {/* shown whenever the list failed, also once the Delete report has supplied the name: the type, reach, last use and
-          lock state come only from the list, and Try again is the way to read them */}
-      {list.load.state === 'error' ? <ErrorNotice error={list.load.error} title={field ? 'Could not read the field’s details' : 'Could not read the field'} onRetry={list.reload} /> : null}
+      {/* shown whenever field.options failed, also once the Delete report has supplied the name: the type, reach, last
+          use, lock state and the change options come only from it, and Try again is the way to read them. A field the
+          snapshot does not hold is an info notice with no Try again: asking again gives the same answer until a new crawl */}
+      {notInSnapshot ? (
+        <Notice kind="info">{FIELD_NOT_IN_SNAPSHOT}</Notice>
+      ) : options.load.state === 'error' ? (
+        <ErrorNotice error={options.load.error} title={field ? 'Could not read the field’s details' : 'Could not read the field'} onRetry={options.reload} />
+      ) : null}
 
-      <h1 className="page-title">{field?.name ?? fieldName ?? (listSettled ? fieldId : 'Loading field…')}</h1>
+      <h1 className="page-title">{field?.name ?? fieldName ?? (fieldSettled ? fieldId : 'Loading field…')}</h1>
       <p className="page-lede">
         <span className="mono">{fieldId}</span>
         {summary ? (
@@ -483,12 +511,14 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
             {model === 'fieldSchemes' ? (
               holding.length === 0
                 ? // a scheme no listed project uses can still hold it (one only a project the app cannot see uses, or none)
-                  (idleSchemesPhrase(opts?.idleSchemes ?? []) ?? 'in no field scheme, so available in no project')
+                  (idleSchemesPhrase(idleSchemes) ?? 'in no field scheme, so available in no project')
                 : (
+                  // "held by N" counts every scheme the Field schemes row lists, those no listed project uses too; with
+                  // no listed project granting it, a scheme a project the app cannot see uses makes it "no project the app can see"
                   <>
-                    {granting.length === holding.length ? 'available in ' : `held by ${plural(holding.length, 'field scheme')}; available in `}
-                    <span title={availableText.full ?? undefined}>{availableText.text || 'no project'}</span>
-                    {granting.length === holding.length ? ` through ${plural(holding.length, 'field scheme')}` : ''}
+                    {grantsThroughAll ? 'available in ' : `held by ${plural(holding.length + idleSchemes.length, 'field scheme')}; available in `}
+                    <span title={availableText.full ?? undefined}>{availableText.text || noProjectText(idleSchemes)}</span>
+                    {grantsThroughAll ? ` through ${plural(holding.length, 'field scheme')}` : ''}
                   </>
                 )
             ) : model !== null && contextsUnread ? (
@@ -599,12 +629,14 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                 <LinkButton url={fieldLink} label="Open field in Jira" noLink={noLinkReason(baseUrl, fieldPath, siteReading)} onOpen={(u) => void transport.open(u)} />
               </dd>
             </dl>
-          ) : list.load.state === 'error' ? (
-            <p className="muted">Not read: the field list could not be read. Use Try again above.</p>
-          ) : list.load.state === 'loading' ? (
+          ) : notInSnapshot ? (
+            <p className="muted">This field is not in the latest snapshot.</p>
+          ) : options.load.state === 'error' ? (
+            <p className="muted">Not read: the field’s details could not be read. Use Try again above.</p>
+          ) : options.load.state === 'loading' ? (
             <Loading what="the field" />
           ) : (
-            <p className="muted">This field is not in the snapshot.</p>
+            <p className="muted">Not read: the answer did not include the field’s details.</p>
           )}
         </div>
       </div>
@@ -635,7 +667,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
         </p>
       ) : null}
       {lockedNote ? <p className="muted small">{lockedNote}</p> : null}
-      {effectiveKind === null && chipsSettled ? (
+      {effectiveKind === null && chipsSettled && !notInSnapshot ? (
         <Notice kind="info">
           {!locked
             ? 'None of these changes applies to this field; each chip says why.'
@@ -655,7 +687,6 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
           The snapshot does not say whether this site uses field schemes or field configurations (the Field schemes stage did not finish), so only the changes that work the same way under both are offered. Run a new crawl to judge hiding, requiring or limiting the field.
         </Notice>
       ) : null}
-      {options.load.state === 'error' ? <ErrorNotice error={options.load.error} title="The change options could not be read" onRetry={options.reload} /> : null}
 
       {effectiveKind === 'rename' ? (
         <div className="toolbar">
@@ -833,7 +864,11 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
           <p>{reportLoad.error.message}</p>
         </Notice>
       ) : null}
-      {failed && reportLoad.state === 'error' && reportLoad.error.code !== 'NOT_ON_THIS_SITE' && reportLoad.error.code !== BAD_REQUEST ? (
+      {failed && reportLoad.state === 'error' && reportLoad.error.code === 'FIELD_NOT_FOUND' && !notInSnapshot ? (
+        // a crawl that dropped the field finished after the options were read: asking again gives the same answer
+        <Notice kind="info">{FIELD_NOT_IN_SNAPSHOT}</Notice>
+      ) : null}
+      {failed && reportLoad.state === 'error' && !['NOT_ON_THIS_SITE', BAD_REQUEST, 'FIELD_NOT_FOUND'].includes(reportLoad.error.code) ? (
         <ErrorNotice error={reportLoad.error} title="The impact could not be computed" onRetry={reportHook.reload} />
       ) : null}
 
