@@ -1,14 +1,16 @@
 // The workflows stage's primary path: GET /rest/api/3/workflows/search?expand=values.transitions (paged 50; top-level
 // `statuses[]` collected across pages; this is the only search that returns team-managed workflows), per workflow
 // GET /rest/api/3/workflow/{id}/projectUsages and GET /rest/api/3/workflow/{id}/workflowSchemes (cursor paged; a 404
-// per workflow is a warning), and GET /rest/api/3/workflowscheme (paged) for scheme names. The per-workflow loop
+// per workflow is a warning) only for a workflow with at least one rule naming a custom field (any other workflow is
+// stored with projectIds and schemeIds empty: no report reads them), and GET /rest/api/3/workflowscheme (paged) for
+// scheme names when such a workflow is in a scheme. The per-workflow loop
 // checkpoints when the budget runs out, naming the last workflow read (workflows.ts keeps the cursor and the partial
 // arrays); a resume searches again from the start and reads only the workflows the store does not hold yet.
 // Rules here are `{ruleKey, parameters}`; parameters are scanned by rule-scan.ts with root `parameters`.
 // Writes nothing itself: workflows.ts writes what this returns.
 import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
-import { ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
+import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
 import type { StageContext } from './stage';
 import { asArr, asObj, bool, collectCursorPages, fetchOpts, idStr, isItemMiss, skipReason, str } from './shared';
 
@@ -113,7 +115,8 @@ function refsOfWorkflow(o: Record<string, unknown>, id: string, name: string, st
     for (const [ruleKind, node] of kinds) {
       const seen = new Set<string>();
       for (const rule of collectRuleKeyRules(node)) {
-        const ruleSubType = ruleSubTypeOf(rule.parameters);
+        // a post function that clears its field records CLEARS_FIELD_SUBTYPE (the value it sets is not stored)
+        const ruleSubType = ruleSubTypeOf(rule.parameters) ?? (ruleKind === 'postFunction' ? clearSubTypeOf(rule.ruleKey, rule.parameters) : null);
         const ignoreContext = isRequiredFieldValidator(ruleKind, rule.ruleKey, ruleSubType) ? ignoreContextOf(rule.parameters) : null;
         for (const hit of scanRuleForFieldRefs({ type: rule.ruleKey, configuration: rule.parameters }, known, 'parameters')) {
           const key = `${rule.ruleKey}|${hit.fieldId}|${hit.path}`;
@@ -164,10 +167,12 @@ export async function crawlWorkflowsV2(ctx: StageContext, search: WorkflowsV2Sea
   for (let i = 0; i < todo.length; i++) {
     const { o, id } = todo[i]!;
     const name = str(o['name']) ?? id;
-    const projectIds = await usageIds(ctx, id, name, 'projectUsages');
-    const schemeIds = await usageIds(ctx, id, name, 'workflowSchemes');
-    for (const s of schemeIds) schemeIdsSeen.add(s);
     const { refs: wfRefs, transitionCount } = refsOfWorkflow(o, id, name, statusNames, known);
+    // the reports read a workflow's projects and schemes only through a rule ref (src/impact looks a workflow up by a
+    // ref's workflowId), so a workflow with no rule naming a custom field costs no usage call: its lists are left empty
+    const projectIds = wfRefs.length > 0 ? await usageIds(ctx, id, name, 'projectUsages') : [];
+    const schemeIds = wfRefs.length > 0 ? await usageIds(ctx, id, name, 'workflowSchemes') : [];
+    for (const s of schemeIds) schemeIdsSeen.add(s);
     refs.push(...wfRefs);
     // the newer API has no isDefault flag; Jira's built-in default workflow is the one named "jira"
     workflows.push({ id, name, isDefault: bool(o['isDefault']) || name === 'jira', schemeIds, projectIds, transitionCount });

@@ -10,8 +10,8 @@ where that data lives and how to remove it.
 
 Only Jira administrators. The app's page sits in Jira's admin settings, and every request from the page is checked
 first: the app asks your Jira site whether your account holds the "Administer Jira" permission, and refuses the
-request if it does not. To make that check, your Atlassian account id is sent to your own Jira site. The answer is kept
-in the app's memory for up to one minute and is never stored.
+request if it does not. To make that check, your Atlassian account id is sent to your own Jira site. The answer is used
+for that one request and is never kept or stored.
 
 ## What the app reads
 
@@ -38,7 +38,8 @@ browser.
 The app stores, in Forge storage (Atlassian's key-value storage for this app, on Atlassian's infrastructure):
 
 - the latest configuration snapshot: names, ids and settings of the configuration objects listed above, the
-  descriptions of fields, screens and field schemes, and the JQL text of saved filters, quick filters and board sub-filters
+  descriptions of custom fields, and the JQL text of saved filters, quick filters and board sub-filters. Descriptions of
+  screens and field schemes are not stored
 - the status and warnings of the latest crawl
 - the automation references you imported, if any
 - your site's base URL, used to build links into Jira
@@ -46,15 +47,22 @@ The app stores, in Forge storage (Atlassian's key-value storage for this app, on
 The snapshot does not store account ids, user names or email addresses. Queries can name people, so before the JQL of
 a saved filter, quick filter or board sub-filter is stored, the app replaces each person in it with `"(user)"`:
 
-- the values of user clauses, such as `assignee = <account id>` or a user custom field
+- the values of user clauses, such as `assignee = <account id>`, `worklogAuthor`, `agentSessions` owners, or a user
+  custom field (matched by its id or its name, including one Jira's field list leaves out)
 - the user after `BY` in a history clause, such as `status changed BY <account id>`
-- the arguments of functions that take a user, such as `approver(...)`
+- the arguments of functions that take a user, such as `approver(...)`, `pendingApprovalBy(...)` or
+  `spacesLeadByUser(...)`, and the value a `customerDetail(...)` search matches a customer on
 - anything else shaped like an account id or an email address
 
 The rest of the query is kept as written, because the app needs it to tell which fields it uses. A name typed as plain
 text elsewhere in a query, for example in a text search, is not recognised as a person and stays as written. For a
-board that lives in a user's profile, the app does not store that location. A snapshot stored by an earlier version of
-the app is cleaned the same way the first time it is read, and any filter owners it holds are dropped.
+board that lives in a user's profile, the app does not store that location.
+
+A custom field's description is shown on the app's field page, so it is stored, with anything shaped like an account id
+or an email address replaced with `"(user)"`. A name an administrator typed into a description as plain text stays as
+written. A snapshot stored by an earlier version of
+the app is cleaned the same way the first time it is read, and any filter owners and screen or field scheme
+descriptions it holds are dropped.
 
 Issue counts are fetched live when you open a field and are not stored. The app keeps no copy of your data anywhere
 other than Forge storage.

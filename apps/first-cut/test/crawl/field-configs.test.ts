@@ -134,9 +134,9 @@ describe('fieldConfigs stage', () => {
     expect(await fieldConfigsStage.run(b.ctx)).toEqual({ done: true, count: 2 });
     expect(legacy.calls.some((c) => c.startsWith('/rest/api/3/config/fieldschemes'))).toBe(false);
 
-    // failed or refused: the probe decides (here 200, so field schemes)
+    // failed or refused: the probe decides (here 200 listing the default scheme, so field schemes)
     for (const meta of [{ status: 'failed' as const, error: 'JiraHttpError: Jira answered 500' }, { status: 'skipped' as const, warnings: ['fieldSchemes: 403 on first call /rest/api/3/config/fieldschemes; x'] }]) {
-      const probed = fakeJira([{ path: FIELD_SCHEMES_PROBE_PATH, body: { values: [] } }, ...routes]);
+      const probed = fakeJira([{ path: FIELD_SCHEMES_PROBE_PATH, body: { values: [{ id: 1, name: 'Default Field Scheme', isDefault: true }] } }, ...routes]);
       const c = fakeCtx(probed.fetch, { stages: stagesWith(meta) });
       await seed(c, 'projects', PROJECTS);
       expect(await fieldConfigsStage.run(c.ctx)).toEqual({ done: true, count: 0 });

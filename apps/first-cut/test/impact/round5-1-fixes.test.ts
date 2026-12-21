@@ -67,13 +67,13 @@ describe('making a field optional for some work types says the screen stops mark
   it('Severity optional in 36 for Bug: Start work stays NONE FS-02; the screen clause says "on Bug issues" and that which work type uses which workflow was not read', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false, workTypeIds: [WT.bug] });
     const wf = items(r, 'workflows');
-    expect(wf.map((i) => `${i.effect} ${i.rule} ${i.objectId} ${i.projectKeys.join(',')}`)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`]);
-    expect(wf[0]?.consequence).toBe('The validator still requires the field on transition "Start work": making it optional in the scheme does not remove the validator; its screen "Quillbrook incident screen" stops marking the field required on "Bug" issues (seen in the transitions metadata; which work type uses which workflow was not read), but the validator still asks for a value');
+    expect(wf.map((i) => `${i.effect} ${i.rule} ${i.objectId} ${i.projectKeys.join(',')}`)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`, `NONE FS-02 ${WORKFLOW}/41 APPS`]);
+    expect(wf[0]?.consequence).toBe('Transition "Start work" in APPS still requires "Severity" through its validator; its screen "Quillbrook incident screen" stops marking the field required on "Bug" issues (seen in the transitions metadata; which work type uses which workflow was not read)');
   });
 
   it('every work type (no workTypeIds) keeps the earlier sentence, with no "on ... issues"', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false });
-    expect(items(r, 'workflows')[0]?.consequence).toBe('The validator still requires the field on transition "Start work": making it optional in the scheme does not remove the validator; its screen "Quillbrook incident screen" stops marking the field required (seen in the transitions metadata), but the validator still asks for a value');
+    expect(items(r, 'workflows')[0]?.consequence).toBe('Transition "Start work" in APPS still requires "Severity" through its validator; its screen "Quillbrook incident screen" stops marking the field required (seen in the transitions metadata)');
   });
 
   it('README row and docs/field-schemes.md say the same', () => {

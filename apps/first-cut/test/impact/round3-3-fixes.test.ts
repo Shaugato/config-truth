@@ -83,10 +83,11 @@ describe('the make-required post-function row keeps the work-type limit', () => 
     const r = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true, workTypeIds: [WT.submitRequest] });
     const reopen = items(r, 'workflows').find((i) => i.objectId === `${WORKFLOW}/41`);
     expect(reopen).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-26' });
-    expect(reopen?.consequence).toContain('if it clears the field, the "Submit a request or incident" issues it moves end up without a value the field scheme now requires for them (which work type uses which workflow was not read)');
-    expect(reopen?.consequence).not.toContain('end up without a required value');
+    // the fixture's Reopen post function is recorded as clearing Severity (ruleSubType clearsField)
+    expect(reopen?.consequence).toContain('the field scheme now requires the field for "Submit a request or incident" issues, so the "Submit a request or incident" issues it moves are expected to end up without a required value (which work type uses which workflow was not read)');
+    expect(reopen?.consequence).not.toContain('so the issues it moves');
     const whole = items(impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true }), 'workflows').find((i) => i.objectId === `${WORKFLOW}/41`);
-    expect(whole?.consequence).toContain('if it clears the field, which the field scheme now requires, the issues it moves end up without a required value;');
+    expect(whole?.consequence).toContain('the field scheme now requires the field, so the issues it moves are expected to end up without a required value;');
     expect(SET_REQUIRED_POST_FUNCTION_VERDICT.consequence('"T"', 'ITS', '"F"', 'x')).toContain('the issues it moves end up without a required value; x');
   });
 });

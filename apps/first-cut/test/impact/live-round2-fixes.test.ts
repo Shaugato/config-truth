@@ -217,7 +217,7 @@ describe('14. field-configuration sites: required in one of several configuratio
     s.fieldConfigSchemes.find((x) => x.projectIds.includes(P.ITS))!.configIds = [CONFIG.defaultConfig, CONFIG.itsIncident];
     const its = all(impactOf(s, F.severity, { kind: 'removeFromScreen', screenId: SCREEN.itsCreate })).find((i) => i.objectKind === 'project' && i.objectId === P.ITS);
     expect(its).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-26' });
-    expect(its?.consequence).toMatch(/^Jira refuses to create issues whose work type uses field configuration "[^"]+" in ITS without "Severity" \(.*\); if they are created on "ITS incident create", which no longer shows the field, creating them through the UI is expected to fail \(the UI create form was not tested\); the crawl does not read which work type uses which field configuration; /);
+    expect(its?.consequence).toMatch(/^Jira refuses to create issues whose work type uses field configuration "[^"]+" in ITS without "Severity" \(.*\); if they are created on "ITS incident create", which no longer shows the field, creating them through the UI is expected to fail \(the UI create form was not tested\); which work type uses which field configuration is read by the crawl but not kept; /);
     const whole = all(impactOf(quillbrookSnapshot(), F.severity, { kind: 'removeFromScreen', screenId: SCREEN.itsCreate })).find((i) => i.objectKind === 'project' && i.objectId === P.ITS);
     expect(whole).toMatchObject({ effect: 'BREAKS', rule: 'F-26' });
   });

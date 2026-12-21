@@ -6,15 +6,29 @@ import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, form
 import type { FieldSort } from '../format';
 import { useAnswer } from '../hooks';
 import type { Transport } from '../transport';
+import { contextsReadIn } from '../../../src/resolver-deps';
+
+/** The Reach cell of a field whose contexts the last crawl could not all read. */
+export const REACH_NOT_KNOWN = 'Not known (contexts not read)';
 
 export function FieldsPage({ transport, onOpenField }: { transport: Transport; onOpenField: (fieldId: string, fieldName: string) => void }) {
   const list = useAnswer(transport, 'fields.list', {}, 'fields');
   // the field model decides what Reach means: field schemes on field-schemes sites, contexts on the others
   const coverage = useAnswer(transport, 'snapshot.coverage', {}, 'coverage');
   const model = fieldModelOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
-  // Reach says what decides it (field schemes or contexts) only once the coverage answer has named the field model
-  const reachText = (projectReach: number): string =>
-    coverage.load.state === 'ok' ? reachLabel(projectReach, model) : coverage.load.state === 'error' ? reachCountLabel(projectReach) : '…';
+  // Reach says what decides it (field schemes or contexts) only once the coverage answer has named the field model.
+  // Where contexts decide it, a field whose contexts the crawl could not all read (the contexts stage did not finish, or
+  // it warned for this field) has no known reach: the count would be of the contexts read, so the cell says so instead
+  // of "No projects". The test is the one field.options contextsKnown uses (contextsReadIn); a global context read
+  // still means every project, as on the Field page.
+  const contextsMeta = coverage.load.state === 'ok' ? coverage.load.value.stages.find((s) => s.stage === 'contexts') : undefined;
+  const reachText = (fieldId: string, projectReach: number): string => {
+    if (coverage.load.state === 'ok') {
+      if (model !== 'fieldSchemes' && projectReach >= 0 && !contextsReadIn(contextsMeta, fieldId)) return REACH_NOT_KNOWN;
+      return reachLabel(projectReach, model);
+    }
+    return coverage.load.state === 'error' ? reachCountLabel(projectReach) : '…';
+  };
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<FieldSort>('dependents');
   const now = useMemo(() => new Date(), []);
@@ -95,7 +109,7 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
                   </td>
                   <td>{fieldTypeLabel(r.field)}</td>
                   <td>{lastUsedLabel(r.field, now)}</td>
-                  <td>{reachText(r.projectReach)}</td>
+                  <td>{reachText(r.field.id, r.projectReach)}</td>
                   <td className={`num${r.dependents === 0 ? ' num--zero' : ''}`}>
                     <b>{r.dependents}</b>
                   </td>

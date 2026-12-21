@@ -154,7 +154,7 @@ export function quillbrookFieldSchemesSnapshot(): Snapshot {
   s.workflowRuleRefs = [
     { workflowId: WORKFLOW, workflowName: 'Quillbrook incident workflow', transitionId: '21', transitionName: 'Start work', toStatusName: 'In Progress', ruleKind: 'validator', ruleType: 'system:validate-field-value', ruleSubType: 'fieldRequired', fieldId: QF.severity, path: 'parameters.fieldsRequired', hasScreen: true, transitionScreenId: QSCREEN.incident, ignoreContext: true },
     { workflowId: WORKFLOW, workflowName: 'Quillbrook incident workflow', transitionId: '31', transitionName: 'Resolve', toStatusName: 'Done', ruleKind: 'validator', ruleType: 'system:validate-field-value', ruleSubType: 'fieldRequired', fieldId: QF.customerImpact, path: 'parameters.fieldsRequired', hasScreen: false, transitionScreenId: null, ignoreContext: true },
-    { workflowId: WORKFLOW, workflowName: 'Quillbrook incident workflow', transitionId: '41', transitionName: 'Reopen', toStatusName: 'To Do', ruleKind: 'postFunction', ruleType: 'system:update-field', ruleSubType: null, fieldId: QF.severity, path: 'parameters.field', hasScreen: false, transitionScreenId: null, ignoreContext: null },
+    { workflowId: WORKFLOW, workflowName: 'Quillbrook incident workflow', transitionId: '41', transitionName: 'Reopen', toStatusName: 'To Do', ruleKind: 'postFunction', ruleType: 'system:update-field', ruleSubType: 'clearsField', fieldId: QF.severity, path: 'parameters.field', hasScreen: false, transitionScreenId: null, ignoreContext: null },
   ];
 
   s.filters = [

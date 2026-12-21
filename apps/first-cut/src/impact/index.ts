@@ -65,8 +65,16 @@ export interface SnapshotIndex {
   fieldSchemesById: Map<string, FieldSchemeRec>;
   workTypesById: Map<string, WorkTypeRec>;
   requestTypesByProjectId: Map<string, RequestTypeRec[]>;
-  /** the project key for an id; falls back to the id itself when the project was not crawled */
+  /**
+   * the project key for an id; for a project the app cannot see, the key the fieldSchemes stage's warning gives
+   * (unseenProjectKey); else the id itself
+   */
   projectKey(projectId: string): string;
+  /**
+   * the key of a project the projects stage did not record but the fieldSchemes stage warned the app cannot see
+   * ("no project ITS (10039) is visible to the app", src/crawl/field-schemes.ts unseenProjectWarning); null otherwise
+   */
+  unseenProjectKey(projectId: string): string | null;
   projectKeys(projectIds: Iterable<string>): string[];
   /** a work type's name; falls back to its id */
   workTypeName(workTypeId: string): string;
@@ -210,6 +218,9 @@ export function intersectWorkTypes(a: string[] | 'all', b: string[] | 'all'): st
   return a.filter((id) => set.has(id));
 }
 
+/** src/crawl/field-schemes.ts unseenProjectWarning, when it names the project's key: 'no project ITS (10039) is visible to the app'. */
+const UNSEEN_KEY_RE = /^fieldSchemes: no project (\S+) \((\d+)\) is visible to the app, but it uses field scheme /;
+
 export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   const fieldModel = fieldModelOf(snapshot);
   const fieldSchemes = snapshot.fieldSchemes ?? [];
@@ -296,7 +307,14 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     return out;
   };
 
-  const projectKey = (projectId: string): string => projectsById.get(projectId)?.key ?? projectId;
+  // a project the app cannot see is named by the key the fieldSchemes stage's warning gives, where it gives one
+  const unseenKeys = new Map<string, string>();
+  for (const w of snapshot.stages?.fieldSchemes?.warnings ?? []) {
+    const m = UNSEEN_KEY_RE.exec(w);
+    if (m?.[1] !== undefined && m[2] !== undefined && !projectsById.has(m[2])) unseenKeys.set(m[2], m[1]);
+  }
+  const unseenProjectKey = (projectId: string): string | null => (projectsById.has(projectId) ? null : unseenKeys.get(projectId) ?? null);
+  const projectKey = (projectId: string): string => projectsById.get(projectId)?.key ?? unseenKeys.get(projectId) ?? projectId;
   const configProjectIds = (configId: string): string[] => distinct((configSchemesByConfigId.get(configId) ?? []).flatMap((s) => s.projectIds));
   const schemeItem = (schemeId: string, fieldId: string): FieldSchemeItem | null => schemeItems.get(`${schemeId}|${fieldId}`) ?? null;
   const projectWorkTypes = (projectId: string): string[] | null => projectWorkTypesById.get(projectId) ?? null;
@@ -432,6 +450,7 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     workTypesById,
     requestTypesByProjectId: groupBy(snapshot.requestTypes, (rt) => rt.projectId),
     projectKey,
+    unseenProjectKey,
     // sorted, so every list of keys reads the same whatever order Jira listed the projects in ('PAPI, PDASH')
     projectKeys: (ids) => distinct([...ids].map(projectKey)).sort(),
     workTypeName: (id) => workTypesById.get(id)?.name ?? id,

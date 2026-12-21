@@ -8,6 +8,14 @@
 // Every method Forge dispatches first passes an admin gate (makeAdminGate): the caller's accountId must hold Jira's
 // global ADMINISTER permission, else the answer is FORBIDDEN (ADMIN_CHECK_FAILED when Jira does not answer the check).
 //
+// Nothing outlives an invocation: Forge's Node.js runtime rules forbid keeping customer or tenant data in global state
+// between invocations, so the resolver keeps no snapshot, admin answer or other site data at module level. Each
+// snapshot-backed call reads what it needs from KVS. snapshot.coverage reads only the run's status and the automation
+// import's summary (coverageFromStatus), not the whole snapshot, to spare Forge's per-installation KVS read quota
+// (4000 read units a minute, one unit per 10 KB read). fields.list, field.options and the "Make required" count read
+// only the arrays their answer is built from (readSnapshotParts with FIELDS_LIST_PARTS, FIELD_OPTIONS_PARTS,
+// REQUIRED_COUNT_PARTS); field.impact reads the whole snapshot, since every change kind can reach any array.
+//
 // No @forge platform import here: `buildResolverDefinitions(deps)` takes the seams, and src/index.ts passes the Forge
 // adapters. @forge/resolver itself is a plain dispatcher (no platform calls), so it runs in tests as it does in Forge.
 import Resolver from '@forge/resolver';
@@ -15,12 +23,14 @@ import type { Answer, AnswerOf, FieldSummary, MethodName, PayloadOf } from './ap
 import { METHOD_NAMES } from './api';
 import { fieldOptions, fieldSummaries, impactOf } from './impact/engine';
 import type { JiraFetch } from './jira/fetch';
-import type { CrawlStatus, Snapshot } from './model/types';
+import type { AutomationImport, CrawlStatus, Snapshot } from './model/types';
 import { emptySnapshot, numericFieldId } from './model/types';
-import type { SnapshotStore } from './store/snapshot-store';
+import type { KvsLike } from './store/kvs';
+import { StoredValueIncompleteError } from './store/snapshot-store';
+import type { ArrayKey, SnapshotStore } from './store/snapshot-store';
 import {
   ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, coverageOf, emptyValuesJql, fieldIdOf, jiraAdminCheck, jqlCheckErrorsOf, makeRunId, mergeAutomationImportPart,
-  parseAutomationImport, parseChange, parseValueCountPayload, toAnswerError, uncountableAnswer, valueCountStatusNote, withWorkTypesByScheme,
+  parseAutomationImport, parseChange, parseValueCountPayload, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote, withWorkTypesByScheme,
 } from './resolver-deps';
 import type { AdminCheck, FieldOptionsAnswer } from './resolver-deps';
 
@@ -40,6 +50,8 @@ export {
   SAME_NAME_REFUSAL,
   UNKNOWN_MODEL_REFUSAL,
   checkChangeAgainst,
+  configLacksFieldRefusal,
+  contextsReadIn,
   coverageOf,
   emptyValuesJql,
   makeBaseUrlProvider,
@@ -57,6 +69,9 @@ export {
   screenLacksFieldRefusal,
   siteBaseUrl,
   toAnswerError,
+  unlistedContextProjectIds,
+  unreachedConfigIds,
+  VALUE_COUNT_APPROXIMATE_NOTE,
   VALUE_COUNT_RETRY,
   valueCountNoteAsksRetry,
   valueCountStatusNote,
@@ -80,7 +95,60 @@ export interface ResolverDeps {
    * the gate asks Jira through `fetch` (jiraAdminCheck). buildResolverMethods (the local runner) has no caller and no gate.
    */
   isJiraAdmin?: AdminCheck;
+  /**
+   * The stored automation import's summary without its refs and rule ids (automationSummaryOf: its KVS meta, one small
+   * read): null when no import is stored, undefined when the meta does not hold the summary. snapshot.coverage uses it to
+   * answer without reading the whole snapshot. Left out (or undefined), snapshot.coverage reads the whole snapshot.
+   */
+  automationSummary?: () => Promise<AutomationSummary | null | undefined>;
 }
+
+/** What snapshot.coverage reads of the automation import. */
+export type AutomationSummary = Pick<AutomationImport, 'importedAt' | 'ruleCount'>;
+
+/**
+ * The KVS key of the stored automation import's meta (src/store/snapshot-store.ts, ct:auto:import): the import without
+ * its refs and rule ids, plus the descriptors of their chunks. A clear deletes it.
+ */
+export const AUTOMATION_META_KEY = 'ct:auto:import';
+
+/** The automationSummary dep over a KVS: importedAt and ruleCount from the import's meta. One small KVS read. */
+export function automationSummaryOf(kvs: Pick<KvsLike, 'get'>): () => Promise<AutomationSummary | null | undefined> {
+  return async () => {
+    const meta = await kvs.get<Record<string, unknown>>(AUTOMATION_META_KEY);
+    if (meta === undefined || meta === null) return null;
+    const { importedAt, ruleCount } = meta;
+    return typeof importedAt === 'string' && typeof ruleCount === 'number' ? { importedAt, ruleCount } : undefined;
+  };
+}
+
+/**
+ * The arrays fields.list reads: those src/impact/engine.ts fieldSummaries (and the index it builds) uses for the counts
+ * and the reach, plus the automation import. Not read: filters (their JQL is already in jqlFieldRefs), workflows and
+ * workflow schemes, screens and screen schemes, system fields, work types, field configurations and their schemes.
+ * test/resolver.test.ts ("KVS reads: ...") checks on every fixture that the answer equals the one from the whole snapshot.
+ */
+export const FIELDS_LIST_PARTS: readonly ArrayKey[] = [
+  'fields', 'projects', 'contexts', 'screenFieldUses', 'fieldConfigItems', 'workflowRuleRefs', 'jqlFieldRefs', 'boards', 'requestTypes',
+  'fieldSchemes', 'fieldSchemeItems', 'projectWorkTypes',
+];
+
+/**
+ * The arrays field.options reads: those fieldOptions and withWorkTypesByScheme use (projects, contexts, screens, field
+ * configurations and their schemes, field schemes, work types). No automation import, filters, JQL references, boards,
+ * request types or workflows.
+ */
+export const FIELD_OPTIONS_PARTS: readonly ArrayKey[] = [
+  'fields', 'projects', 'contexts', 'screens', 'screenFieldUses', 'fieldConfigs', 'fieldConfigItems', 'fieldConfigSchemes',
+  'fieldSchemes', 'fieldSchemeItems', 'workTypes', 'projectWorkTypes',
+];
+
+/**
+ * The arrays the "Make required" count (field.valueCount with requiredIn) reads: what checkChangeAgainst and the
+ * engine's data row for that change (src/impact/change-scheme.ts, F-26: the projects and work types that become
+ * required) are built from. The other rows of that report are not part of the answer.
+ */
+export const REQUIRED_COUNT_PARTS: readonly ArrayKey[] = ['fields', 'projects', 'fieldSchemes', 'fieldSchemeItems', 'workTypes', 'projectWorkTypes'];
 
 /** How many times a snapshot read is tried when a finishing crawl replaces the snapshot under it. */
 export const SNAPSHOT_READ_ATTEMPTS = 3;
@@ -114,12 +182,96 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
    * naming it, so when ct:snap:latest still names the run once every array has been read, nothing of it was deleted
    * during the read; otherwise the read is repeated on the new run. A partial snapshot is never answered as whole.
    */
-  async function snapshotOrThrow(): Promise<Snapshot> {
+  async function readWholeSnapshot(): Promise<Snapshot> {
     for (let attempt = 0; attempt < SNAPSHOT_READ_ATTEMPTS; attempt++) {
       const snap = await store.readSnapshot();
       if (!snap) throw new Error('NO_SNAPSHOT');
       const latest = await store.getLatest();
       if (latest?.runId === snap.runId) return snap;
+    }
+    throw new Error('SNAPSHOT_CHANGED');
+  }
+
+  /** The latest snapshot, read whole from KVS on every call (nothing is kept between invocations). */
+  async function snapshotOrThrow(): Promise<Snapshot> {
+    return readWholeSnapshot();
+  }
+
+  /**
+   * The latest snapshot with only the given arrays (and, with `automation`, the automation import) read from KVS; every
+   * other array is empty. Its stages and asOf come from the run's own status, as in a whole read. The same consistency
+   * rule as readWholeSnapshot: ct:snap:latest must still name the run once everything has been read, else the read is
+   * repeated on the new run; a chunk gone while the run is still latest throws. A run stored without its own status
+   * falls back to the whole read (which then takes ct:crawl:current's stages). For a method whose answer uses only these
+   * arrays, the answer is the same as from the whole snapshot, for a fraction of the KVS read units.
+   */
+  async function readSnapshotParts(keys: readonly ArrayKey[], opts: { automation: boolean }): Promise<Snapshot> {
+    for (let attempt = 0; attempt < SNAPSHOT_READ_ATTEMPTS; attempt++) {
+      const latest = await store.getLatest();
+      if (!latest) throw new Error('NO_SNAPSHOT');
+      let status: CrawlStatus | null;
+      let arrays: (readonly [ArrayKey, unknown])[];
+      let automation: AutomationImport | null = null;
+      try {
+        status = await store.getRunStatus(latest.runId);
+        if (status === null || status.runId !== latest.runId) {
+          if ((await store.getLatest())?.runId !== latest.runId) continue;
+          return readWholeSnapshot();
+        }
+        [arrays, automation] = await Promise.all([
+          Promise.all(keys.map(async (k) => [k, await store.readArray(latest.runId, k)] as const)),
+          opts.automation ? store.getAutomation() : Promise.resolve(null),
+        ]);
+      } catch (e) {
+        // a finishing crawl deleting this run's keys during the read: read the new run
+        if (e instanceof StoredValueIncompleteError && (await store.getLatest())?.runId !== latest.runId) continue;
+        throw e;
+      }
+      if ((await store.getLatest())?.runId !== latest.runId) continue;
+      const snap = emptySnapshot(latest.runId, latest.asOf);
+      snap.stages = status.stages;
+      if (!snap.asOf) snap.asOf = status.finishedAt ?? status.startedAt;
+      for (const [k, records] of arrays) (snap as unknown as Record<string, unknown>)[k] = records;
+      snap.automation = automation;
+      return snap;
+    }
+    throw new Error('SNAPSHOT_CHANGED');
+  }
+
+  /**
+   * The snapshot.coverage answer from the latest run's own status (ct:snap:<runId>:status) and the automation import's
+   * summary: the only parts of a snapshot coverageOf reads (stages, asOf, runId, automation importedAt and ruleCount).
+   * A few small KVS reads instead of the whole snapshot. As in readWholeSnapshot, ct:snap:latest is read again at the
+   * end, and a read that a finishing crawl overlapped is repeated on the new run. Null when this path cannot answer as a
+   * whole read would (no automationSummary dep, a run stored without its own status, an import meta without its
+   * summary): the caller then reads the whole snapshot.
+   */
+  async function coverageFromStatus(): Promise<AnswerOf<'snapshot.coverage'> | null> {
+    const summaryOf = deps.automationSummary;
+    if (!summaryOf) return null;
+    for (let attempt = 0; attempt < SNAPSHOT_READ_ATTEMPTS; attempt++) {
+      const latest = await store.getLatest();
+      if (!latest) throw new Error('NO_SNAPSHOT');
+      let status: CrawlStatus | null;
+      try {
+        status = await store.getRunStatus(latest.runId);
+      } catch (e) {
+        // the run's warnings kept outside its status went missing: a finishing crawl deleting this run, or damage
+        if (e instanceof StoredValueIncompleteError && (await store.getLatest())?.runId !== latest.runId) continue;
+        throw e;
+      }
+      if (status === null || status.runId !== latest.runId) {
+        if ((await store.getLatest())?.runId !== latest.runId) continue;
+        return null;
+      }
+      const summary = await summaryOf();
+      if (summary === undefined) return null;
+      if ((await store.getLatest())?.runId !== latest.runId) continue;
+      const snap = emptySnapshot(latest.runId, latest.asOf);
+      snap.stages = status.stages;
+      if (!snap.asOf) snap.asOf = status.finishedAt ?? status.startedAt;
+      snap.automation = summary === null ? null : { importedAt: summary.importedAt, ruleCount: summary.ruleCount, ruleIds: [], refs: [] };
+      return coverageOf(snap);
     }
     throw new Error('SNAPSHOT_CHANGED');
   }
@@ -151,10 +303,10 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       return { runId };
     },
 
-    'snapshot.coverage': async () => coverageOf(await snapshotOrThrow()),
+    'snapshot.coverage': async () => (await coverageFromStatus()) ?? coverageOf(await snapshotOrThrow()),
 
     'fields.list': async () => {
-      const snap = await snapshotOrThrow();
+      const snap = await readSnapshotParts(FIELDS_LIST_PARTS, { automation: true });
       const fields: FieldSummary[] = fieldSummaries(snap);
       return { asOf: snap.asOf, fields };
     },
@@ -170,7 +322,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
 
     'field.options': async (payload) => {
       const fieldId = fieldIdOf(payload);
-      const snap = await snapshotOrThrow();
+      const snap = await readSnapshotParts(FIELD_OPTIONS_PARTS, { automation: false });
       const answer: FieldOptionsAnswer = withWorkTypesByScheme(snap, fieldOptions(snap, fieldId), fieldId);
       return answer;
     },
@@ -181,7 +333,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       const { fieldId, requiredIn } = parseValueCountPayload(payload);
       const numeric = numericFieldId(fieldId);
       if (!numeric) throw new Error('INVALID_FIELD_ID');
-      const jql = requiredIn ? emptyValuesJql(await snapshotOrThrow(), fieldId, requiredIn) : `cf[${numeric}] is not EMPTY`;
+      const jql = requiredIn ? emptyValuesJql(await readSnapshotParts(REQUIRED_COUNT_PARTS, { automation: false }), fieldId, requiredIn) : `cf[${numeric}] is not EMPTY`;
       // Jira's search counts 0 (200) for JQL whose operator the field does not support (Rank, SLA fields,
       // Organizations): the strict parse comes first, and a count is shown only for JQL that parses clean
       const check = await jiraFetch(JQL_CHECK_PATH, {
@@ -222,7 +374,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         count,
         approximate: true,
         jql,
-        note: count === null ? 'Jira answered without a count.' : 'Approximate count from the Jira search index, not an exact scan.',
+        note: count === null ? 'Jira answered without a count.' : VALUE_COUNT_APPROXIMATE_NOTE,
       };
     },
 
@@ -280,13 +432,9 @@ export function buildResolverMethods(deps: ResolverDeps): ResolverMethods {
   };
 }
 
-/** How long a positive admin check is reused for the same caller on the same site; a refusal is never reused. */
-export const ADMIN_CHECK_TTL_MS = 60 * 1000;
-
-/** The part of the @forge/resolver request context the gate reads (filled from the invocation's principal and install). */
+/** The part of the @forge/resolver request context the gate reads (filled from the invocation's principal). */
 interface CallerContext {
   accountId?: unknown;
-  installContext?: unknown;
 }
 
 /**
@@ -295,30 +443,19 @@ interface CallerContext {
  * answers from app reads made with the app user's admin rights (private filters and their JQL, the site's whole
  * configuration) or changes the store (automation.clear, automation.import, crawl.start). So each call's accountId (@forge/resolver's
  * req.context.accountId, from the invocation's principal) must hold Jira's global ADMINISTER permission. No accountId
- * is FORBIDDEN without asking Jira (asked without one, Jira answers for the app user). A positive answer is reused for
- * ADMIN_CHECK_TTL_MS per site and account, and calls made together share one check; a refusal or a failed check is not
- * kept, so the next call asks again. Answers null when the call may go on, else the error answer.
+ * is FORBIDDEN without asking Jira (asked without one, Jira answers for the app user). Jira is asked on every call:
+ * no answer is kept between calls (Forge's runtime rules forbid tenant data in global state, and an account id is
+ * personal data), so a refusal, a grant taken away or a failed check counts from the next call. Answers null when the
+ * call may go on, else the error answer.
  */
-export function makeAdminGate(check: AdminCheck, now: () => Date): (context: CallerContext | undefined) => Promise<Answer<never> | null> {
-  const granted = new Map<string, { at: number; ok: Promise<boolean> }>();
+export function makeAdminGate(check: AdminCheck): (context: CallerContext | undefined) => Promise<Answer<never> | null> {
   return async (context) => {
     const accountId = typeof context?.accountId === 'string' ? context.accountId.trim() : '';
     if (accountId === '') return { ok: false, error: { code: FORBIDDEN, message: ERROR_MESSAGES[FORBIDDEN] ?? FORBIDDEN } };
-    const site = typeof context?.installContext === 'string' ? context.installContext : '';
-    const key = `${site}|${accountId}`;
-    const t = now().getTime();
-    let entry = granted.get(key);
-    if (!entry || t - entry.at >= ADMIN_CHECK_TTL_MS) {
-      entry = { at: t, ok: check(accountId) };
-      granted.set(key, entry);
-    }
-    const mine = entry;
     try {
-      if (await mine.ok) return null;
-      if (granted.get(key) === mine) granted.delete(key);
+      if (await check(accountId)) return null;
       return { ok: false, error: { code: FORBIDDEN, message: ERROR_MESSAGES[FORBIDDEN] ?? FORBIDDEN } };
     } catch (err) {
-      if (granted.get(key) === mine) granted.delete(key);
       const e = toAnswerError(err);
       return { ok: false, error: e.code === ADMIN_CHECK_FAILED ? e : { code: ADMIN_CHECK_FAILED, message: ERROR_MESSAGES[ADMIN_CHECK_FAILED] ?? ADMIN_CHECK_FAILED } };
     }
@@ -328,15 +465,20 @@ export function makeAdminGate(check: AdminCheck, now: () => Date): (context: Cal
 /**
  * What `index.handler` exports: `new Resolver()` with every method of src/api.ts defined, then `getDefinitions()`.
  * Every method first passes the admin gate (makeAdminGate); `deps.isJiraAdmin` replaces the check through the Jira
- * seam (jiraAdminCheck) in tests.
+ * seam (jiraAdminCheck) in tests. The definitions hold only the seams: no answer, snapshot or caller is kept in them
+ * between invocations.
  */
 export function buildResolverDefinitions(deps: ResolverDeps): ResolverDefinitions {
-  const methods = buildResolverMethods(deps);
-  const gate = makeAdminGate(deps.isJiraAdmin ?? jiraAdminCheck(deps.fetch), deps.now);
+  const gate = makeAdminGate(deps.isJiraAdmin ?? jiraAdminCheck(deps.fetch));
   const resolver = new Resolver();
   for (const name of METHOD_NAMES) {
-    const method = methods[name] as (payload: unknown) => Promise<Answer<unknown>>;
-    resolver.define(name, async (req: { payload: unknown; context?: CallerContext }) => (await gate(req.context)) ?? method(req.payload));
+    resolver.define(name, async (req: { payload: unknown; context?: CallerContext }) => {
+      const denied = await gate(req.context);
+      if (denied) return denied;
+      // built per call, so nothing one call reads is left for the next
+      const method = buildResolverMethods(deps)[name] as (payload: unknown) => Promise<Answer<unknown>>;
+      return method(req.payload);
+    });
   }
   return resolver.getDefinitions();
 }

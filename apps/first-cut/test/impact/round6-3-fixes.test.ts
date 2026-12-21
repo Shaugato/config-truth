@@ -215,7 +215,7 @@ describe('delete never names, counts or judges a deleted project of a workflow',
       expect(i.effect).toBe('NONE');
       expect(i.projectKeys).toEqual([]);
       expect(i.summary).toBe('Not affected: no live project uses this workflow');
-      expect(i.consequence).toMatch(/^Nothing changes: no live project uses workflow "ct-seed-wf-it-desk" \(the projects it lists, 10003, are not live\)/);
+      expect(i.consequence).toMatch(/^Nothing changes: no live project uses workflow "ct-seed-wf-it-desk" \(the project it lists, 10003, is not visible to the app, and no field scheme lists it as not deleted\)/);
     }
     expect(r.headline).toMatch(/across 2 projects/);
     const before = impactOf(fs(), QF.severity, { kind: 'delete' });

@@ -2,5 +2,5 @@
   "count": 19,
   "approximate": true,
   "jql": "cf[10114] is not EMPTY",
-  "note": "Approximate count from the Jira search index, not an exact scan."
+  "note": "Approximate count from the Jira search index of the issues the app can browse; issues in projects or under security levels the app cannot browse are not counted."
 }

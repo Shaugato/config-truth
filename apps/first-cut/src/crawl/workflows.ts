@@ -7,7 +7,7 @@
 // start, reads every workflow the store does not hold yet, and drops stored workflows (and their refs) no longer listed.
 import { JiraHttpError, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
-import { ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
+import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
 import type { RuleLike } from './rule-scan';
 import type { StageContext, StageResult, StageRunner } from './stage';
 import { asArr, asObj, bool, fetchOpts, idStr, mergeByKey, seqCursor, skipReason, str } from './shared';
@@ -85,7 +85,8 @@ export function parseWorkflow(
       const seen = new Set<string>();
       for (const rule of collectRules(nodes)) {
         const ruleType = str(rule.type) ?? '';
-        const ruleSubType = ruleSubTypeOf(rule.configuration);
+        // a post function that clears its field records CLEARS_FIELD_SUBTYPE (the value it sets is not stored)
+        const ruleSubType = ruleSubTypeOf(rule.configuration) ?? (ruleKind === 'postFunction' ? clearSubTypeOf(ruleType, rule.configuration) : null);
         const ignoreContext = isRequiredFieldValidator(ruleKind, ruleType, ruleSubType) ? ignoreContextOf(rule.configuration) : null;
         for (const hit of scanRuleForFieldRefs(rule, knownFieldIds)) {
           const key = `${ruleType}|${hit.fieldId}|${hit.path}`;

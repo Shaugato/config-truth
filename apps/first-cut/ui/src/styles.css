@@ -515,6 +515,19 @@ p {
   font-weight: 500;
 }
 
+/* a chip whose label can take more than one line (the Make required/optional direction chips): it grows with its text */
+.chip--wrap {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 20px;
+}
+
 .chip:focus-visible {
   outline: 2px solid var(--ds-border-focused, #388bff);
   outline-offset: 2px;

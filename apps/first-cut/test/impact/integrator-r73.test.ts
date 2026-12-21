@@ -32,7 +32,7 @@ describe('a field scheme used only by a project the app cannot see', () => {
     const r = impactOf(itsUnseen(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its });
     const row = schemeRow(r, QS.its);
     expect(row.effect).toBe('MAY_CHANGE');
-    expect(row.consequence).toBe(`The field leaves "${ITS_SCHEME}"; no project the app can see uses the scheme, but a live project the app cannot see uses it (see Not covered), so what else changes is not known`);
+    expect(row.consequence).toBe(`The field leaves "${ITS_SCHEME}"; no project the app can see uses the scheme, but a project the app cannot see uses it (see Not covered), so what else changes is not known`);
     expect(row.summary).toBe('The field leaves the scheme, its effect on projects the app cannot see is not known');
     expect(JSON.stringify(r)).not.toContain('no live project uses the scheme');
     expect(r.notCovered.join('\n')).toContain('no project ITS (10039) is visible to the app');
@@ -50,7 +50,7 @@ describe('a field scheme used only by a project the app cannot see', () => {
         continue;
       }
       expect(row.effect).toBe('MAY_CHANGE');
-      expect(row.consequence).toBe(`"Customer impact" becomes ${word} in "${ITS_SCHEME}"; no project the app can see uses the scheme, but a live project the app cannot see uses it (see Not covered), so what else changes is not known`);
+      expect(row.consequence).toBe(`"Customer impact" becomes ${word} in "${ITS_SCHEME}"; no project the app can see uses the scheme, but a project the app cannot see uses it (see Not covered), so what else changes is not known`);
       expect(summaryFits(row.summary), row.summary).toBe(true);
       expect(row.summary).toMatch(/cannot see/);
       expect(row.summary).not.toMatch(/nothing else changes/);
@@ -79,7 +79,7 @@ describe('a field scheme used only by a project the app cannot see', () => {
     expect(ix.unseenSchemeUse(QS.its)).toEqual({ use: 'maybe', why: 'listed' });
     expect(schemeLiveness(ix, ix.fieldSchemesById.get(QS.its)!)).toBe('maybe');
     const row = schemeRow(impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its }), QS.its);
-    expect(row.consequence).toContain('but a live project the app cannot see is listed on it and on another field scheme, so it may use it (see Not covered)');
+    expect(row.consequence).toContain('but a project the app cannot see is listed on it and on another field scheme, so it may use it (see Not covered)');
   });
 
   it('the scheme counts as live: delete and rename rows no longer say "no live project uses this scheme"', () => {

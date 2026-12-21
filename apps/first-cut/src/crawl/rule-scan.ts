@@ -26,6 +26,39 @@ export function ruleSubTypeOf(configuration: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
 }
 
+/**
+ * The ruleSubType the crawl records on a post function that clears its field. Jira's newer API has one rule key for
+ * every Update field post function (system:update-field); the value it sets is `parameters.value`, and an empty value
+ * clears the field: the test site's Reopen rule reads back `{"field":"customfield_10114","value":"","mode":""}`, which the older
+ * API lists as ClearFieldValuePostFunction (docs/jira-behaviour-evidence.md, Reopen (61) and E7). The older API's
+ * ClearFieldValuePostFunction gets it too. Only this flag is kept, never the value a post function sets (it may name a
+ * person).
+ */
+export const CLEARS_FIELD_SUBTYPE = 'clearsField';
+
+const UPDATE_FIELD = 'system:update-field';
+
+/**
+ * CLEARS_FIELD_SUBTYPE for a post function that clears its field: system:update-field whose `value` is the empty text
+ * and whose `mode` is absent, empty or `replace` (append with nothing adds nothing), or the legacy
+ * ClearFieldValuePostFunction. Null otherwise, and when the value is absent or not a text (then what it sets is unknown).
+ */
+export function clearSubTypeOf(ruleType: string, configuration: unknown): string | null {
+  const low = ruleType.toLowerCase();
+  if (low.endsWith('clearfieldvaluepostfunction')) return CLEARS_FIELD_SUBTYPE;
+  if (low !== UPDATE_FIELD) return null;
+  if (configuration === null || typeof configuration !== 'object' || Array.isArray(configuration)) return null;
+  const o = configuration as Record<string, unknown>;
+  const mode = o['mode'];
+  const replaces = mode === undefined || mode === null || (typeof mode === 'string' && (mode === '' || mode.toLowerCase() === 'replace'));
+  return o['value'] === '' && replaces ? CLEARS_FIELD_SUBTYPE : null;
+}
+
+/** A post function the crawl recorded as clearing the field it names (clearSubTypeOf). */
+export function clearsItsField(ref: { ruleKind: string; ruleSubType: string | null }): boolean {
+  return ref.ruleKind === 'postFunction' && ref.ruleSubType === CLEARS_FIELD_SUBTYPE;
+}
+
 /** `ignoreContext` as Jira writes it ('true'/'false' strings or booleans); null when absent or unreadable. */
 export function ignoreContextOf(configuration: unknown): boolean | null {
   if (configuration === null || typeof configuration !== 'object' || Array.isArray(configuration)) return null;

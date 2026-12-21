@@ -27,13 +27,17 @@ export interface JqlRefFound {
   note?: string;
 }
 
-/** `start`/`end`: the token's offsets in the JQL text (end exclusive) */
+/**
+ * `start`/`end`: the token's offsets in the JQL text (end exclusive). `base`, on a word or a quoted string: the name
+ * before a bracketed key Jira reads as `name[key]` (`Severity[Dropdown]`, `Severity [ "Dropdown" ]`,
+ * `"Customer impact"[x]`, `agentSessions["agent"]`); `value` is then `<name>[<key>]`, the key unquoted.
+ */
 type Token = { start: number; end: number } & (
-  | { kind: 'string'; raw: string; value: string }
+  | { kind: 'string'; raw: string; value: string; base?: string }
   /** numericId: the digits with leading zeros removed (Jira reads `cf[010114]` as cf[10114]); zeroPadded: they had some */
   | { kind: 'cf'; raw: string; numericId: string; zeroPadded: boolean }
   /** value: the word with Jira's escapes applied (`Customer\ impact` -> `Customer impact`); lower: value lower-cased */
-  | { kind: 'word'; raw: string; value: string; lower: string }
+  | { kind: 'word'; raw: string; value: string; lower: string; base?: string }
   | { kind: 'op'; raw: string }
   | { kind: 'lparen' | 'rparen' | 'comma'; raw: string }
 );
@@ -72,6 +76,85 @@ function isWordEscape(jql: string, j: number): boolean {
   return c !== '' && `'"tnr\\ `.includes(c);
 }
 const OPS = ['!=', '!~', '<=', '>=', '~', '=', '<', '>', '&&', '||', '&', '|', '!'];
+const WORD_BREAK = /[\s()=!~<>,"'&|]/;
+const KEY_BREAK = /[\s()=!~<>,"'&|[\]]/;
+
+/** The word characters from jql[j] on, up to a `stop` character, with Jira's escapes applied: their text and end. */
+function readWordChars(jql: string, j: number, stop: RegExp = WORD_BREAK): { value: string; end: number } {
+  let value = '';
+  while (j < jql.length) {
+    if (jql[j] === '\\' && isWordEscape(jql, j)) {
+      const esc = readEscape(jql, j);
+      value += esc.value;
+      j += esc.length;
+      continue;
+    }
+    if (stop.test(jql[j] ?? '')) break;
+    value += jql[j];
+    j += 1;
+  }
+  return { value, end: j };
+}
+
+/** The quoted string whose opening quote is jql[i]: its text (escapes applied), its end, and whether it was closed. */
+function readQuoted(jql: string, i: number): { value: string; end: number; closed: boolean } {
+  const q = jql[i];
+  let j = i + 1;
+  let value = '';
+  while (j < jql.length && jql[j] !== q) {
+    if (jql[j] === '\\' && j + 1 < jql.length) {
+      const esc = readEscape(jql, j);
+      value += esc.value;
+      j += esc.length;
+    } else {
+      value += jql[j];
+      j += 1;
+    }
+  }
+  return { value, end: Math.min(j + 1, jql.length), closed: j < jql.length };
+}
+
+/**
+ * A bracketed key from jql[j] on: optional whitespace, `[`, a bare or quoted key with optional whitespace around it,
+ * `]`; null when the text there is not one. The key comes back as Jira reads it: strict jql/parse on the test site (21 Dec 2026)
+ * gives the field name 'Severity[Dropdown]' for `Severity [Dropdown]`, `Severity[ Dropdown ]`, `Severity["Dropdown"]`
+ * and `Severity\t[\nDropdown\n]`, and 'Severity[ Dropdown]' for `Severity[" Dropdown"]` (inside quotes the spaces
+ * stay). `Severity[]` is refused ("Expecting a property id").
+ */
+function readBracketKey(jql: string, j: number): { key: string; end: number } | null {
+  let k = j;
+  while (k < jql.length && /\s/.test(jql[k] ?? '')) k += 1;
+  if (jql[k] !== '[') return null;
+  k += 1;
+  while (k < jql.length && /\s/.test(jql[k] ?? '')) k += 1;
+  let key: string;
+  if (jql[k] === '"' || jql[k] === "'") {
+    const s = readQuoted(jql, k);
+    if (!s.closed) return null;
+    key = s.value;
+    k = s.end;
+  } else {
+    const w = readWordChars(jql, k, KEY_BREAK);
+    if (w.end === k) return null;
+    key = w.value;
+    k = w.end;
+  }
+  while (k < jql.length && /\s/.test(jql[k] ?? '')) k += 1;
+  if (jql[k] !== ']') return null;
+  return { key, end: k + 1 };
+}
+
+/**
+ * The bracketed key (and any path after it, `[Foo].bar`) that follows a name ending at jql[j]: the text it adds to the
+ * name's value and where it ends; null when none follows. Jira reads `name [key]`, `name[ key ]` and `name["key"]` as
+ * `name[key]`, so these are one token with the name.
+ */
+function readKeyAfterName(jql: string, j: number): { suffix: string; end: number } | null {
+  const k = readBracketKey(jql, j);
+  if (k === null) return null;
+  const path = readWordChars(jql, k.end);
+  return { suffix: `[${k.key}]${path.value}`, end: path.end };
+}
 
 export function tokeniseJql(jql: string): Token[] {
   const tokens: Token[] = [];
@@ -83,21 +166,15 @@ export function tokeniseJql(jql: string): Token[] {
       continue;
     }
     if (ch === '"' || ch === "'") {
-      let j = i + 1;
-      let value = '';
-      while (j < jql.length && jql[j] !== ch) {
-        if (jql[j] === '\\' && j + 1 < jql.length) {
-          const esc = readEscape(jql, j);
-          value += esc.value;
-          j += esc.length;
-        } else {
-          value += jql[j];
-          j += 1;
-        }
+      const s = readQuoted(jql, i);
+      const key = s.closed ? readKeyAfterName(jql, s.end) : null;
+      if (key) {
+        tokens.push({ kind: 'string', raw: jql.slice(i, key.end), value: s.value + key.suffix, base: s.value, start: i, end: key.end });
+        i = key.end;
+      } else {
+        tokens.push({ kind: 'string', raw: jql.slice(i, s.end), value: s.value, start: i, end: s.end });
+        i = s.end;
       }
-      const end = Math.min(j + 1, jql.length);
-      tokens.push({ kind: 'string', raw: jql.slice(i, end), value, start: i, end });
-      i = end;
       continue;
     }
     CF_RE.lastIndex = i;
@@ -105,8 +182,10 @@ export function tokeniseJql(jql: string): Token[] {
     if (cf) {
       const digits = cf[1] ?? '';
       const numericId = digits.replace(/^0+(?=\d)/, '');
-      tokens.push({ kind: 'cf', raw: cf[0], numericId, zeroPadded: numericId !== digits, start: i, end: i + cf[0].length });
-      i += cf[0].length;
+      // `cf[10114] [Dropdown]`: strict jql/parse reads it as cf[10114][Dropdown], the same 3 issues as cf[10114]
+      const end = readKeyAfterName(jql, i + cf[0].length)?.end ?? i + cf[0].length;
+      tokens.push({ kind: 'cf', raw: jql.slice(i, end), numericId, zeroPadded: numericId !== digits, start: i, end });
+      i = end;
       continue;
     }
     if (ch === '(') {
@@ -130,29 +209,56 @@ export function tokeniseJql(jql: string): Token[] {
       i += op.length;
       continue;
     }
-    let j = i;
-    let value = '';
-    while (j < jql.length) {
-      if (jql[j] === '\\' && isWordEscape(jql, j)) {
-        const esc = readEscape(jql, j);
-        value += esc.value;
-        j += esc.length;
-        continue;
-      }
-      if (/[\s()=!~<>,"'&|]/.test(jql[j] ?? '')) break;
-      value += jql[j];
-      j += 1;
-    }
+    const w = readWordChars(jql, i);
+    let j = w.end;
+    let value = w.value;
+    let base: string | undefined;
     if (j === i) {
       // an unexpected character: keep moving
       j = i + 1;
       value = jql.slice(i, j);
+    } else {
+      const open = value.indexOf('[');
+      if (open === -1) {
+        // `Severity [Dropdown]`, `agentSessions [ agent ]`
+        const key = KEYWORDS.has(value.toLowerCase()) ? null : readKeyAfterName(jql, j);
+        if (key) {
+          base = value;
+          value += key.suffix;
+          j = key.end;
+        }
+      } else if (open > 0 && open === value.length - 1 && jql[j - 1] === '[') {
+        // `agentSessions["agent"]`, `Severity[ Dropdown ]`: the word stopped inside the brackets
+        const name = value.slice(0, -1);
+        const key = KEYWORDS.has(name.toLowerCase()) ? null : readKeyAfterName(jql, j - 1);
+        if (key) {
+          base = name;
+          value = name + key.suffix;
+          j = key.end;
+        }
+      } else if (open > 0 && value.indexOf(']', open) > open + 1) {
+        // `Severity[Dropdown]`, `Severity[Foo].bar`: written as one word
+        base = value.slice(0, open);
+      }
     }
     const raw = jql.slice(i, j);
-    tokens.push({ kind: 'word', raw, value, lower: value.toLowerCase(), start: i, end: j });
+    tokens.push(base === undefined ? { kind: 'word', raw, value, lower: value.toLowerCase(), start: i, end: j } : { kind: 'word', raw, value, lower: value.toLowerCase(), base, start: i, end: j });
     i = j;
   }
   return tokens;
+}
+
+/**
+ * The names a field-position token can stand for, as Jira resolves them, lower-cased: the whole name, then for a
+ * bracketed `name[key]` the name alone. Jira resolves `<name>[<any key>]` to the field `<name>` and ignores the key
+ * (the test site, 21 Dec 2026: `Severity[Foo] = "S1 Critical"` and `Severity[Foo].bar = ...` count 3 issues like `Severity =`,
+ * `Severity[Foo] = "No such option"` answers "The option ... for field 'Severity' does not exist", `assignee[foo] is
+ * EMPTY` counts 23 like `assignee is EMPTY`, `filter[foo] = 10052` counts 3 like `filter = 10052`).
+ */
+export function jqlClauseNames(tok: Token): string[] {
+  if (tok.kind !== 'word' && tok.kind !== 'string') return [];
+  const whole = written(tok.value);
+  return tok.base === undefined ? [whole] : [whole, written(tok.base)];
 }
 
 interface NameIndex {
@@ -217,12 +323,21 @@ function refsOf(tok: Token, place: 'where' | 'orderBy', idx: NameIndex): JqlRefF
     if (tok.zeroPadded && place === 'orderBy') return [];
     return [{ fieldId: `customfield_${tok.numericId}`, form: 'ID', asWritten: tok.raw, place }];
   }
-  const text = tok.kind === 'string' || tok.kind === 'word' ? tok.value : null;
-  if (text === null) return [];
-  const quotedCf = tok.kind === 'string' ? CF_QUOTED_RE.exec(tok.value) : null;
-  if (quotedCf) return [{ fieldId: `customfield_${quotedCf[1]}`, form: 'ID', asWritten: tok.raw, place }];
-  const m = /^customfield_(\d+)$/i.exec(text);
-  if (m) return [{ fieldId: `customfield_${m[1]}`, form: 'ID', asWritten: tok.raw, place }];
+  if (tok.kind !== 'string' && tok.kind !== 'word') return [];
+  const whole = refsOfName(tok.value, tok.kind === 'string' && tok.base === undefined, true, tok.raw, place, idx);
+  if (whole.length > 0 || tok.base === undefined) return whole;
+  // `Severity[Foo]`, `"Customer impact" [ "Dropdown" ]`: Jira resolves the name and ignores the key (jqlClauseNames).
+  // Not `customfield_10114[Foo]`: the test site counts 0 issues for `customfield_10114[Foo] = "S1 Critical"`, 3 without [Foo].
+  // A quoted `"cf[10114]"[x]` counts 3.
+  return refsOfName(tok.base, tok.kind === 'string', false, tok.raw, place, idx);
+}
+
+/** The references a written name makes (see refsOf); `quoted`: it was a quoted string; `idForm`: customfield_N counts. */
+function refsOfName(text: string, quoted: boolean, idForm: boolean, asWritten: string, place: 'where' | 'orderBy', idx: NameIndex): JqlRefFound[] {
+  const quotedCf = quoted ? CF_QUOTED_RE.exec(text) : null;
+  if (quotedCf) return [{ fieldId: `customfield_${quotedCf[1]}`, form: 'ID', asWritten, place }];
+  const m = idForm ? /^customfield_(\d+)$/i.exec(text) : null;
+  if (m) return [{ fieldId: `customfield_${m[1]}`, form: 'ID', asWritten, place }];
   const key = written(text);
   if (idx.systemClauses.has(key) || FILTER_CLAUSES.has(key)) return [];
   let ids = idx.custom.get(key);
@@ -230,7 +345,7 @@ function refsOf(tok: Token, place: 'where' | 'orderBy', idx: NameIndex): JqlRefF
   if (idx.systemNames.has(key)) ids = ids.filter((id) => idx.ownClauses.get(id)?.has(key) === true);
   if (ids.length === 0) return [];
   const note = ids.length > 1 ? `the name belongs to ${ids.length} custom fields; Jira resolves which one the query means` : undefined;
-  return ids.map((fieldId) => (note ? { fieldId, form: 'NAME', asWritten: tok.raw, place, note } : { fieldId, form: 'NAME', asWritten: tok.raw, place }));
+  return ids.map((fieldId) => (note ? { fieldId, form: 'NAME', asWritten, place, note } : { fieldId, form: 'NAME', asWritten, place }));
 }
 
 
@@ -359,8 +474,8 @@ export function findJqlFilterInclusions(jql: string): JqlFilterInclusion[] {
   const out: JqlFilterInclusion[] = [];
   walkFieldPositions(tokens, (tok, i, place) => {
     if (place !== 'where') return;
-    const text = tok.kind === 'string' || tok.kind === 'word' ? tok.value : null;
-    if (text === null || !FILTER_CLAUSES.has(written(text))) return;
+    // `filter[foo] = 10052` runs filter 10052 too (jqlClauseNames)
+    if (!jqlClauseNames(tok).some((n) => FILTER_CLAUSES.has(n))) return;
     let j = i + 1;
     const op = tokens[j];
     const op2 = tokens[j + 1];

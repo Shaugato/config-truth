@@ -407,8 +407,8 @@ describe('setRequiredInFieldScheme', () => {
   it('the test site acceptance: Severity optional in scheme 36: the scheme row is cosmetic, the Start work validator NONE (it still requires Severity)', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false });
     expect(items(r, 'fieldSchemes')[0]).toMatchObject({ effect: 'COSMETIC', rule: 'FS-02', consequence: '"Severity" becomes optional in "Quillbrook Apps field scheme"' });
-    expect(items(r, 'workflows').map(label)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`]);
-    expect(items(r, 'workflows')[0]?.consequence).toBe('The validator still requires the field on transition "Start work": making it optional in the scheme does not remove the validator; its screen "Quillbrook incident screen" stops marking the field required (seen in the transitions metadata), but the validator still asks for a value');
+    expect(items(r, 'workflows').map(label)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`, `NONE FS-02 ${WORKFLOW}/41 APPS`]);
+    expect(items(r, 'workflows')[0]?.consequence).toBe('Transition "Start work" in APPS still requires "Severity" through its validator; its screen "Quillbrook incident screen" stops marking the field required (seen in the transitions metadata)');
     expect(r.headline).toBe('Making "Severity" optional in field scheme "Quillbrook Apps field scheme" breaks nothing the crawl can see.');
     expect(r.notCovered).not.toContain(CREATE_ACTIONS_LINE);
   });

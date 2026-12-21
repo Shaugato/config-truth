@@ -164,5 +164,9 @@
     "ITS",
     "PAPI",
     "PDASH"
-  ]
+  ],
+  "hasGlobalContext": true,
+  "contextsKnown": true,
+  "unlistedContextProjectIds": [],
+  "unreachedConfigIds": null
 }

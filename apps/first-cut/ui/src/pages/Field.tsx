@@ -11,10 +11,26 @@
 // and never a report the page had stopped showing: an empty or refused name, or a failed change, leaves nothing to keep).
 // A failed call (the report, the options, the value count, the live count of issues without a value) has a Try again
 // button, and clicking the chip of a change whose report or live count failed asks for it again. A count that answered
-// with no number and a note that ends "Try again in a moment." (Jira rate-limited it or answered 5xx) has one too.
+// with no number and a note that ends "Try again in a moment." (Jira rate-limited it or answered 5xx) has one too. A
+// change the resolver refuses (BAD_REQUEST: it changes nothing, or Jira does not allow it) is an info notice with the
+// resolver's reason and no Try again, since asking again gives the same answer.
+// Changes that would change nothing are not offered: Hide never opens on (or lets you pick) a field configuration that
+// already hides the field, or one that no project the field reaches uses (field.options unreachedConfigIds, known when
+// the snapshot holds every context of the field), and Restrict to projects with every project kept, on a field with no
+// global context, says it changes nothing instead of asking. Hide with no configuration to pick and Restrict with no
+// project are disabled chips. A field whose contexts also list projects the snapshot lacks (unlistedContextProjectIds:
+// archived, deleted, or not browsable by the app) loses the field there even when every listed project is kept: the page
+// says so, sends that change, and the lede's count names how many of its projects the app cannot see.
+// A live count (Issues with a value, Issues without a value right now) is shown with its scope: Jira counts only the
+// issues the app can browse (VALUE_COUNT_SCOPE), so a low number or 0 is never shown as if it were every issue.
+// When the snapshot does not hold every context of the field (field.options contextsKnown false), the projects listed
+// may miss some: the page then never claims the field reaches no project, or that keeping every listed one changes
+// nothing; it says the contexts could not all be read. The kept projects are named the way other key lists are: the
+// first keys and "and N more projects", with every key in a title.
 // The requirement chip's direction comes from the scheme-wide setting and the per-work-type flags (workTypeRequiredByScheme),
 // read as the engine reads them: required on every work type the scheme holds the field for -> Make optional; some
-// required, some not -> both directions, each limited to the work types it flips. Work-type ticks belong to one change and
+// required, some not -> both directions, each limited to the work types it flips (a scheme that holds the field only for
+// work types its projects do not use is read over those work types, and offers no tick). Work-type ticks belong to one change and
 // are cleared when the chip, the scheme or the direction changes; ticking every offered work type is the same change as
 // ticking none and is sent as that. Long project-key lists (the lede, the snapshot card, the scheme selector) show the
 // first keys and "and N more projects", with every key in a title. A "Make required" report's data row shows the live
@@ -26,12 +42,12 @@ import type { AnswerOf, FieldOptions, FieldSummary } from '../../../src/api';
 import type { FieldModel } from '../../../src/impact/field-model';
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../../src/impact/types';
 import type { FieldOptionsAnswer, RequiredInScope, ValueCountPayload } from '../../../src/resolver-deps';
-import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, renameRefusal, valueCountNoteAsksRetry } from '../../../src/resolver-deps';
+import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, VALUE_COUNT_SCOPE, renameRefusal, valueCountNoteAsksRetry } from '../../../src/resolver-deps';
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
-  EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
-  lastUsedLabel, noLinkReason, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, requirementSplit, schemeBlock,
-  rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames,
+  EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
+  keptLine, lastUsedPhrase, noLinkReason, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, requirementSplit, schemeBlock,
+  rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
 import { useAnswer, useDebounced } from '../hooks';
@@ -46,8 +62,39 @@ export const RENAME_DEBOUNCE_MS = 400;
 /** The Remove from screen chip's title while field.options has not answered (not listed with the blocked chips: it is not a refusal). */
 const SCREENS_LOADING = 'Reading the field’s screens…';
 
+/** Why Hide in field configuration is disabled when field.options lists no field configuration. */
+const NO_CONFIG_REASON = 'The snapshot lists no field configuration that a project uses (the field configurations stage may not have completed).';
+/** Why Hide in field configuration is disabled when every listed configuration hides the field already. */
+const ALL_CONFIGS_HIDE_REASON = 'Every field configuration that a project uses already hides the field, so there is nothing to hide.';
+/** Why Hide in field configuration is disabled when no listed configuration is used by a project the field reaches. */
+export const NO_REACHED_CONFIG_REASON = 'No project that uses a field configuration has this field (its contexts do not reach them), so hiding it changes nothing.';
+/** Why Hide is disabled when each listed configuration either hides the field already or is used only by projects without it. */
+export const NOTHING_TO_HIDE_REASON = 'Each field configuration that a project uses either hides the field already or is used only by projects the field does not reach, so hiding it changes nothing.';
+/** The title of a configuration option that no project with the field uses. */
+export const CONFIG_UNREACHED_TITLE = 'No project that uses this configuration has the field, so hiding it here changes nothing.';
+/** Why Restrict to projects is disabled when no context of the field reaches a project. */
+const NO_PROJECT_REASON = 'No context of this field reaches a project in the snapshot, so there is nothing to restrict.';
+/** Why Restrict to projects is disabled when the snapshot lists no project for the field and does not hold all its contexts. */
+export const CONTEXTS_UNREAD_REASON = 'The last crawl could not read all of this field’s contexts, so the projects it reaches are not known. Run a new crawl.';
+/** Under the project selector when the snapshot does not hold all the field's contexts. */
+export const CONTEXTS_PARTLY_READ_NOTE = 'The last crawl could not read all of this field’s contexts, so this list may miss projects that have the field.';
+
+/** Under the project selector when the field's contexts also list projects the snapshot lacks. */
+export function unlistedProjectsNote(n: number): string {
+  return `Its contexts also list ${plural(n, 'project')} the app cannot see (archived, deleted, or not browsable by the app); restricting to the projects listed here removes the field from ${n === 1 ? 'that one' : 'those'}.`;
+}
+
+/** Why Restrict to projects is disabled when the field's contexts list only projects the snapshot lacks. */
+export function onlyUnlistedReason(n: number): string {
+  return `The field's contexts list only ${plural(n, 'project')} the app cannot see (archived, deleted, or not browsable by the app), so there is no project to pick.`;
+}
+
 /** Fills the parts of a field.options answer an older resolver may leave out, so the page never reads undefined. */
-function normaliseOptions(v: FieldOptions | null): (FieldOptions & Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme'>> & Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys'>) | null {
+function normaliseOptions(
+  v: FieldOptions | null,
+): (FieldOptions &
+  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme'>> &
+  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds'>) | null {
   if (!v) return null;
   const o = v as FieldOptions & Partial<FieldOptionsAnswer>;
   return {
@@ -61,6 +108,10 @@ function normaliseOptions(v: FieldOptions | null): (FieldOptions & Partial<Pick<
     workTypeRequiredByScheme: o.workTypeRequiredByScheme ?? {},
     liveProjectCount: o.liveProjectCount ?? null,
     liveProjectKeys: o.liveProjectKeys ?? null,
+    hasGlobalContext: o.hasGlobalContext ?? null,
+    contextsKnown: o.contextsKnown ?? null,
+    unlistedContextProjectIds: o.unlistedContextProjectIds ?? [],
+    unreachedConfigIds: o.unreachedConfigIds ?? null,
   };
 }
 
@@ -130,7 +181,35 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
 
   const offered: readonly Kind[] = KINDS_BY_MODEL[model ?? 'unknown'];
   const effectiveScreenId = screenId || screens[0]?.id || '';
-  const effectiveConfigId = configId || configs[0]?.id || '';
+  /** the field configurations no project the field reaches uses (hiding it there changes nothing); empty when not known */
+  const unreachedConfigs = new Set(opts?.unreachedConfigIds ?? []);
+  /**
+   * the field configurations Hide can take: those that do not hide the field already (hiding it there again changes
+   * nothing) and that a project the field reaches uses
+   */
+  const hideable = configs.filter((c) => !c.isHidden && !unreachedConfigs.has(c.id));
+  const effectiveConfigId = (hideable.some((c) => c.id === configId) ? configId : '') || hideable[0]?.id || '';
+  /**
+   * project ids the field's contexts list that the snapshot lacks (archived, deleted, or not browsable by the app): the
+   * selector cannot list them, and restricting the contexts removes the field from them
+   */
+  const unlisted = opts?.unlistedContextProjectIds ?? [];
+  /** the kept projects, limited to those the selector lists */
+  const keptIds = keepProjectIds.filter((id) => projects.some((p) => p.id === id));
+  /** the kept projects' keys, shortened as every other key list on the page (the full list goes in a title) */
+  const keptKeys = projectKeysText(keptIds.map((id) => names.projects.get(id) ?? id));
+  /**
+   * the snapshot does not hold every context of the field and none it holds is global: the projects listed may miss
+   * some the field reaches, so neither "no project" nor "every project kept" can be said (the resolver judges the change)
+   */
+  const contextsUnread = opts?.contextsKnown === false && opts.hasGlobalContext !== true;
+  /**
+   * every project the field reaches is kept and no context of it is global: the contexts stay as they are, so there is
+   * no change to evaluate (the resolver refuses it too). With a global context it is a change: the context then covers
+   * only the projects listed, not a project created later. Only said when the snapshot holds every context of the field.
+   */
+  const narrowKeepsAll =
+    projects.length > 0 && projects.every((p) => keptIds.includes(p.id)) && opts?.hasGlobalContext === false && opts.contextsKnown !== false && unlisted.length === 0;
 
   /** The scheme the selector shows for a field-scheme change: the picked one if it can take the change, else the first that can. */
   const schemeFor = (k: SchemeKind): SchemeOption | null => {
@@ -150,8 +229,17 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
     if (s.workTypeIds.length > 0) ids = ids.filter((id) => s.workTypeIds.includes(id));
     return { ids, known: byScheme !== undefined };
   };
+  /**
+   * The work types whose requirement decides which way the change goes: those offered, or, when the scheme holds the
+   * field only for work types none of its projects use (Epic fields in a service desk's scheme), those it holds the
+   * field for. The resolver reads the same item, so the page never offers a direction it refuses as changing nothing.
+   */
+  const requirementTypes = (s: SchemeOption): readonly string[] => {
+    const offered = offeredWorkTypes(s).ids;
+    return offered.length > 0 ? offered : s.workTypeIds;
+  };
   // which way the requirement change goes, from the scheme-wide setting and the per-work-type flags (as the engine reads them)
-  const split = requiredScheme ? requirementSplit(requiredScheme, flagsOf(requiredScheme), offeredWorkTypes(requiredScheme).ids) : { required: [], optional: [] };
+  const split = requiredScheme ? requirementSplit(requiredScheme, flagsOf(requiredScheme), requirementTypes(requiredScheme)) : { required: [], optional: [] };
   const directions: readonly ('required' | 'optional')[] = requiredScheme ? requirementDirections(requiredScheme, split) : ['required'];
   const mixed = directions.length > 1;
   /** making it required, unless the field is already required on every work type the scheme holds it for */
@@ -168,6 +256,12 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
     if (k === 'removeFromScreen' && !opts) return SCREENS_LOADING;
     if (k === 'removeFromFieldScheme' && !removeScheme) return noSchemeReason(schemes, k);
     if (k === 'setRequiredInFieldScheme' && !requiredScheme) return noSchemeReason(schemes, k);
+    if (k === 'hide' && opts && configs.length === 0) return NO_CONFIG_REASON;
+    if (k === 'hide' && opts && hideable.length === 0) {
+      const hidden = configs.filter((c) => c.isHidden).length;
+      return hidden === configs.length ? ALL_CONFIGS_HIDE_REASON : hidden === 0 ? NO_REACHED_CONFIG_REASON : NOTHING_TO_HIDE_REASON;
+    }
+    if (k === 'narrowContext' && opts && projects.length === 0) return contextsUnread ? CONTEXTS_UNREAD_REASON : unlisted.length > 0 ? onlyUnlistedReason(unlisted.length) : NO_PROJECT_REASON;
     return null;
   }
 
@@ -185,6 +279,9 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const schemeWorkTypes = ((): { ids: string[]; known: boolean } => {
     if (!activeScheme) return { ids: [], known: true };
     const offered = offeredWorkTypes(activeScheme);
+    // no work type of the field here is one the scheme's projects use: none can be ticked (the resolver refuses them),
+    // and the change is the whole scheme's, which flips exactly the work types the direction chip names
+    if (offered.ids.length === 0) return offered;
     if (effectiveKind === 'setRequiredInFieldScheme' && mixed) return { ids: makeRequired ? split.optional : split.required, known: offered.known };
     return offered;
   })();
@@ -221,7 +318,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
       case 'hide':
         return effectiveConfigId ? { kind: 'hide', configId: effectiveConfigId } : null;
       case 'narrowContext':
-        return projects.length > 0 ? { kind: 'narrowContext', keepProjectIds } : null;
+        return projects.length > 0 && !narrowKeepsAll ? { kind: 'narrowContext', keepProjectIds: keptIds } : null;
       case 'removeFromFieldScheme':
         return removeScheme ? { kind: 'removeFromFieldScheme', schemeId: removeScheme.id, ...wt } : null;
       case 'setRequiredInFieldScheme':
@@ -362,10 +459,14 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                     {granting.length === holding.length ? ` through ${plural(holding.length, 'field scheme')}` : ''}
                   </>
                 )
+            ) : model !== null && contextsUnread ? (
+              // the contexts the snapshot holds may miss some: their projects are not the field's reach
+              'the projects it reaches are not known (its contexts could not all be read)'
             ) : model !== null ? (
               // field configurations, or a model the snapshot does not record: contexts decide where the field is available
               <>
                 {reachLabel(summary.projectReach, model)}
+                {summary.projectReach > 0 && unlisted.length > 0 ? ` (${unlisted.length} the app cannot see)` : ''}
                 {summary.field.contextsCount !== null ? ` through ${plural(summary.field.contextsCount, 'context')}` : ''}
               </>
             ) : options.load.state === 'error' ? (
@@ -374,8 +475,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
             ) : (
               <span aria-label="reach loading">…</span>
             )}
-            {' · last used '}
-            {lastUsedLabel(summary.field)}
+            {' · '}
+            {lastUsedPhrase(summary.field)}
           </>
         ) : null}
       </p>
@@ -390,7 +491,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
               <dt>Issues with a value</dt>
               <dd>
                 <b>{countText(count.load.value.count)}</b>
-                {count.load.value.count !== null && count.load.value.approximate ? <span className="muted"> (approximate)</span> : null}
+                {count.load.value.count !== null && count.load.value.approximate ? <span className="muted"> ({VALUE_COUNT_SCOPE})</span> : null}
               </dd>
               <dt>JQL</dt>
               <dd>
@@ -559,13 +660,18 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
       {effectiveKind === 'hide' ? (
         <div className="toolbar">
           {configs.length === 0 ? (
-            <span className="muted">{opts ? 'The snapshot holds no field configuration (the field configurations stage did not complete).' : 'Reading the field configurations…'}</span>
+            <span className="muted">{opts ? NO_CONFIG_REASON : 'Reading the field configurations…'}</span>
           ) : (
             <label className="field-label field-label--wide">
               Field configuration
               <select className="select select--wide" value={effectiveConfigId} onChange={(e) => setConfigId(e.target.value)}>
                 {configs.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <option
+                    key={c.id}
+                    value={c.id}
+                    disabled={c.isHidden || unreachedConfigs.has(c.id)}
+                    title={c.isHidden ? 'Already hides the field, so hiding it here changes nothing.' : unreachedConfigs.has(c.id) ? CONFIG_UNREACHED_TITLE : undefined}
+                  >
                     {c.name}
                     {c.isDefault ? ' (default)' : ''}
                     {c.isRequired ? ' · requires it today' : c.isHidden ? ' · hides it today' : ''}
@@ -580,11 +686,11 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
       {effectiveKind === 'narrowContext' ? (
         <div className="toolbar">
           {projects.length === 0 ? (
-            <span className="muted">{opts ? 'No context of this field reaches any project in the snapshot, so there is nothing to restrict.' : 'Reading the field’s projects…'}</span>
+            <span className="muted">{opts ? (contextsUnread ? CONTEXTS_UNREAD_REASON : NO_PROJECT_REASON) : 'Reading the field’s projects…'}</span>
           ) : (
             <label className="field-label field-label--wide">
               Keep the field in these projects (the rest lose it)
-              <select className="select select--wide" multiple value={keepProjectIds} onChange={(e) => setKeepProjectIds([...e.target.selectedOptions].map((o) => o.value))}>
+              <select className="select select--wide" multiple value={keptIds} onChange={(e) => setKeepProjectIds([...e.target.selectedOptions].map((o) => o.value))}>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.key} · {p.name}
@@ -593,7 +699,19 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
               </select>
             </label>
           )}
-          <span className="muted small">{keepProjectIds.length === 0 ? 'Nothing selected: every project loses the field.' : `Keeping ${keepProjectIds.map((id) => names.projects.get(id) ?? id).join(', ')}.`}</span>
+          {projects.length > 0 ? (
+            <span className="muted small" role={narrowKeepsAll ? 'status' : undefined} title={narrowKeepsAll || keptIds.length === 0 ? undefined : (keptKeys.full ?? undefined)}>
+              {narrowKeepsAll
+                ? 'Every project the field reaches today is selected, so nothing changes. Leave out at least one project to see what it loses.'
+                : keptIds.length === 0
+                  ? contextsUnread
+                    ? 'Nothing selected: every listed project loses the field.'
+                    : 'Nothing selected: every project loses the field.'
+                  : keptLine(keptIds.length, projects.length, keptKeys.text)}
+            </span>
+          ) : null}
+          {projects.length > 0 && contextsUnread ? <span className="muted small">{CONTEXTS_PARTLY_READ_NOTE}</span> : null}
+          {projects.length > 0 && unlisted.length > 0 ? <span className="muted small">{unlistedProjectsNote(unlisted.length)}</span> : null}
         </div>
       ) : null}
 
@@ -618,9 +736,10 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
               {(['required', 'optional'] as const).map((d) => {
                 const on = (d === 'required') === makeRequired;
                 const ids = d === 'required' ? split.optional : split.required;
+                const list = workTypeListText(ids.map((id) => names.workTypes.get(id) ?? id));
                 return (
-                  <button key={d} type="button" className={`chip${on ? ' chip--active' : ''}`} aria-pressed={on} onClick={() => pickDirection(d)}>
-                    Make {d} for {ids.map((id) => names.workTypes.get(id) ?? id).join(', ')}
+                  <button key={d} type="button" className={`chip chip--wrap${on ? ' chip--active' : ''}`} aria-pressed={on} title={list.full ?? undefined} onClick={() => pickDirection(d)}>
+                    Make {d} for {list.text}
                   </button>
                 );
               })}
@@ -645,7 +764,11 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
         </div>
       ) : null}
 
-      {change ? <p className="muted small evaluating">Evaluating: {changeLabel(change, names)}</p> : null}
+      {change ? (
+        <p className="muted small evaluating" title={changeLabelFull(change, names) ?? undefined}>
+          Evaluating: {changeLabel(change, names)}
+        </p>
+      ) : null}
 
       {pending && !report ? <Loading what="impact" /> : null}
       {failed && reportLoad.state === 'error' && reportLoad.error.code === 'NOT_ON_THIS_SITE' ? (
@@ -656,7 +779,19 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
           <p>{reportLoad.error.message}</p>
         </Notice>
       ) : null}
-      {failed && reportLoad.state === 'error' && reportLoad.error.code !== 'NOT_ON_THIS_SITE' ? <ErrorNotice error={reportLoad.error} title="The impact could not be computed" onRetry={reportHook.reload} /> : null}
+      {failed && reportLoad.state === 'error' && reportLoad.error.code === BAD_REQUEST ? (
+        // the change does not fit the snapshot (it changes nothing, or Jira does not allow it): asking again gives the
+        // same answer, so there is no Try again
+        <Notice kind="info">
+          <p>
+            <b>This change is not evaluated.</b>
+          </p>
+          <p>{reportLoad.error.message}</p>
+        </Notice>
+      ) : null}
+      {failed && reportLoad.state === 'error' && reportLoad.error.code !== 'NOT_ON_THIS_SITE' && reportLoad.error.code !== BAD_REQUEST ? (
+        <ErrorNotice error={reportLoad.error} title="The impact could not be computed" onRetry={reportHook.reload} />
+      ) : null}
 
       {report ? <Report report={report} stale={stale} baseUrl={baseUrl} siteReading={siteReading} liveCount={liveCount} workTypeNames={names.workTypes} liveProjectKeys={opts?.liveProjectKeys ?? null} onOpen={(u) => void transport.open(u)} /> : null}
     </div>
@@ -694,7 +829,7 @@ function LiveCount({ jql, load, onRetry }: { jql: string; load: Load<AnswerOf<'f
   return (
     <div className="live-count">
       Issues without a value right now: <b>{countText(value.count)}</b>
-      {value.count !== null && value.approximate ? <span className="muted"> (approximate)</span> : null}
+      {value.count !== null && value.approximate ? <span className="muted"> ({VALUE_COUNT_SCOPE})</span> : null}
       {value.count === null && value.note ? <span className="muted small"> ({value.note})</span> : null}
       {value.count === null && valueCountNoteAsksRetry(value.note) ? (
         <>

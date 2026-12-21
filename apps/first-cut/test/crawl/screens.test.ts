@@ -78,9 +78,9 @@ describe('screens stage', () => {
       { fieldId: 'customfield_10002', screenId: '10001' },
     ]);
     expect(await f.ctx.read('screens')).toEqual([
-      { id: '1', name: 'Default Screen', description: 'Allows to update all system fields.' },
-      { id: '2', name: 'Workflow Screen', description: 'This screen is used in the workflow and enables you to assign issues' },
-      { id: '10001', name: 'DEV: Bug Screen', description: '' },
+      { id: '1', name: 'Default Screen', description: null },
+      { id: '2', name: 'Workflow Screen', description: null },
+      { id: '10001', name: 'DEV: Bug Screen', description: null },
     ]);
     expect(await f.ctx.read('screenSchemes')).toEqual([
       { id: '1', name: 'Default Screen Scheme', screens: { default: '1', create: null, edit: null, view: null }, issueTypeScreenSchemeIds: ['1'] },

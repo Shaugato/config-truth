@@ -14,6 +14,7 @@ import { viaFilters } from '../crawl/filter-inclusions';
 import type { SnapshotIndex } from './index';
 import { EFFECT_RANK, boardSubject, filterWords, jqlSourceSubject, jqlSources, q, verdict, type JqlSource } from './dependents';
 import type { ChangeSpec, Effect, ImpactItem } from './types';
+import { onDeadProjects } from './dead-projects';
 import { INCLUSION_ERROR_NOT_TESTED, INCLUSION_RESULT_NOT_TESTED, INCLUSION_SUMMARY, INCLUSION_TAKES_BY_ID_ONLY, inclusionTakes } from './verdicts';
 
 /** Who an inclusion sentence opens on, by source kind; a board built on an including filter says 'The board's filter'. */
@@ -114,5 +115,6 @@ export function inclusionItems(ix: SnapshotIndex, field: FieldRec, items: readon
       inclusionConsequence(INCLUSION_WHO.board, filterWords(ix, hop.head), innerWords, hop.row.effect, hop.byIdOnly),
       inclusionSummary(hop.row.effect, hop.byIdOnly)));
   }
-  return out;
+  // a text whose own project clause names only projects the app knows nothing of may already fail (onDeadProjects)
+  return out.map((i) => onDeadProjects(ix, i));
 }

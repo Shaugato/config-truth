@@ -1,8 +1,10 @@
 // Stage `fieldConfigs`. First decides the field model (docs/field-schemes.md 4.4), from the fieldSchemes stage's outcome
 // where the consumer hands it over (ctx.stages, read with fieldModelOf): done means the site runs Jira's field schemes;
 // skipped on a 404 means it does not. Otherwise (that stage failed or was refused, or no outcome is at hand) it probes
-// GET /rest/api/3/config/fieldschemes?maxResults=1 (header X-ExperimentalApi: opt-in): a 200 means field schemes; any
-// other answer (401/403/404 as the spec says, and also 400, 405, 410 or a 5xx after retries from an experimental
+// GET /rest/api/3/config/fieldschemes?maxResults=1 (header X-ExperimentalApi: opt-in): a 200 that lists a scheme means
+// field schemes. The fieldSchemes stage's `fieldSchemes: not used on this site; ...` warning (the list answered with no
+// scheme), and a probe that answers 200 with no scheme, mean the legacy reads decide: a site on field schemes always
+// has its default scheme. Any other answer (401/403/404 as the spec says, and also 400, 405, 410 or a 5xx after retries from an experimental
 // endpoint) is logged and the legacy reads decide, so an odd answer from the probe never costs the field
 // configurations. On a field-schemes site the legacy reads answer with stale data, so the stage writes its arrays
 // empty, warns `fieldConfigs: not used on this site; ...` (SKIP_MODEL_MARKER, shown as skipped) and reads nothing else.
@@ -20,6 +22,7 @@
 // are dropped. A cursor naming the last configuration means only the scheme calls remain.
 import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import { fieldModelOf } from '../impact/field-model';
+import { FIELD_SCHEMES_UNUSED_PREFIX } from './field-schemes';
 import type { FieldConfigItem, FieldConfigRec, FieldConfigSchemeRec, Stage, StageMeta } from '../model/types';
 import type { StageContext, StageRunner } from './stage';
 import { EXPERIMENTAL_API, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isCustomFieldId, mergeByKey, seqCursor, str } from './shared';
@@ -35,19 +38,27 @@ export const NOT_USED_WARNING =
 
 /**
  * True when the site runs field schemes: the fieldSchemes stage ended done, or (when its outcome does not tell) the
- * field-schemes list answers 200. False when that stage was skipped on a 404, or the probe got any HTTP error; the
- * legacy reads then decide. A network failure (no answer at all) propagates.
+ * field-schemes list answers 200 with at least one scheme. False when that stage was skipped on a 404 or found no
+ * scheme, or the probe got any HTTP error or listed no scheme; the legacy reads then decide. A network failure (no
+ * answer at all) propagates.
  */
 async function usesFieldSchemes(ctx: StageContext): Promise<boolean> {
   const model = ctx.stages ? fieldModelOf({ stages: ctx.stages as Record<Stage, StageMeta> }) : 'unknown';
   if (model === 'fieldSchemes') return true;
+  // checked before the model: fieldModelOf also reads this warning as 'fieldConfigurations', and the log says why
+  if (ctx.stages?.fieldSchemes?.warnings.some((w) => w.startsWith(FIELD_SCHEMES_UNUSED_PREFIX))) {
+    ctx.log('fieldConfigs: the fieldSchemes stage found no field scheme; reading the legacy field configurations');
+    return false;
+  }
   if (model === 'fieldConfigurations') {
     ctx.log('fieldConfigs: the fieldSchemes stage found field schemes off (404); reading the legacy field configurations');
     return false;
   }
   try {
-    await jiraJson<unknown>(ctx.fetch, FIELD_SCHEMES_PROBE_PATH, EXPERIMENTAL_API, fetchOpts(ctx));
-    return true;
+    const body = await jiraJson<unknown>(ctx.fetch, FIELD_SCHEMES_PROBE_PATH, EXPERIMENTAL_API, fetchOpts(ctx));
+    if (asArr(asObj(body)?.['values']).length > 0) return true;
+    ctx.log(`fieldConfigs: ${FIELD_SCHEMES_PROBE_PATH} lists no field scheme; reading the legacy field configurations`);
+    return false;
   } catch (e) {
     if (e instanceof JiraHttpError) {
       ctx.log(`fieldConfigs: ${e.status} on ${FIELD_SCHEMES_PROBE_PATH}; reading the legacy field configurations`);

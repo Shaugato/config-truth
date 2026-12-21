@@ -1,12 +1,15 @@
 // Pure: takes the people out of a saved JQL text before it is stored (the app stores no personal data). Jira Cloud
 // saves a user in JQL as an account id (strict jql/parse on the test site keeps `assignee = <accountId>` verbatim, 21 Dec 2026),
 // and a query can still be written with an email address or a display name. Replaced with USER_PLACEHOLDER:
-// - every literal value of a user clause: the system user fields (assignee, reporter, creator, watcher, voter, Request
-//   participants, Approvers) and the custom fields whose schema is a user or a list of users, by clause name or by
-//   cf[N] / customfield_N; values after IN, =, !=, WAS, CHANGED FROM / TO, never the dates after DURING, BEFORE, AFTER, ON
+// - every literal value of a user clause: the system user fields (assignee, reporter, creator, watcher, voter,
+//   worklogAuthor, agentSessions[agent], agentSessions[owner], Request participants, Approvers; the clauses Jira's
+//   GET /rest/api/3/jql/autocompletedata types as users on the test site, 21 Dec 2026) and the custom fields whose schema is a user or a list of users, by clause name (or display name, see jqlUserFieldsOf) or by
+//   cf[N] / customfield_N, in every spelling Jira accepts for a bracketed key (`agentSessions [agent]`,
+//   `agentSessions["agent"]`, `agentSessions[ agent ]`; `assignee[x]` is read as assignee); values after IN, =, !=, WAS, CHANGED FROM / TO, never the dates after DURING, BEFORE, AFTER, ON
 // - the value after BY in any history clause (`status changed BY <user>`)
-// - the arguments of the functions that take a user (approver, pendingBy, updatedBy's first, componentsLeadByUser,
-//   projectsLeadByUser)
+// - the arguments of the functions that take a user (approver, pendingBy, pendingApprovalBy, updatedBy's first,
+//   componentsLeadByUser, projectsLeadByUser, spacesLeadByUser) and the value a customer detail is matched on
+//   (customerDetail's second argument: a Jira Service Management customer's own detail)
 // - anywhere outside field position, a value shaped like an account id (24 hex digits, or `557058:` / `712020:` / `qm:`
 //   and a UUID) or an email address; inside a longer quoted text only the matching part is replaced. Not the values of
 //   a project clause or a saved-filter clause (filter, request, savedFilter, searchRequest): those name a project or a
@@ -15,8 +18,8 @@
 // group names (membersOf), project values and saved-filter clause values, so jql-refs.ts, jqlProjectSet and
 // filter-inclusions.ts read the stored text as they read Jira's. The rest of the text, spacing included, is kept as
 // written. Applying it twice gives the same text.
-import type { FieldRec } from '../model/types';
-import { FILTER_CLAUSES, jqlFieldPositions, tokeniseJql } from './jql-refs';
+import type { FieldRec, SystemFieldRec } from '../model/types';
+import { FILTER_CLAUSES, jqlClauseNames, jqlFieldPositions, tokeniseJql } from './jql-refs';
 import type { JqlToken } from './jql-refs';
 
 /** What a user value becomes in the stored JQL: a quoted literal, so the clause keeps its shape (`assignee = "(user)"`). */
@@ -33,17 +36,20 @@ export const NO_USER_FIELDS: JqlUserFields = { names: new Set(), ids: new Set() 
 
 /** Clause names (lower case) of the system and Jira Service Management fields whose values are users. */
 const SYSTEM_USER_CLAUSES: ReadonlySet<string> = new Set([
-  'assignee', 'reporter', 'creator', 'watcher', 'watchers', 'voter', 'voters',
-  'request participants', 'request-participants', 'approvers',
+  'assignee', 'reporter', 'creator', 'watcher', 'watchers', 'voter', 'voters', 'worklogauthor',
+  'agentsessions[agent]', 'agentsessions[owner]', 'request participants', 'request-participants', 'approvers',
 ]);
 
-/** Functions whose arguments name users: 'all' of them, or only the 'first'. */
-const USER_ARG_FUNCTIONS: ReadonlyMap<string, 'all' | 'first'> = new Map([
+/** Functions whose arguments name users: 'all' of them, or only the one at the given index (0 = the first). */
+const USER_ARG_FUNCTIONS: ReadonlyMap<string, 'all' | number> = new Map<string, 'all' | number>([
   ['approver', 'all'],
   ['pendingby', 'all'],
-  ['updatedby', 'first'],
+  ['pendingapprovalby', 'all'],
+  ['updatedby', 0],
   ['componentsleadbyuser', 'all'],
   ['projectsleadbyuser', 'all'],
+  ['spacesleadbyuser', 'all'],
+  ['customerdetail', 1],
 ]);
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -63,16 +69,33 @@ export function replaceAccountIdsAndEmails(text: string): string {
   return text.replace(PERSONAL_RE, PLACEHOLDER_TEXT);
 }
 
-/** The custom fields of the snapshot whose values are users (schema user, or an array of users). */
-export function jqlUserFieldsOf(fields: readonly Pick<FieldRec, 'id' | 'name' | 'schemaType' | 'schemaItems' | 'clauseNames'>[]): JqlUserFields {
+/**
+ * The custom fields of the snapshot whose values are users (schema user, or an array of users): their ids and clause
+ * names. A user field with no clause names (GET /rest/api/3/field leaves out a field used in no project the app can
+ * browse, so its clause names are never read) is also matched by its display name, unless another custom field or a
+ * system field (`systemFields`) answers to that name, or it is `project` or a saved-filter clause: their values must
+ * stay as written.
+ */
+export function jqlUserFieldsOf(
+  fields: readonly Pick<FieldRec, 'id' | 'name' | 'schemaType' | 'schemaItems' | 'clauseNames'>[],
+  systemFields: readonly Pick<SystemFieldRec, 'name' | 'clauseNames'>[] = [],
+): JqlUserFields {
   const names = new Set<string>();
   const ids = new Set<string>();
+  const unnamed: string[] = [];
+  const otherNames = new Set<string>(['project', ...FILTER_CLAUSES]);
   for (const f of fields) {
     const isUser = f.schemaType === 'user' || (f.schemaType === 'array' && f.schemaItems === 'user');
-    if (!isUser) continue;
+    if (!isUser) {
+      for (const n of [f.name, ...f.clauseNames]) if (n !== '') otherNames.add(n.toLowerCase());
+      continue;
+    }
     ids.add(f.id);
     for (const n of f.clauseNames) if (n !== '') names.add(n.toLowerCase());
+    if (f.clauseNames.length === 0 && f.name.trim() !== '') unnamed.push(f.name.trim().toLowerCase());
   }
+  for (const f of systemFields) for (const n of [f.name, ...f.clauseNames]) if (n !== '') otherNames.add(n.toLowerCase());
+  for (const n of unnamed) if (!otherNames.has(n)) names.add(n);
   return { names, ids };
 }
 
@@ -82,11 +105,14 @@ const CF_QUOTED_RE = /^cf\s*\[\s*(\d+)\s*\]$/i;
 function isUserClause(tok: JqlToken, users: JqlUserFields): boolean {
   if (tok.kind === 'cf') return users.ids.has(`customfield_${tok.numericId}`);
   if (tok.kind !== 'string' && tok.kind !== 'word') return false;
-  const lower = tok.value.toLowerCase();
-  if (SYSTEM_USER_CLAUSES.has(lower) || users.names.has(lower)) return true;
-  const cf = CF_QUOTED_RE.exec(tok.value);
-  if (cf) return users.ids.has(`customfield_${(cf[1] ?? '').replace(/^0+(?=\d)/, '')}`);
-  return /^customfield_\d+$/i.test(tok.value) && users.ids.has(lower);
+  // `agentSessions [agent]`, `agentSessions["agent"]` and `assignee[foo]` too: the tokeniser reads the bracketed key as
+  // Jira does, and Jira resolves `<name>[<key>]` to the clause `<name>` (jqlClauseNames)
+  if (jqlClauseNames(tok).some((n) => SYSTEM_USER_CLAUSES.has(n) || users.names.has(n))) return true;
+  for (const text of tok.base === undefined ? [tok.value] : [tok.value, tok.base]) {
+    const cf = CF_QUOTED_RE.exec(text);
+    if (cf) return users.ids.has(`customfield_${(cf[1] ?? '').replace(/^0+(?=\d)/, '')}`);
+  }
+  return /^customfield_\d+$/i.test(tok.value) && users.ids.has(tok.value.toLowerCase());
 }
 
 /**
@@ -94,16 +120,14 @@ function isUserClause(tok: JqlToken, users: JqlUserFields): boolean {
  * stored ProjectRec and FilterRec names are as written too, so jqlProjectSet and filter-inclusions.ts still find them).
  */
 function isNamedObjectClause(tok: JqlToken): boolean {
-  if (tok.kind !== 'string' && tok.kind !== 'word') return false;
-  const lower = tok.value.toLowerCase();
-  return lower === 'project' || FILTER_CLAUSES.has(lower);
+  return jqlClauseNames(tok).some((n) => n === 'project' || FILTER_CLAUSES.has(n));
 }
 
 const KEYWORDS = new Set(['and', 'or', 'not', 'in', 'is', 'was', 'changed', 'empty', 'null', 'order', 'by', 'asc', 'desc', 'from', 'to', 'on', 'during', 'before', 'after', 'cf']);
 const DATE_PREDICATES = new Set(['during', 'before', 'after', 'on']);
 const CONNECTIVE_OPS = new Set(['&&', '||', '&', '|']);
 
-type Frame = { kind: 'fn'; args: 'all' | 'first' | 'none'; arg: number } | { kind: 'list' };
+type Frame = { kind: 'fn'; args: 'all' | number | 'none'; arg: number } | { kind: 'list' };
 
 /**
  * The JQL with the people taken out (see the header). `users`: the custom user fields (jqlUserFieldsOf); without it
@@ -169,7 +193,7 @@ export function redactJqlUsers(jql: string, users: JqlUserFields = NO_USER_FIELD
     }
     if (tok.kind !== 'string' && tok.kind !== 'word') continue; // cf[N] outside field position names no person
     if (tok.kind === 'word' && next?.kind === 'lparen') continue; // a function name
-    const userValue = top?.kind === 'fn' ? top.args === 'all' || (top.args === 'first' && top.arg === 0) : redact;
+    const userValue = top?.kind === 'fn' ? top.args === 'all' || top.args === top.arg : redact;
     if (userValue) {
       edits.push({ start: tok.start, end: tok.end, text: USER_PLACEHOLDER });
       continue;

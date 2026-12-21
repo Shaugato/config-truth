@@ -282,7 +282,7 @@ export const boardsStage: StageRunner = {
     const fields = await ctx.read('fields');
     const systemFields = await ctx.read('systemFields');
     const filters = await ctx.read('filters');
-    const inputs: BoardInputs = { projects, filtersById: new Map(filters.map((f) => [f.id, f])), lateFilters: new Map(), users: jqlUserFieldsOf(fields) };
+    const inputs: BoardInputs = { projects, filtersById: new Map(filters.map((f) => [f.id, f])), lateFilters: new Map(), users: jqlUserFieldsOf(fields, systemFields) };
     const filterRefs = new Map<string, JqlFieldRef[]>();
     for (const r of existingRefs) if (r.sourceKind === 'filter') filterRefs.set(r.sourceId, [...(filterRefs.get(r.sourceId) ?? []), r]);
     // An unread inclusion is a warning (it reaches Not covered) unless the filters stage itself was not read: then Not

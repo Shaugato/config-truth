@@ -73,7 +73,7 @@ describe('delete, a workflow no project uses (projectIds []) is judged as one wh
     const deleted = impactOf(workflowOn(fs(), ['10000']), QF.severity, { kind: 'delete' });
     expect(empty.headline).toBe(deleted.headline);
     expect(empty.totals).toEqual(deleted.totals);
-    expect(transition(deleted, '41')?.consequence).toContain('(the projects it lists, 10000, are not live)');
+    expect(transition(deleted, '41')?.consequence).toContain('(the project it lists, 10000, is not visible to the app, and no field scheme lists it as not deleted)');
   });
 
   it('an inactive copy of the workflow with the same rules adds nothing broken to the headline', () => {
@@ -113,8 +113,8 @@ describe('delete, a workflow no project uses (projectIds []) is judged as one wh
   });
 
   it('README row 35 covers the empty list', () => {
-    expect(read('README.md')).toContain('any rule on the field in a workflow no live project uses: it lists only deleted projects (the crawl keeps a deleted project\'s id on the workflow');
-    expect(read('README.md')).toContain('or no project at all (an inactive workflow no project or workflow scheme uses');
+    expect(read('README.md')).toContain('any rule on the field in a workflow no live project uses: it lists no project at all (an inactive workflow no project or workflow scheme uses');
+    expect(read('README.md')).toContain('or only projects known not to be live');
   });
 });
 
@@ -220,7 +220,7 @@ describe('delete, the NONE validator sentence speaks for the validator, not the 
   it('Start work with a validator and a post function, ITS without the field: the one item never says the transition does not change', () => {
     const start = transition(impactOf(s1(), QF.severity, { kind: 'delete' }), '21')!;
     expect(start.consequence).not.toContain('does not change transition');
-    expect(start.consequence).toContain('nothing changes for this validator: workflow "Quillbrook incident workflow" is used in ITS');
+    expect(start.consequence).toContain('nothing changes for this validator: in ITS, where the field is not available');
     expect(start.consequence).toContain('so deleting the field does not change what this validator checks');
     expect(start.effect).toBe('MAY_CHANGE');
     expect(start.summary).toBe('Start work may fail while Severity is in the trash (not tested in ITS)');

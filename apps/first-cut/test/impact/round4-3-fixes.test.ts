@@ -33,8 +33,8 @@ describe('making a field optional says the transition screen stops marking it re
   it('Severity optional in 36: Start work stays NONE FS-02 and its screen "Quillbrook incident screen" stops marking Severity required', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false });
     const wf = items(r, 'workflows');
-    expect(wf.map((i) => `${i.effect} ${i.rule} ${i.objectId} ${i.projectKeys.join(',')}`)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`]);
-    expect(wf[0]?.consequence).toBe('The validator still requires the field on transition "Start work": making it optional in the scheme does not remove the validator; its screen "Quillbrook incident screen" stops marking the field required (seen in the transitions metadata), but the validator still asks for a value');
+    expect(wf.map((i) => `${i.effect} ${i.rule} ${i.objectId} ${i.projectKeys.join(',')}`)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`, `NONE FS-02 ${WORKFLOW}/41 APPS`]);
+    expect(wf[0]?.consequence).toBe('Transition "Start work" in APPS still requires "Severity" through its validator; its screen "Quillbrook incident screen" stops marking the field required (seen in the transitions metadata)');
   });
 
   it('a validator on a transition with no screen (Resolve, Customer impact) gets no screen clause', () => {
@@ -43,7 +43,7 @@ describe('making a field optional says the transition screen stops marking it re
     const r = impactOf(s, QF.customerImpact, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false });
     const resolve = items(r, 'workflows').find((i) => i.consequence.includes('"Resolve"'));
     expect(resolve).toMatchObject({ effect: 'NONE', rule: 'FS-02' });
-    expect(resolve!.consequence).toBe('The validator still requires the field on transition "Resolve": making it optional in the scheme does not remove the validator');
+    expect(resolve!.consequence).toBe('Transition "Resolve" in APPS still requires "Customer impact" through its validator; making it optional in the scheme does not remove the validator');
   });
 });
 

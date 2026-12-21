@@ -2,7 +2,10 @@
 // Calls, every /config/fieldschemes* one with header X-ExperimentalApi: opt-in and page size 100 (Jira's maximum):
 //   1. GET /rest/api/3/config/fieldschemes (paged). 401/403/404 on the first page skips the stage; a 404 means the
 //      feature is off, so the site still uses field configurations (fieldModelOf in src/impact/field-model.ts reads
-//      the `fieldSchemes: 404 on first call ...` warning).
+//      the `fieldSchemes: 404 on first call ...` warning). A list that answers 200 with no scheme at all is not a
+//      field-schemes site either: such a site always has its default scheme (Jira refuses to delete it; the test site lists
+//      scheme 1 `isDefault: true`). The stage then writes its four arrays empty and warns NO_FIELD_SCHEME_WARNING
+//      (SKIP_MODEL_MARKER: the stage shows as skipped, and fieldConfigs reads the legacy field configurations).
 //   2. GET /rest/api/3/issuetype (one call) -> workTypes.
 //   3. GET /rest/api/3/issuetypescheme/project?projectId=... (company-managed projects in batches of 50, paged 50) and
 //      GET /rest/api/3/issuetypescheme/mapping?issueTypeSchemeId=... (the schemes in use, batches of 50, paged 50) ->
@@ -28,7 +31,7 @@ import { JiraHttpError, collect, fetchOffsetPage, jiraJson, pageOffset, query } 
 import type { FieldRec, FieldSchemeItem, FieldSchemeRec, ProjectRec, ProjectWorkTypes, WorkTypeRec } from '../model/types';
 import type { StageContext, StageRunner } from './stage';
 import {
-  EXPERIMENTAL_API, SKIP_MARKER, asArr, asObj, bool, chunks, collectItem, cursorIndex, fetchOpts, idStr, isCustomFieldId, isItemMissOrForbidden,
+  EXPERIMENTAL_API, SKIP_MARKER, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectItem, cursorIndex, fetchOpts, idStr, isCustomFieldId, isItemMissOrForbidden,
   isSkipStatus, mergeByKey, num, str, uniq,
 } from './shared';
 
@@ -41,6 +44,11 @@ export const DEFAULT_ISSUE_TYPE_SCHEME_ID = '10000';
 
 export const NOT_ENABLED_EXPLANATION = 'this site still uses field configurations (read by fieldConfigs)';
 export const REFUSED_EXPLANATION = "the app may not read field schemes, so the site's field model is unknown";
+/** The start of the warning a fieldSchemes run that found the model unused leaves (fieldConfigs reads it). */
+export const FIELD_SCHEMES_UNUSED_PREFIX = `fieldSchemes: ${SKIP_MODEL_MARKER}`;
+/** The warning when the scheme list answers with no scheme: a site on field schemes always has its default one. */
+export const NO_FIELD_SCHEME_WARNING =
+  `${FIELD_SCHEMES_UNUSED_PREFIX}; GET ${LIST_PATH} lists no field scheme (a site on field schemes always has its default one), so ${NOT_ENABLED_EXPLANATION}`;
 
 /** The scheme list, or null (after the skip warning) when its first page answers 401/403/404. */
 async function listSchemes(ctx: StageContext, skipOnRefusal: boolean): Promise<unknown[] | null> {
@@ -72,7 +80,8 @@ export function parseScheme(raw: unknown): FieldSchemeRec | null {
   return {
     id,
     name: str(o['name']) ?? '',
-    description: str(o['description']),
+    // not stored: nothing reads it, and an admin's free text can name a person (the app stores no personal data)
+    description: null,
     isDefault: bool(o['isDefault']),
     projectIds: [],
     fieldIds: [],
@@ -198,7 +207,7 @@ function isGone(e: unknown): e is JiraHttpError {
  */
 export function unseenProjectWarning(scheme: Pick<FieldSchemeRec, 'id' | 'name'>, projectId: string, projectKey: string | null): string {
   const project = projectKey === null || projectKey === '' ? projectId : `${projectKey} (${projectId})`;
-  return `fieldSchemes: no project ${project} is visible to the app, but it uses field scheme ${scheme.id} (${scheme.name}), so that project is in no report (the app may lack Browse permission there, or the project is archived or was created during the crawl)`;
+  return `fieldSchemes: no project ${project} is visible to the app, but it uses field scheme ${scheme.id} (${scheme.name}), so the app does not read that project's screen scheme, workflow scheme or issues, and a report names it only where a filter, board, automation rule or workflow lists it (the app may lack Browse permission there, or the project is archived or was created during the crawl)`;
 }
 
 const UNSEEN_PROJECT_RE = /^fieldSchemes: no project [^;]*? is visible to the app, but it uses field scheme (\S+) \(/;
@@ -385,7 +394,8 @@ export const fieldSchemesStage: StageRunner = {
     if (schemes.length === 0) {
       // a fresh run (or a resume that finds no stored list): read the list and the work types
       const raw = await listSchemes(ctx, !resuming);
-      if (raw === null) {
+      if (raw === null || raw.length === 0) {
+        if (raw !== null) ctx.warn(NO_FIELD_SCHEME_WARNING);
         for (const key of ['fieldSchemes', 'fieldSchemeItems', 'workTypes', 'projectWorkTypes'] as const) await ctx.write(key, []);
         return { done: true, count: 0 };
       }

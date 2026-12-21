@@ -10,6 +10,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, MethodName } from '../../src/api';
+import type { Snapshot } from '../../src/model/types';
+import { CONFIG, F, P, quillbrookSnapshot } from '../fixtures/snapshot';
 import { notCovered } from '../../src/impact/text';
 import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, SAME_NAME_REFUSAL } from '../../src/resolver-deps';
 import { readableDates } from '../../ui/src/format';
@@ -387,7 +389,7 @@ describe.skipIf(!HAS_JSDOM)('Field page, field schemes', () => {
     await waitFor(() => headline(m).startsWith('Making'), 'the requirement report');
     const dataGroup = () => [...m.el.querySelectorAll('.group')].find((g) => (g.textContent ?? '').includes('without a value in "Severity"'));
     await waitFor(() => (dataGroup()?.textContent ?? '').includes('Issues without a value right now'), 'the live count');
-    expect(dataGroup()?.querySelector('.live-count')?.textContent).toBe('Issues without a value right now: 1 (approximate)');
+    expect(dataGroup()?.querySelector('.live-count')?.textContent).toBe('Issues without a value right now: 1 (approximate; only issues the app can browse)');
     const counts = m.calls.filter((c) => c.method === 'field.valueCount');
     expect(counts.map((c) => c.payload)).toEqual([{ fieldId: FX_FIELD.severity }, { fieldId: FX_FIELD.severity, requiredIn: { schemeId: FX_SCHEME.its } }]);
     // the page sends no JQL: the resolver rebuilds it from the field, the scheme and the work types
@@ -452,7 +454,7 @@ describe.skipIf(!HAS_JSDOM)('Field page, field schemes', () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.storyPoints });
     await waitFor(() => (m.el.querySelector('.card')?.textContent ?? '').includes('Issues with a value'), 'the value count');
     const card = m.el.querySelector('.card')?.textContent ?? '';
-    expect(card).toContain('Issues with a value0 (approximate)');
+    expect(card).toContain('Issues with a value0 (approximate; only issues the app can browse)');
     expect(card).not.toContain('unknown');
   });
 
@@ -463,7 +465,7 @@ describe.skipIf(!HAS_JSDOM)('Field page, field schemes', () => {
     await waitFor(() => (m.el.querySelector('.card')?.textContent ?? '').includes('Issues with a value'), 'the value count');
     const card = m.el.querySelector('.card')?.textContent ?? '';
     expect(card).toContain('Issues with a valueunknown');
-    expect(card).not.toContain('(approximate)');
+    expect(card).not.toContain('(approximate');
     expect(card).toContain("Jira cannot count this field's values with JQL: The operator 'is not' is not supported by the 'cf[10019]' field.");
     expect(card).not.toMatch(/Issues with a value\d/);
   });
@@ -566,7 +568,7 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     await act(() => workTypeBox(m, 'Task').click());
     // work type names are quoted in the Evaluating line: for “Task”
     await waitFor(() => evaluating(m).endsWith('for \u201cTask\u201d') || headline(m).includes('for Task'), 'the Task change');
-    await waitFor(() => (m.el.querySelector('.live-count')?.textContent ?? '') === 'Issues without a value right now: 0 (approximate)', 'the Task count');
+    await waitFor(() => (m.el.querySelector('.live-count')?.textContent ?? '') === 'Issues without a value right now: 0 (approximate; only issues the app can browse)', 'the Task count');
     expect(m.el.textContent).not.toContain('No count for this JQL in the fixture');
   });
 
@@ -1456,7 +1458,7 @@ describe.skipIf(!HAS_JSDOM)('retries everywhere, Projects column width, quoted w
     expect(liveCount(m)?.textContent).toContain('Issues without a value right now: unknown (Jira rate-limited the count (429). Try again in a moment.)');
     expect(tryAgainButtons(liveCount(m))).toHaveLength(1);
     await act(() => tryAgainButtons(liveCount(m))[0]!.click());
-    await waitFor(() => (liveCount(m)?.textContent ?? '') === 'Issues without a value right now: 1 (approximate)', 'the live count after Try again', 15000);
+    await waitFor(() => (liveCount(m)?.textContent ?? '') === 'Issues without a value right now: 1 (approximate; only issues the app can browse)', 'the live count after Try again', 15000);
     expect(requiredInCalls(m)).toHaveLength(2);
   });
 
@@ -1989,4 +1991,454 @@ describe.skipIf(!HAS_JSDOM)('report Projects cell shortened, a locked field says
     expect(m.el.textContent).not.toContain('Reading which changes apply…');
     expect(chip(m.el, 'Delete').getAttribute('aria-pressed')).toBe('true');
   }, 30000);
+});
+
+// ---------- direction chips, changes that change nothing, and refused changes ----------
+
+describe.skipIf(!HAS_JSDOM)('Field page: direction chips with long work-type lists, schemes holding a field only for unused work types, refused changes', () => {
+  const dirs = (m: Mounted) => [...m.el.querySelectorAll<HTMLButtonElement>('.direction-row button')];
+  const schemeSelect = (m: Mounted) => {
+    const sel = m.el.querySelector<HTMLSelectElement>('.scheme-picker select');
+    if (!sel) throw new Error('no scheme selector');
+    return sel;
+  };
+  const requirementChip = (m: Mounted) => {
+    const c = chips(m.el).find((b) => /^Make (required|optional) in field scheme$/.test(b.textContent ?? ''));
+    if (!c) throw new Error('no requirement chip');
+    return c;
+  };
+  /** Story Points also in the ITS scheme (35), whose projects use neither Epic nor Story, for Epic and Story only, with these flags. */
+  const storyPointsInIts = (epic: boolean, story: boolean) => (b: FixtureBackend) => {
+    const sc = b.snapshot.fieldSchemes.find((s) => s.id === FX_SCHEME.its);
+    if (!sc) throw new Error('no ITS scheme');
+    sc.fieldIds.push(FX_FIELD.storyPoints);
+    b.snapshot.fieldSchemeItems.push({
+      schemeId: FX_SCHEME.its, fieldId: FX_FIELD.storyPoints, isRequired: null, workTypeIds: ['10000', '10014'],
+      workTypeRequired: [{ workTypeId: '10000', isRequired: epic }, { workTypeId: '10014', isRequired: story }], canRemove: true, canChangeRequired: true,
+    });
+  };
+
+  it('a direction chip that flips many work types names the first three and "and N more work types", every name in its title, and grows with its text', async () => {
+    const extra = ['Service request', 'Service request with approvals', 'Major incident', 'Problem', 'Change', 'Post-incident review', 'Report a system problem', 'Request a new account', 'Fix an account problem', 'Get IT help', 'Request new hardware', 'Request new software', 'Onboard new employees', 'Offboard employees', 'Raise a security concern'];
+    const m = await mountPage('field', {
+      fieldId: FX_FIELD.severity,
+      backend: (b) => {
+        const ids = extra.map((_, i) => String(30000 + i));
+        extra.forEach((name, i) => b.snapshot.workTypes.push({ id: ids[i] ?? '', name, subtask: false }));
+        b.snapshot.projectWorkTypes.find((p) => p.projectId === '10039')?.workTypeIds.push(...ids);
+        // required in the ITS scheme for Major incident only, optional for every other work type
+        b.snapshot.fieldSchemeItems.push({ schemeId: FX_SCHEME.its, fieldId: FX_FIELD.severity, isRequired: false, workTypeIds: [], workTypeRequired: [{ workTypeId: '30002', isRequired: true }], canRemove: true, canChangeRequired: true });
+      },
+    });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => chip(m.el, 'Make required in field scheme').click());
+    await waitFor(() => dirs(m).length === 2, 'the direction chips');
+    const [req, opt] = dirs(m);
+    // in the site's work type order, as the sentence under the selector lists them
+    expect(req?.textContent).toBe('Make required for Task, Sub-task, Submit a request or incident and 16 more work types');
+    expect(req?.title.split(', ')).toHaveLength(19);
+    expect(req?.title).toContain('Raise a security concern');
+    expect(req?.title).toContain('Task');
+    expect(opt?.textContent).toBe('Make optional for Major incident');
+    expect(opt?.title).toBe('');
+    for (const b of dirs(m)) expect(b.className.split(' ')).toContain('chip--wrap');
+  });
+
+  it('a scheme that holds the field only for work types its projects do not use, required for each: Make optional, never a refused Make required', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.storyPoints, backend: storyPointsInIts(true, true) });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => requirementChip(m).click());
+    await waitFor(() => m.el.querySelector('.scheme-picker select') !== null, 'the scheme selector');
+    await selectValue(schemeSelect(m), FX_SCHEME.its);
+    await waitFor(() => (lastImpact(m)?.change as { schemeId?: string } | undefined)?.schemeId === FX_SCHEME.its && headline(m).startsWith('Making') && !m.el.querySelector('.report--stale'), 'the ITS report');
+    expect(requirementChip(m).textContent).toBe('Make optional in field scheme');
+    expect(lastImpact(m)?.change).toEqual({ kind: 'setRequiredInFieldScheme', schemeId: FX_SCHEME.its, required: false });
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+    expect(m.el.querySelectorAll('.check-row input')).toHaveLength(0);
+    expect(dirs(m)).toHaveLength(0);
+    // no Make required for the ITS scheme was ever asked for
+    expect(m.calls.some((c) => c.method === 'field.impact' && JSON.stringify(c.payload).includes(`"schemeId":"${FX_SCHEME.its}","required":true`))).toBe(false);
+  });
+
+  it('the same scheme with Epic required and Story optional offers both directions; each is the whole scheme\'s change (no work type ticked or sent), and both are judged', async () => {
+    const m = await mountPage('field', { fieldId: FX_FIELD.storyPoints, backend: storyPointsInIts(true, false) });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => requirementChip(m).click());
+    await waitFor(() => m.el.querySelector('.scheme-picker select') !== null, 'the scheme selector');
+    await selectValue(schemeSelect(m), FX_SCHEME.its);
+    await waitFor(() => dirs(m).length === 2 && (lastImpact(m)?.change as { schemeId?: string } | undefined)?.schemeId === FX_SCHEME.its && headline(m).startsWith('Making'), 'the ITS report');
+    expect(dirs(m).map((b) => b.textContent)).toEqual(['Make required for Story', 'Make optional for Epic']);
+    expect(lastImpact(m)?.change).toEqual({ kind: 'setRequiredInFieldScheme', schemeId: FX_SCHEME.its, required: true });
+    expect(m.el.querySelectorAll('.check-row input')).toHaveLength(0);
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+    await act(() => dirs(m)[1]?.click());
+    await waitFor(() => (lastImpact(m)?.change as { required?: boolean } | undefined)?.required === false && headline(m).includes('optional') && !m.el.querySelector('.report--stale'), 'the optional report');
+    expect(lastImpact(m)?.change).toEqual({ kind: 'setRequiredInFieldScheme', schemeId: FX_SCHEME.its, required: false });
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+  });
+
+  it('a change the resolver refuses (BAD_REQUEST) is an info notice with its reason and no Try again', async () => {
+    const reason = '"Severity" is not on screen "Quillbrook incident screen", so there is nothing to remove.';
+    const m = await mountPage('field', {
+      fieldId: FX_FIELD.severity,
+      answer: (method, payload) =>
+        method === 'field.impact' && (payload as { change?: { kind?: string } }).change?.kind === 'removeFromScreen' ? ({ ok: false, error: { code: 'BAD_REQUEST', message: reason } } as Answer<never>) : undefined,
+    });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await waitFor(() => !chip(m.el, 'Remove from screen').disabled, 'the screens');
+    await act(() => chip(m.el, 'Remove from screen').click());
+    await waitFor(() => (m.el.querySelector('.notice--info')?.textContent ?? '').includes(reason), 'the refusal');
+    const notice = m.el.querySelector('.notice--info');
+    expect(notice?.textContent).toBe(`This change is not evaluated.${reason}`);
+    expect(notice?.querySelector('button')).toBeNull();
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+    expect([...m.el.querySelectorAll('button')].some((b) => b.textContent === 'Try again')).toBe(false);
+    expect(headline(m)).toBe('');
+  });
+});
+
+describe.skipIf(!HAS_JSDOM)('Field page on a field-configuration site: Hide and Restrict to projects offer only changes that change something', () => {
+  /** The test fixture's field-configuration snapshot in place of the page fixture's field-schemes one. */
+  const fieldConfigSite = (edit?: (s: Snapshot) => void) => (b: FixtureBackend) => {
+    const snap = quillbrookSnapshot();
+    edit?.(snap);
+    b.snapshot = snap;
+    b.latest = { runId: snap.runId, asOf: snap.asOf };
+  };
+  const toolbarSelect = (m: Mounted) => {
+    const sel = m.el.querySelector<HTMLSelectElement>('.toolbar select');
+    if (!sel) throw new Error('no toolbar selector');
+    return sel;
+  };
+  const selectProjects = async (m: Mounted, ids: readonly string[]) => {
+    const sel = toolbarSelect(m);
+    await act(() => {
+      for (const o of [...sel.options]) o.selected = ids.includes(o.value);
+      sel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    });
+  };
+  const smalls = (m: Mounted) => [...m.el.querySelectorAll('.muted.small')].map((e) => e.textContent ?? '');
+
+  it('Hide opens on a configuration that does not hide the field yet; the one that hides it is listed but cannot be picked (Due by, with a global context)', async () => {
+    // a global context: every configuration's projects have the field, so the configuration APPS uses is one to hide it in
+    const m = await mountPage('field', {
+      fieldId: F.dueBy,
+      backend: fieldConfigSite((s) => {
+        for (const c of s.contexts) if (c.fieldId === F.dueBy) Object.assign(c, { isGlobalContext: true, projectIds: [] });
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => chip(m.el, 'Hide in field configuration').click());
+    await waitFor(() => headline(m).startsWith('Hiding') && !m.el.querySelector('.report--stale'), 'the hide report');
+    const sel = toolbarSelect(m);
+    expect(sel.value).toBe(CONFIG.defaultConfig);
+    const hiding = [...sel.options].find((o) => o.value === CONFIG.itsIncident);
+    expect(hiding?.disabled).toBe(true);
+    expect(hiding?.textContent).toContain('hides it today');
+    expect(impactCalls(m, 'hide').map((c) => (c.payload as { change: { configId: string } }).change.configId)).toEqual([CONFIG.defaultConfig]);
+    // never the configuration that hides it already ("Not affected: already hidden in this configuration")
+    expect(m.el.querySelector('.report')?.textContent).not.toContain('already hidden');
+  });
+
+  it('Hide is disabled, with its reason, when every configuration in use already hides the field', async () => {
+    const m = await mountPage('field', {
+      fieldId: F.dueBy,
+      backend: fieldConfigSite((s) => s.fieldConfigItems.push({ configId: CONFIG.defaultConfig, fieldId: F.dueBy, isHidden: true, isRequired: false, renderer: null })),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && !chip(m.el, 'Restrict to projects').disabled, 'the Delete report and the options', 15000);
+    expect(chip(m.el, 'Hide in field configuration').disabled).toBe(true);
+    expect(smalls(m)).toContain('Hide in field configuration: Every field configuration that a project uses already hides the field, so there is nothing to hide.');
+    expect(impactCalls(m, 'hide')).toHaveLength(0);
+  });
+
+  it('Restrict to projects with every project the field reaches selected says nothing changes and asks for nothing; with a global context it is a change', async () => {
+    const m = await mountPage('field', { fieldId: F.dueBy, backend: fieldConfigSite() });
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+    await act(() => chip(m.el, 'Restrict to projects').click());
+    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    expect(smalls(m)).toContain('Nothing selected: every project loses the field.');
+    await selectProjects(m, [P.ITS]);
+    await settle(300);
+    expect(smalls(m)).toContain('Every project the field reaches today is selected, so nothing changes. Leave out at least one project to see what it loses.');
+    expect(smalls(m).some((t) => t.startsWith('Nothing selected'))).toBe(false);
+    expect(impactCalls(m, 'narrowContext').map((c) => (c.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds)).toEqual([[]]);
+    expect(headline(m)).toBe('');
+    expect(evaluating(m)).toBe('');
+
+    // Severity has a global context: keeping every project makes it a context for those projects only
+    const sev = await mountPage('field', { fieldId: F.severity, backend: fieldConfigSite() });
+    await waitFor(() => headline(sev).startsWith('Deleting'), 'the Severity Delete report', 15000);
+    await act(() => chip(sev.el, 'Restrict to projects').click());
+    await waitFor(() => headline(sev).startsWith('Narrowing') && !sev.el.querySelector('.report--stale'), 'the Severity keep-none report');
+    const every = [P.ITS, P.APPS, P.PAPI, P.PDASH];
+    await selectProjects(sev, every);
+    await waitFor(() => impactCalls(sev, 'narrowContext').length === 2 && !sev.el.querySelector('.report--stale') && headline(sev).startsWith('Narrowing'), 'the keep-all report');
+    expect([...((impactCalls(sev, 'narrowContext')[1]?.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds)].sort()).toEqual([...every].sort());
+    expect(sev.el.querySelector('.notice--error')).toBeNull();
+  });
+
+  it('with no field configuration in the snapshot and no context reaching a project, Hide and Restrict are disabled with their reasons, and no line claims every project loses the field', async () => {
+    const m = await mountPage('field', {
+      fieldId: F.dueBy,
+      backend: fieldConfigSite((s) => {
+        s.fieldConfigs = [];
+        s.fieldConfigItems = [];
+        s.fieldConfigSchemes = [];
+        s.stages.fieldConfigs = { ...s.stages.fieldConfigs, status: 'failed', error: 'fieldConfigs: 500' };
+        s.contexts = s.contexts.filter((c) => c.fieldId !== F.dueBy);
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && !chip(m.el, 'Remove from screen').title.startsWith('Reading'), 'the Delete report and the options', 15000);
+    expect(chip(m.el, 'Hide in field configuration').disabled).toBe(true);
+    expect(chip(m.el, 'Restrict to projects').disabled).toBe(true);
+    expect(smalls(m)).toContain('Hide in field configuration: The snapshot lists no field configuration that a project uses (the field configurations stage may not have completed).');
+    expect(smalls(m)).toContain('Restrict to projects: No context of this field reaches a project in the snapshot, so there is nothing to restrict.');
+    expect(m.el.textContent).not.toContain('every project loses the field');
+    expect(chip(m.el, 'Delete').getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe.skipIf(!HAS_JSDOM)('Field page, Restrict to projects: unread contexts are never read as no project or every project, and long key lists are shortened', () => {
+  const fieldConfigSite = (edit?: (s: Snapshot) => void) => (b: FixtureBackend) => {
+    const snap = quillbrookSnapshot();
+    edit?.(snap);
+    b.snapshot = snap;
+    b.latest = { runId: snap.runId, asOf: snap.asOf };
+  };
+  const selectProjects = async (m: Mounted, ids: readonly string[]) => {
+    const sel = m.el.querySelector<HTMLSelectElement>('.toolbar select');
+    if (!sel) throw new Error('no toolbar selector');
+    await act(() => {
+      for (const o of [...sel.options]) o.selected = ids.includes(o.value);
+      sel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    });
+  };
+  const smalls = (m: Mounted) => [...m.el.querySelectorAll('.muted.small')].map((e) => e.textContent ?? '');
+  const UNREAD = 'The last crawl could not read all of this field’s contexts, so the projects it reaches are not known. Run a new crawl.';
+  const PARTLY = 'The last crawl could not read all of this field’s contexts, so this list may miss projects that have the field.';
+  const optionsSettled = (m: Mounted) => m.calls.some((c) => c.method === 'field.options') && !chip(m.el, 'Remove from screen').title.startsWith('Reading');
+
+  it('a field whose context list could not be read: Restrict is disabled because its contexts are not known, not because it reaches no project; the lede says the reach is not known', async () => {
+    const m = await mountPage('field', {
+      fieldId: F.affectedService,
+      backend: fieldConfigSite((s) => {
+        s.contexts = s.contexts.filter((c) => c.fieldId !== F.affectedService);
+        s.stages.contexts = { ...s.stages.contexts, warnings: [`contexts: 403 on the context list of ${F.affectedService}; its contexts could not be read`] };
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
+    expect(chip(m.el, 'Restrict to projects').disabled).toBe(true);
+    expect(chip(m.el, 'Restrict to projects').title).toBe(UNREAD);
+    expect(smalls(m)).toContain(`Restrict to projects: ${UNREAD}`);
+    expect(m.el.textContent).not.toContain('nothing to restrict');
+    expect(lede(m)).toContain('the projects it reaches are not known (its contexts could not all be read)');
+    expect(lede(m)).not.toContain('No projects');
+  });
+
+  it('the contexts stage failed: every field\'s Restrict with no listed project gives the unread reason', async () => {
+    const m = await mountPage('field', {
+      fieldId: F.dueBy,
+      backend: fieldConfigSite((s) => {
+        s.contexts = [];
+        s.stages.contexts = { ...s.stages.contexts, status: 'failed', error: 'contexts: 500' };
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
+    expect(chip(m.el, 'Restrict to projects').disabled).toBe(true);
+    expect(chip(m.el, 'Restrict to projects').title).toBe(UNREAD);
+    expect(lede(m)).not.toContain('No projects');
+  });
+
+  it('a field whose global context was not read: keeping every listed project is sent and judged, never "nothing changes", and the list is said to be partial', async () => {
+    const m = await mountPage('field', {
+      fieldId: F.severity,
+      backend: fieldConfigSite((s) => {
+        s.contexts = s.contexts.filter((c) => !(c.fieldId === F.severity && c.isGlobalContext));
+        s.stages.contexts = { ...s.stages.contexts, warnings: [`contexts: 500 on the context list of ${F.severity}; its contexts could not be read`] };
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
+    await act(() => chip(m.el, 'Restrict to projects').click());
+    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    expect(smalls(m)).toContain('Nothing selected: every listed project loses the field.');
+    expect(smalls(m)).toContain(PARTLY);
+    await selectProjects(m, [P.ITS]);
+    await waitFor(() => impactCalls(m, 'narrowContext').length === 2 && headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-ITS report');
+    expect((impactCalls(m, 'narrowContext')[1]?.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds).toEqual([P.ITS]);
+    expect(m.el.textContent).not.toContain('so nothing changes');
+    expect(smalls(m)).toContain('Keeping ITS.');
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+    expect(lede(m)).toContain('not known');
+  });
+
+  it('keeping 55 of 60 projects: the Keeping line and the Evaluating line name 8 keys and "and N more projects", every key in a title', async () => {
+    const extra = Array.from({ length: 56 }, (_, i) => ({ id: String(20001 + i), key: `PRJ${i + 1}`, name: `Project ${i + 1}`, typeKey: 'software', simplified: false }));
+    const m = await mountPage('field', {
+      fieldId: F.storyPoints,
+      backend: fieldConfigSite((s) => {
+        s.projects = [...s.projects, ...extra];
+      }),
+    });
+    await waitFor(() => optionsSettled(m) && !chip(m.el, 'Restrict to projects').disabled, 'the options', 15000);
+    await act(() => chip(m.el, 'Restrict to projects').click());
+    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    const keep = extra.slice(0, 55).map((p) => p.id);
+    await selectProjects(m, keep);
+    await waitFor(() => impactCalls(m, 'narrowContext').length === 2 && !m.el.querySelector('.report--stale'), 'the keep-55 report');
+    const keepingLine = smalls(m).find((t) => t.startsWith('Keeping')) ?? '';
+    expect(keepingLine).toMatch(/^Keeping 55 of the 60 projects listed: (PRJ\d+, ){7}PRJ\d+ and 47 more projects\.$/);
+    const keepingEl = [...m.el.querySelectorAll<HTMLElement>('.muted.small')].find((e) => (e.textContent ?? '').startsWith('Keeping'));
+    expect(keepingEl?.title.split(', ')).toHaveLength(55);
+    const evalEl = [...m.el.querySelectorAll<HTMLElement>('p.evaluating')][0];
+    expect(evalEl?.textContent).toMatch(/^Evaluating: Restrict to (PRJ\d+, ){7}PRJ\d+ and 47 more projects$/);
+    expect(evalEl?.title.startsWith('Restrict to ')).toBe(true);
+    expect(evalEl?.title.replace('Restrict to ', '').split(', ')).toHaveLength(55);
+    expect((evalEl?.textContent ?? '').length).toBeLessThan(120);
+  });
+
+  it('the lede says what Jira gave for the field\'s last use in words that read after a middle dot', async () => {
+    const cases: [string | null, string | null, string][] = [
+      ['NO_INFORMATION', null, 'Jira has no last-use date for it'],
+      ['NOT_TRACKED', null, 'last use not tracked by Jira'],
+      ['TRACKED', null, 'last use tracked by Jira, but no date given'],
+      [null, null, 'last use not known'],
+    ];
+    for (const [type, at, words] of cases) {
+      const m = await mountPage('field', {
+        fieldId: F.dueBy,
+        backend: fieldConfigSite((s) => {
+          s.fields = s.fields.map((f) => (f.id === F.dueBy ? { ...f, lastUsedType: type, lastUsedAt: at } : f));
+        }),
+      });
+      await waitFor(() => lede(m).includes(words), `the lede for ${String(type)}`, 15000);
+      expect(lede(m).endsWith(` · ${words}`)).toBe(true);
+      expect(lede(m)).not.toMatch(/last used (no information|not tracked|tracked, no date|unknown)/);
+    }
+  });
+});
+
+describe.skipIf(!HAS_JSDOM)('field-configuration sites: Hide only where the field is, unread reach on the Fields page, projects the app cannot see', () => {
+  const fieldConfigSite = (edit?: (s: Snapshot) => void) => (b: FixtureBackend) => {
+    const snap = quillbrookSnapshot();
+    edit?.(snap);
+    b.snapshot = snap;
+    b.latest = { runId: snap.runId, asOf: snap.asOf };
+  };
+  const toolbarSelect = (m: Mounted) => {
+    const sel = m.el.querySelector<HTMLSelectElement>('.toolbar select');
+    if (!sel) throw new Error('no toolbar selector');
+    return sel;
+  };
+  const selectProjects = async (m: Mounted, ids: readonly string[]) => {
+    const sel = toolbarSelect(m);
+    await act(() => {
+      for (const o of [...sel.options]) o.selected = ids.includes(o.value);
+      sel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    });
+  };
+  const smalls = (m: Mounted) => [...m.el.querySelectorAll('.muted.small')].map((e) => e.textContent ?? '');
+  const optionsSettled = (m: Mounted) => m.calls.some((c) => c.method === 'field.options') && !chip(m.el, 'Remove from screen').title.startsWith('Reading');
+  const hideConfigIds = (m: Mounted) => impactCalls(m, 'hide').map((c) => (c.payload as { change: { configId: string } }).change.configId);
+
+  it('Affected service (context: ITS only): Hide opens on ITS incident fields; Default Field Configuration (APPS only) is listed but cannot be picked, and is never asked about', async () => {
+    const { CONFIG_UNREACHED_TITLE } = await import('../../ui/src/pages/Field');
+    const m = await mountPage('field', { fieldId: F.affectedService, backend: fieldConfigSite() });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
+    await act(() => chip(m.el, 'Hide in field configuration').click());
+    await waitFor(() => headline(m).startsWith('Hiding') && !m.el.querySelector('.report--stale'), 'the hide report');
+    const sel = toolbarSelect(m);
+    expect(sel.value).toBe(CONFIG.itsIncident);
+    const unreached = [...sel.options].find((o) => o.value === CONFIG.defaultConfig);
+    expect(unreached?.disabled).toBe(true);
+    expect(unreached?.title).toBe(CONFIG_UNREACHED_TITLE);
+    expect(unreached?.title).toBe('No project that uses this configuration has the field, so hiding it here changes nothing.');
+    expect(hideConfigIds(m)).toEqual([CONFIG.itsIncident]);
+    expect(headline(m)).toContain('ITS incident fields');
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+  });
+
+  it('Due by: its ITS configuration hides it already and APPS\'s configuration is not reached, so Hide is disabled with that reason and nothing is asked', async () => {
+    const { NOTHING_TO_HIDE_REASON } = await import('../../ui/src/pages/Field');
+    const m = await mountPage('field', { fieldId: F.dueBy, backend: fieldConfigSite() });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
+    expect(chip(m.el, 'Hide in field configuration').disabled).toBe(true);
+    expect(chip(m.el, 'Hide in field configuration').title).toBe(NOTHING_TO_HIDE_REASON);
+    expect(smalls(m)).toContain(`Hide in field configuration: ${NOTHING_TO_HIDE_REASON}`);
+    expect(hideConfigIds(m)).toEqual([]);
+  });
+
+  it('a field no configuration of which is used by a project it reaches: Hide is disabled with that reason', async () => {
+    const { NO_REACHED_CONFIG_REASON } = await import('../../ui/src/pages/Field');
+    // Affected service, with its ITS context moved to PAPI (no field configuration scheme): neither configuration is reached
+    const m = await mountPage('field', {
+      fieldId: F.affectedService,
+      backend: fieldConfigSite((s) => {
+        for (const c of s.contexts) if (c.fieldId === F.affectedService) c.projectIds = [P.PAPI];
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
+    expect(chip(m.el, 'Hide in field configuration').disabled).toBe(true);
+    expect(chip(m.el, 'Hide in field configuration').title).toBe(NO_REACHED_CONFIG_REASON);
+    expect(hideConfigIds(m)).toEqual([]);
+  });
+
+  it('a context that also lists a project the app cannot see: the lede counts it, and keeping every listed project is sent and shows what that project loses', async () => {
+    const { unlistedProjectsNote } = await import('../../ui/src/pages/Field');
+    const m = await mountPage('field', {
+      fieldId: F.customerImpact,
+      backend: fieldConfigSite((s) => {
+        for (const c of s.contexts) if (c.fieldId === F.customerImpact) c.projectIds = [...c.projectIds, '10099'];
+      }),
+    });
+    await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m) && lede(m).includes('last used'), 'the Delete report, the options and the field', 15000);
+    expect(lede(m)).toContain('3 projects (1 the app cannot see)');
+    await act(() => chip(m.el, 'Restrict to projects').click());
+    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    expect([...toolbarSelect(m).options].map((o) => o.value).sort()).toEqual([P.APPS, P.ITS].sort());
+    expect(smalls(m)).toContain(unlistedProjectsNote(1));
+    expect(unlistedProjectsNote(1)).toBe(
+      'Its contexts also list 1 project the app cannot see (archived, deleted, or not browsable by the app); restricting to the projects listed here removes the field from that one.',
+    );
+    await selectProjects(m, [P.APPS, P.ITS]);
+    await waitFor(() => impactCalls(m, 'narrowContext').length === 2 && headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-all report');
+    expect(smalls(m).some((t) => t.includes('so nothing changes'))).toBe(false);
+    expect([...((impactCalls(m, 'narrowContext')[1]?.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds)].sort()).toEqual([P.APPS, P.ITS].sort());
+    expect(m.el.querySelector('.report')?.textContent).toContain('10099');
+    expect(m.el.querySelector('.notice--error')).toBeNull();
+  });
+
+  const reachCell = (m: Mounted, name: string) => {
+    const row = [...m.el.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('.row-link')?.textContent === name);
+    return row?.querySelectorAll('td')[3]?.textContent ?? null;
+  };
+
+  it('Fields page: a field whose contexts were not read says its reach is not known, not "No projects"; the others keep theirs', async () => {
+    const { REACH_NOT_KNOWN } = await import('../../ui/src/pages/Fields');
+    const m = await mountPage('fields', {
+      backend: fieldConfigSite((s) => {
+        s.contexts = s.contexts.filter((c) => c.fieldId !== F.affectedService);
+        s.stages.contexts = { ...s.stages.contexts, warnings: [`contexts: 403 on the context list of ${F.affectedService}; its contexts could not be read`] };
+      }),
+    });
+    await waitFor(() => reachCell(m, 'Affected service') !== null && reachCell(m, 'Affected service') !== '…', 'the field list and the coverage', 15000);
+    expect(reachCell(m, 'Affected service')).toBe(REACH_NOT_KNOWN);
+    expect(REACH_NOT_KNOWN).toBe('Not known (contexts not read)');
+    expect(reachCell(m, 'Customer impact')).toBe('2 projects');
+    expect(reachCell(m, 'Severity')).toBe('All projects (global context)');
+  });
+
+  it('Fields page: with the contexts stage failed, no field says "No projects"', async () => {
+    const { REACH_NOT_KNOWN } = await import('../../ui/src/pages/Fields');
+    const m = await mountPage('fields', {
+      backend: fieldConfigSite((s) => {
+        s.contexts = [];
+        s.stages.contexts = { ...s.stages.contexts, status: 'failed', error: 'contexts: 500' };
+      }),
+    });
+    await waitFor(() => reachCell(m, 'Severity') !== null && reachCell(m, 'Severity') !== '…', 'the field list and the coverage', 15000);
+    const cells = [...m.el.querySelectorAll('tbody tr')].map((tr) => tr.querySelectorAll('td')[3]?.textContent ?? '');
+    expect(cells.length).toBeGreaterThan(3);
+    expect(cells.every((c) => c === REACH_NOT_KNOWN)).toBe(true);
+    expect(m.el.textContent).not.toContain('No projects');
+  });
 });

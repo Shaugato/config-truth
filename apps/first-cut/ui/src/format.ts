@@ -234,6 +234,17 @@ export function durationLabel(startIso: string | null, endIso: string | null, no
   return rest === 0 ? `${m} min` : `${m} min ${rest} s`;
 }
 
+/**
+ * The Field page lede's last-use part, a phrase that reads on its own: "last used 4 days ago" only when Jira gave a
+ * date; otherwise what Jira said (lastUsedLabel's words are for the Fields table's "Last used" column, under its header).
+ */
+export function lastUsedPhrase(field: Pick<FieldRec, 'lastUsedType' | 'lastUsedAt'>, now: Date = new Date()): string {
+  if (field.lastUsedType === 'TRACKED') return field.lastUsedAt ? `last used ${relativeTime(field.lastUsedAt, now)}` : 'last use tracked by Jira, but no date given';
+  if (field.lastUsedType === 'NOT_TRACKED') return 'last use not tracked by Jira';
+  if (field.lastUsedType === 'NO_INFORMATION') return 'Jira has no last-use date for it';
+  return 'last use not known';
+}
+
 export function lastUsedLabel(field: Pick<FieldRec, 'lastUsedType' | 'lastUsedAt'>, now: Date = new Date()): string {
   if (field.lastUsedType === 'TRACKED') return field.lastUsedAt ? relativeTime(field.lastUsedAt, now) : 'tracked, no date';
   if (field.lastUsedType === 'NOT_TRACKED') return 'not tracked';
@@ -285,6 +296,21 @@ export function projectKeysText(keys: readonly string[], every = false): { text:
   return { text: `${keys.slice(0, KEY_LIST_MAX).join(', ')} and ${plural(keys.length - KEY_LIST_MAX, 'more project', 'more projects')}`, full: all };
 }
 
+/** How many work type names a direction chip lists before it shortens the list to the first ones and "and N more work types". */
+export const WORK_TYPE_LIST_MAX = 3;
+
+/**
+ * A work-type name list for a chip label: every name when there are at most WORK_TYPE_LIST_MAX, else the first
+ * WORK_TYPE_LIST_MAX and "and N more work types". `full` is every name, for a title, when the text does not list them
+ * all (null otherwise). A service desk's work type names are long ("[System] Service request with approvals"), so a
+ * chip that named every one would run over the chips under it.
+ */
+export function workTypeListText(names: readonly string[], max = WORK_TYPE_LIST_MAX): { text: string; full: string | null } {
+  const all = names.join(', ');
+  if (names.length <= max) return { text: all, full: null };
+  return { text: `${names.slice(0, max).join(', ')} and ${plural(names.length - max, 'more work type', 'more work types')}`, full: all };
+}
+
 /**
  * Whether a report row's project keys include every live project of the site (`liveProjectKeys` from field.options).
  * Exact: each live key must be in the row; a row key Jira no longer knows (a project id the snapshot has no key for)
@@ -320,14 +346,34 @@ export function changeLabel(change: ChangeSpec, names: ChangeNames = {}): string
     case 'hide':
       return `Hide in field configuration \u201c${names.configs?.get(change.configId) ?? change.configId}\u201d`;
     case 'narrowContext': {
+      // shortened as every other key list on the page; changeLabelFull gives every key, for a title
       const keys = change.keepProjectIds.map((id) => names.projects?.get(id) ?? id);
-      return keys.length === 0 ? 'Restrict to no project' : `Restrict to ${keys.join(', ')}`;
+      return keys.length === 0 ? 'Restrict to no project' : `Restrict to ${projectKeysText(keys).text}`;
     }
     case 'removeFromFieldScheme':
       return `Remove from field scheme \u201c${names.schemes?.get(change.schemeId) ?? change.schemeId}\u201d${workTypesPart(change.workTypeIds, names)}`;
     case 'setRequiredInFieldScheme':
       return `Make ${change.required ? 'required' : 'optional'} in field scheme \u201c${names.schemes?.get(change.schemeId) ?? change.schemeId}\u201d${workTypesPart(change.workTypeIds, names)}`;
   }
+}
+
+/**
+ * The change's label with nothing shortened, for a title, when changeLabel shortens it (a Restrict to projects that keeps
+ * more than KEY_LIST_MAX projects); null otherwise.
+ */
+export function changeLabelFull(change: ChangeSpec, names: ChangeNames = {}): string | null {
+  if (change.kind !== 'narrowContext') return null;
+  const keys = change.keepProjectIds.map((id) => names.projects?.get(id) ?? id);
+  const short = projectKeysText(keys);
+  return short.full === null ? null : `Restrict to ${short.full}`;
+}
+
+/**
+ * The line under the Restrict to projects selector: how many of the listed projects are kept, and their keys (`keysText`,
+ * shortened by projectKeysText). "Keeping 3 of the 60 projects listed: APPS, ITS, PAPI."
+ */
+export function keptLine(kept: number, listed: number, keysText: string): string {
+  return listed <= 1 ? `Keeping ${keysText}.` : `Keeping ${kept} of the ${listed} projects listed: ${keysText}.`;
 }
 
 // ---------- the Field page's change chips and field scheme selector ----------

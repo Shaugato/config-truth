@@ -34,6 +34,30 @@ export const jqlUnknownFieldError = (clause: string): string =>
 export const jqlUnknownSortError = (clause: string): string => `"Not able to sort using field '${clause}'."`;
 
 /**
+ * Jira's JQL validation error for a project clause value that names no project the caller can see, as `POST
+ * /jql/parse?validation=strict` wrote it (read-only on the test site, 21 Dec 2026):
+ * "The value 'CTSSW' does not exist for the field 'project'." for a key (CTSSW is in the trash), "A value with ID
+ * '10000' does not exist for the field 'project'." for a numeric value, the clause name as the JQL writes it, one
+ * error per value. Search (`POST /search/jql`) answered 200 with no issues for such a text.
+ */
+export const jqlUnknownProjectError = (value: string, clause: string): string => (/^\d+$/.test(value.trim())
+  ? `"A value with ID '${value.trim()}' does not exist for the field '${clause}'."`
+  : `"The value '${value}' does not exist for the field '${clause}'."`);
+
+/**
+ * Said of a JQL text whose project clause names only projects the app knows nothing of (jql-scope.ts
+ * deadProjectClause): if they were deleted, the text already fails validation and returns no issues, so the change
+ * makes no difference there; Jira gives the same error for a project the caller cannot browse, so they may be live.
+ * Args: the values as written, the clause name as written, who the text is ('the filter'), and what it returns
+ * ('it returns' or 'the board shows').
+ */
+export const DEAD_PROJECTS_LEAD = (values: readonly string[], clause: string, whose: string, shows: string): string => {
+  const one = values.length === 1;
+  const list = values.length <= 1 ? (values[0] ?? '') : `${values.slice(0, -1).join(', ')} and ${values[values.length - 1]}`;
+  return `The project clause of ${whose} names only ${list}, ${one ? 'a project' : 'projects'} the app cannot see: if ${one ? 'it was' : 'they were'} deleted, Jira's JQL validation already reports ${jqlUnknownProjectError(values[0] ?? '', clause)}${one ? '' : ' (one such error for each)'} and ${shows} no issues today, so this change makes no difference there (Jira gives the same error for a project the caller cannot browse); if ${one ? 'it is' : 'they are'} live and the app only lacks access to ${one ? 'it' : 'them'}`;
+};
+
+/**
  * [P1] What search does with such a sort field: a read-only probe on the test site, 20 Dec 2026 (no write; README "Basis").
  * `POST /search/jql` with filter 10053's where clause and `ORDER BY <field> ASC, created DESC` answered 200 with the
  * same 5 issues, in the order `ORDER BY created DESC` gives, for a never-existing name, a trashed field's name and a
@@ -171,22 +195,42 @@ export const DELETE_RULE_OUTSIDE_VERDICTS: Record<'postFunction' | 'condition', 
  * delete x any rule in a workflow whose projects are not known (workflowUsageUnreadWhy): whether any project runs the
  * transition is not known, so MAY_CHANGE; the sentence is the rule's own, said as holding if a project uses the
  * workflow. Summary args: transition, field name, and why ('failed': "(projects not read)"; 'maybe', the workflow lists
- * no project and the stage dropped warnings: "(projects not known)", since the read may not have failed).
+ * no project and the stage dropped warnings: "(projects not known)", since the read may not have failed; 'hidden', the
+ * workflow lists only projects the app cannot see that may be live: "(project not visible)").
  */
-export const DELETE_RULE_UNREAD_SUMMARIES: Record<RuleCase, (t: string, field: string, why?: 'failed' | 'maybe') => string> = {
+export const DELETE_RULE_UNREAD_SUMMARIES: Record<RuleCase, (t: string, field: string, why?: 'failed' | 'maybe' | 'hidden') => string> = {
   requiredValidator: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may stop requiring ${f} while it is in the trash (${unreadMark(why)})`),
     `The transition may stop requiring the field while it is in the trash (${unreadMark(why)})`),
   otherValidator: (t, field) => DELETE_RULE_VERDICTS.otherValidator.summary(t, field),
   postFunction: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (${unreadMark(why)})`),
-    `The transition may fail while the field is in the trash (${why === 'failed' ? 'its projects were not read' : 'its projects are not known'})`),
+    `The transition may fail while the field is in the trash (${why === 'failed' ? 'its projects were not read' : why === 'maybe' ? 'its projects are not known' : unreadMark(why)})`),
   condition: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may no longer be offered while ${f} is in the trash (${unreadMark(why)})`),
     `The transition may not be offered while the field is in the trash (${unreadMark(why)})`),
 };
 
-/** 'projects not read' when the crawl's read of the workflow's projects failed, 'projects not known' when it may not have. */
-function unreadMark(why: 'failed' | 'maybe'): string {
-  return why === 'failed' ? 'projects not read' : 'projects not known';
+/**
+ * 'projects not read' when the crawl's read of the workflow's projects failed, 'projects not known' when it may not
+ * have, 'project not visible' when the workflow lists only projects the app cannot see that may be live.
+ */
+function unreadMark(why: 'failed' | 'maybe' | 'hidden'): string {
+  return why === 'failed' ? 'projects not read' : why === 'maybe' ? 'projects not known' : 'project not visible';
 }
+
+/**
+ * delete x a required-field validator on a transition whose post function on the same field makes it fail, or whose
+ * condition on it keeps it from being offered, while the field is in the trash [E4]: the validator stops requiring the
+ * field, but the transition does not complete anyway, so the sentence never says that Jira lets it complete. The
+ * transition's one item joins it to the post function's or condition's sentence. Args: transition quoted, field name,
+ * "workflow "W" is used in KEYS", and what stops the transition.
+ */
+export const DELETE_VALIDATOR_BESIDE_STOP: {
+  consequence: (t: string, field: string, used: string, stop: 'fails' | 'hidden') => string;
+  summary: (t: string, field: string, stop: 'fails' | 'hidden') => string;
+} = {
+  consequence: (t, field, used, stop) => `Transition ${t} no longer requires "${field}" through its validator while the field is in the trash, but ${stop === 'fails' ? 'its post function on the field makes it fail' : 'its condition on the field keeps it from being offered'}, so it still does not complete; ${used}`,
+  // what the item says first: the transition fails, or is not offered (the post function's or condition's own summary)
+  summary: (t, field, stop) => DELETE_RULE_VERDICTS[stop === 'fails' ? 'postFunction' : 'condition'].summary(t, field),
+};
 
 /** Evidence note on every workflow rule of a deleted field [E4]. */
 export const TRASHED_RULE_NOTE = 'tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back';
@@ -595,6 +639,36 @@ export const RENAME_JQL_BY_NAME_VERDICT: OpenVerdict<[gone: string, then: string
  */
 export const SCREEN_SCHEME_WORK_TYPES_NOT_KEPT = 'which work type uses which screen scheme is read by the crawl but not kept';
 
+/**
+ * The field-configurations crawl reads which work type uses which field configuration (GET
+ * /fieldconfigurationscheme/mapping), but keeps only the configurations a scheme maps (FieldConfigSchemeRec.configIds):
+ * when a project's scheme maps more than one, which of them a work type uses is not known. Said wherever that limit
+ * decides a row.
+ */
+export const CONFIG_WORK_TYPES_NOT_KEPT = 'which work type uses which field configuration is read by the crawl but not kept';
+
+/**
+ * hide x a request type in a project using the configuration [D: a hidden field cannot be shown on a form]. When the
+ * project's field configuration scheme maps more than one configuration, the request type's work type may use another
+ * one (CONFIG_WORK_TYPES_NOT_KEPT), so MAY_CHANGE. A form that holds the field only as a hidden preset never showed it:
+ * whether Jira still sets the preset once the field configuration hides the field was not tested, so MAY_CHANGE.
+ * Args: whether the form shows the field (false: a hidden preset only), and the configuration's name quoted when the
+ * work type may use another configuration (null otherwise).
+ */
+export const HIDE_PORTAL_VERDICT = (visible: boolean, maybeOther: string | null): { effect: Effect; rule: string; consequence: string; summary: string } => {
+  const own = visible
+    ? 'a hidden field cannot be shown on the request form; the request type form loses the field'
+    : 'the form holds the field only as a hidden preset, so it never showed it, and whether Jira still sets that preset once the field configuration hides the field was not tested';
+  const effect: Effect = visible && maybeOther === null ? 'BREAKS' : 'MAY_CHANGE';
+  const consequence = maybeOther === null
+    ? `${own.charAt(0).toUpperCase()}${own.slice(1)}`
+    : `If the request type's work type uses ${maybeOther}: ${own}; its project's field configuration scheme maps more than one configuration, and ${CONFIG_WORK_TYPES_NOT_KEPT}`;
+  const summary = visible
+    ? (maybeOther === null ? 'The request type form loses the field' : fit("The form may lose the field, if its work type uses this configuration", 'The request type form may lose the field'))
+    : 'Its hidden preset may stop being set (not tested)';
+  return { effect, rule: 'F-12', consequence, summary };
+};
+
 /** Who a rename sentence opens on, by source kind: a sub-filter's item is its board, so it says whose JQL it is. */
 export const RENAME_WHO: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', string> = {
   filter: 'The JQL',
@@ -826,10 +900,11 @@ export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, loca
 /**
  * removeFromFieldScheme x a JQL text (or a board on one) whose project clause covers none of the projects of R [E2]: it
  * stays valid, and the projects it returns issues from keep the field, so what it returns does not change. Args:
- * whether the row is a board's, the projects it covers, and the keys of R.
+ * whether the row is a board's, the projects it covers ('' when it covers none: a negated project clause ruled out every
+ * project left), and the keys of R.
  */
 export const REMOVE_FS_JQL_OUTSIDE = (board: boolean, coverKeys: string, keys: string): string =>
-  `${board ? 'The board shows what its JQL returns: the JQL' : 'The JQL'} stays valid and covers only ${coverKeys}, not ${keys}, so what ${board ? 'the board shows' : 'it returns'} does not change`;
+  `${board ? 'The board shows what its JQL returns: the JQL' : 'The JQL'} stays valid and ${coverKeys === '' ? `does not cover ${keys}` : `covers only ${coverKeys}, not ${keys}`}, so what ${board ? 'the board shows' : 'it returns'} does not change`;
 
 /** The summary of REMOVE_FS_JQL_OUTSIDE. */
 export const REMOVE_FS_JQL_OUTSIDE_SUMMARY = (board: boolean): string =>
@@ -837,7 +912,7 @@ export const REMOVE_FS_JQL_OUTSIDE_SUMMARY = (board: boolean): string =>
 
 /**
  * What search did with a sort key Jira does not know [P1], and what is not settled for a field in no field scheme.
- * Read-only probe P3 (20 Dec 2026): `ORDER BY cf[99999]`, a
+ * Read-only probe, 20 Dec 2026: `ORDER BY cf[99999]`, a
  * never-existing name and the trashed cf[10053] all answered search 200 with APPS's 12 issues. The only fields in no
  * field scheme on the test site, Design (cf[10040]) and Vulnerability (cf[10041]), answer 400 "Your query couldn't be
  * processed..." on ORDER BY, but so does the same plugin's "development" field (cf[10000]), which schemes 1 and 36 hold
@@ -1175,6 +1250,62 @@ export const SET_REQUIRED_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: s
   consequence: (t, keys, field, screens, what = 'issues') => `Transition ${t} in ${keys} has an Update field post function on ${field} (the value it sets is not recorded, and the transition was not run): ${what === 'issues'
     ? 'if it clears the field, which the field scheme now requires, the issues it moves end up without a required value'
     : `if it clears the field, the ${what} it moves end up without a value the field scheme now requires for them (which work type uses which workflow was not read)`}; ${screens}`,
+};
+
+/**
+ * setRequiredInFieldScheme (true) x a post function the crawl recorded as clearing the field (ruleSubType clearsField,
+ * src/crawl/rule-scan.ts clearSubTypeOf: system:update-field with an empty value, or the older
+ * ClearFieldValuePostFunction; the test site's Reopen reads back `{"field":"customfield_10114","value":"","mode":""}`). What it
+ * does is known, so the sentence says it plainly; what Jira then does with an issue that lacks a now-required value
+ * was not seen, and no transition was run, so MAY_CHANGE, as SET_REQUIRED_POST_FUNCTION_VERDICT. Same args.
+ */
+export const SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: string, field: string, screens: string, what?: string], [t: string, field: string, what?: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-26',
+  // the issues named as the sentence names them: 'the issues it moves', or only the work types that become required
+  summary: (t, field, what = 'issues') => (what === 'issues'
+    ? fit(...named(field, (f) => `The post function on ${t} clears ${f}, which the issues it moves now require`),
+      ...named(field, (f) => `The post function on ${t} clears ${f}, which becomes required`),
+      'A post function clears the field, which becomes required')
+    : fit(...named(field, (f) => `The post function on ${t} clears ${f}, which ${what} now require`),
+      ...named(field, (f) => `The post function on ${t} clears ${f}, which some issues now require`),
+      'A post function clears the field, which some issues now require')),
+  consequence: (t, keys, field, screens, what = 'issues') => `Transition ${t} in ${keys} has a post function that clears ${field} (it sets the field to empty; the transition was not run): ${what === 'issues'
+    ? 'the field scheme now requires the field, so the issues it moves are expected to end up without a required value'
+    : `the field scheme now requires the field for ${what}, so the ${what} it moves are expected to end up without a required value (which work type uses which workflow was not read)`}; ${screens}`,
+};
+
+/**
+ * setRequiredInFieldScheme (false) x a post function the crawl recorded as clearing the field (the opposite change's
+ * SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT): while the scheme requires the field, the issues it moves end up without
+ * a required value; once the field is optional there, they no longer do. Nothing stops working, and nothing was run.
+ * Args: transition quoted, project keys, field quoted, and ' on "Bug" issues (which work type ...)' when only some work
+ * types stop being required ('' otherwise).
+ */
+export const SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: string, field: string, onTypes: string], [t: string, field: string]> = {
+  effect: 'NONE',
+  rule: 'FS-02',
+  consequence: (t, keys, field, onTypes) => `Transition ${t} in ${keys} has a post function that clears ${field} (it sets the field to empty; the transition was not run): the field scheme no longer requires the field there${onTypes}, so the issues it moves no longer lack a value the scheme requires`,
+  // the scheme's setting is what changes: a required-field validator elsewhere in the workflow may still ask for a value
+  summary: (t, field) => fit(...named(field, (f) => `${t} still clears ${f}, which the field scheme no longer requires`),
+    ...named(field, (f) => `${t} still clears ${f}, which the scheme no longer requires`),
+    'The transition still clears the field, which the field scheme no longer requires'),
+};
+
+/**
+ * removeFromFieldScheme x a required-field validator on a transition that also has a post function or condition on
+ * the same field (the mirror of DELETE_VALIDATOR_BESIDE_STOP): the validator stops checking the field [E2, E3], but
+ * what the other rule does once the field leaves the project's scheme was not tested (with the field in the trash,
+ * Jira refused the transition or stopped offering it [E4]), so the sentence never says the transition goes through
+ * without a value. The transition's one item opens on the other rule, whose summary it keeps. Args: as
+ * REMOVE_FS_VALIDATOR_VERDICT, and which other rule ('postFunction' or 'condition').
+ */
+export const REMOVE_FS_VALIDATOR_BESIDE_RULE = (keys: string, t: string, field: string, other: 'postFunction' | 'condition', on = '', located = false): string => {
+  const rule = other === 'postFunction' ? 'post function' : 'condition';
+  const outcome = other === 'postFunction' ? 'whether the transition then completes' : 'whether the transition is still offered';
+  return on === ''
+    ? `Transition ${t} in ${keys} no longer requires ${field} through its validator (Jira skips a field the project's field scheme does not hold, whatever ignoreContext says), but what its ${rule} on the field does there was not tested, so ${outcome} is not known`
+    : `Transition ${t}${located ? '' : ` in ${keys}`} is expected to stop requiring ${field}${on} through its validator (Jira skipped a field the project's field scheme did not hold when the field left a project's whole field scheme; a removal from some work types was not tested), but what its ${rule} on the field does there was not tested, so ${outcome} is not known; on other work types it still requires it (which work type uses which workflow was not read)`;
 };
 
 /**

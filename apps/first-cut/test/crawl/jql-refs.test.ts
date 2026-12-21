@@ -114,6 +114,13 @@ describe('findJqlFieldRefs', () => {
     ]);
   });
 
+  it('finds a field whose clause name is written with a spaced or quoted bracketed key (more in jql-bracket-keys.test.ts)', () => {
+    const severity = { id: 'customfield_10114', name: 'Severity', clauseNames: ['cf[10114]', 'Severity', 'Severity[Dropdown]'] };
+    for (const s of ['Severity["Dropdown"]', 'Severity[ Dropdown ]', 'Severity [Dropdown]']) {
+      expect(refs(`${s} = "S1 Critical"`, [severity], [])).toEqual([{ fieldId: 'customfield_10114', form: 'NAME', asWritten: s, place: 'where' }]);
+    }
+  });
+
   it('reads a quoted "cf[N]" as the field, in WHERE and in ORDER BY (Jira accepts it)', () => {
     const severity = { id: 'customfield_10114', name: 'Severity', clauseNames: ['cf[10114]', 'Severity', 'Severity[Dropdown]'] };
     const system = [{ id: 'project', name: 'Project', clauseNames: ['project'] }];

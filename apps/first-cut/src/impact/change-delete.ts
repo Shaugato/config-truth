@@ -7,12 +7,14 @@ import { fit, named } from './summary';
 import {
   andList, automationRuleSubject, automationRules, boardSubject, componentWords, configItemSubject, contextSubject,
   fieldSchemeSubject, issuesSubject, jqlSources, jqlSourceSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, verdict,
-  lowerFirst, workflowInNoLiveProject, workflowProjectIds, workflowUsageUnreadWhy, usageUnreadWords, automationScopeNotLive, automationScopeNotLiveRow,
+  lowerFirst, upperFirst, workflowInNoLiveProject, workflowProjectIds, workflowUsageUnread, workflowUsageUnreadWhy, usageUnreadWords, automationScopeNotLive, automationScopeNotLiveRow,
+  workflowHiddenProjects,
 } from './dependents';
-import type { JqlSource, Subject } from './dependents';
+import type { HiddenProject, JqlSource, Subject } from './dependents';
 import type { ImpactItem } from './types';
+import { onDeadProjects } from './dead-projects';
 import {
-  BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, TRASHED_RULE_NOTE, jqlUnknownFieldError,
+  BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, TRASHED_RULE_NOTE, jqlUnknownFieldError,
   jqlUnknownSortError, ruleCaseOf, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
 } from './verdicts';
 
@@ -172,20 +174,27 @@ export function ruleProjectsWithoutField(ix: SnapshotIndex, ref: WorkflowRuleRef
  * the trash was not tested (the 422 and the hidden transition were seen in a project whose scheme held the field [E4]),
  * so when no project of the workflow has the field, a post function or condition is MAY_CHANGE.
  */
-export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec): ImpactItem {
+export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, stop: DeleteStop = null): ImpactItem {
   const name = field.name;
   const kind = ruleCaseOf(ref);
   const open = DELETE_RULE_VERDICTS[kind];
+  // a required-field validator beside a post function that makes the transition fail (or a condition that hides it)
+  // never says Jira lets the transition complete (DELETE_VALIDATOR_BESIDE_STOP)
+  const ruleText = (t: string, used: string): string => (kind === 'requiredValidator' && stop !== null
+    ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop) : open.consequence(t, name, used));
   const subject = withNote(ruleRefSubject(ix, ref, field), TRASHED_RULE_NOTE);
   const W = q(ref.workflowName);
   const t = q(ref.transitionName);
+  // the workflow lists no project the app can see, but some it cannot see that may be live: said as holding if one is
+  const hidden = workflowProjectIds(ix, ref.workflowId).length === 0 && !workflowUsageUnread(ix, ref.workflowId) ? workflowHiddenProjects(ix, ref.workflowId) : [];
+  if (hidden.length > 0) return hiddenRuleRow(ix, ref, field, hidden, stop);
   // a workflow no live project uses runs in no live project: nothing changes for it, as for a field scheme no live
-  // project uses, whether it lists deleted projects or none at all
+  // project uses, whether it lists projects known not to be live or none at all
   if (workflowInNoLiveProject(ix, ref.workflowId)) {
-    const listed = ix.workflowsById.get(ref.workflowId)?.projectIds ?? [];
+    const listed = [...new Set(ix.workflowsById.get(ref.workflowId)?.projectIds ?? [])];
     const why = listed.length === 0
       ? `no project uses workflow ${W}`
-      : `no live project uses workflow ${W} (the projects it lists, ${listed.join(', ')}, are not live)`;
+      : `no live project uses workflow ${W} (the ${listed.length === 1 ? 'project it lists' : 'projects it lists'}, ${listed.join(', ')}, ${listed.length === 1 ? 'is' : 'are'} not visible to the app, and no field scheme lists ${listed.length === 1 ? 'it' : 'them'} as not deleted)`;
     return verdict('workflows', 'NONE', open.rule, subject,
       `Nothing changes: ${why}, so transition ${t} runs in no live project`,
       'Not affected: no live project uses this workflow');
@@ -197,41 +206,167 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
     const unread = why === 'failed'
       ? `${usageUnreadWords(why, W)}, so whether any project runs transition ${t} is not known`
       : `workflow ${W} lists no project, but the workflows stage did not keep all its warnings, so whether its projects were read, and so whether any project runs transition ${t}, is not known`;
-    const text = open.consequence(t, name, unread);
+    const text = ruleText(t, unread);
     return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
       kind === 'otherValidator' ? text : `If a project uses workflow ${W}, ${lowerFirst(text)}`,
       DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, why));
   }
   const without = ruleProjectsWithoutField(ix, ref, field);
-  if (without.length === 0) return verdict('workflows', open.effect, open.rule, subject, ruleConsequenceWhenGone(ix, ref, name), ruleSummaryWhenGone(ref, name));
+  // the workflow also lists projects the app cannot see that may be live and may have the field (their field schemes
+  // are not all known to lack it): a row that rests on the visible projects lacking the field holds only for those
+  const unseen = without.length > 0 ? hiddenMayHaveField(ix, workflowHiddenProjects(ix, ref.workflowId), field) : [];
+  if (without.length === 0) {
+    if (kind === 'requiredValidator' && stop !== null) {
+      return verdict('workflows', open.effect, open.rule, subject, ruleText(t, `workflow ${W} is used in ${ix.projectKeys(workflowProjectIds(ix, ref.workflowId)).join(', ')}`),
+        DELETE_VALIDATOR_BESIDE_STOP.summary(ref.transitionName, name, stop));
+    }
+    return verdict('workflows', open.effect, open.rule, subject, ruleConsequenceWhenGone(ix, ref, name), ruleSummaryWhenGone(ref, name));
+  }
   const all = workflowProjectIds(ix, ref.workflowId);
   const withField = all.filter((p) => !without.includes(p));
   const outKeys = ix.projectKeys(without).join(', ');
   const where = `${outKeys}, where the field is not available`;
   if (kind === 'requiredValidator') {
     const skips = `in ${where}, the validator already lets the transition through without a value (seen when a field was outside the project's field scheme, whatever ignoreContext says)`;
+    if (withField.length === 0 && unseen.length > 0) {
+      // the visible projects lack the field, but a project the app cannot see may have it: there, if it is live, the
+      // validator stops requiring the field (or the transition still does not complete, beside a stop)
+      const h = hiddenWords(unseen);
+      return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
+        `${upperFirst(skips)}, so nothing changes for this validator there; ${h.cond}, ${lowerFirst(ruleText(t, `workflow ${W} is used in ${outKeys} and also lists ${h.used}`))}`,
+        DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, 'hidden'));
+    }
     if (withField.length === 0) {
       // the validator's own verdict: a post function or condition on the same transition may still change it, and the
       // transition's one item joins this sentence to theirs
       return verdict('workflows', 'NONE', open.rule, subject,
-        `Nothing changes for this validator: workflow ${W} is used in ${outKeys}; ${skips}, so deleting the field does not change what this validator checks`,
+        `Nothing changes for this validator: ${skips}, so deleting the field does not change what this validator checks; workflow ${W} is used in ${outKeys}`,
         fit(`Not affected: the validator already skips the field in ${outKeys}`, 'Not affected: the validator already skips the field there'));
     }
     const inKeys = ix.projectKeys(withField).join(', ');
     return verdict('workflows', open.effect, open.rule, { ...subject, projectKeys: ix.projectKeys(withField) },
-      open.consequence(t, name, `workflow ${W} is used in ${inKeys}; ${skips}`),
-      fit(...named(name, (f) => `${ref.transitionName} stops requiring ${f} in ${inKeys} while the field is in the trash`), ruleSummaryWhenGone(ref, name)));
+      ruleText(t, `workflow ${W} is used in ${inKeys}; ${skips}`),
+      stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.summary(ref.transitionName, name, stop)
+        : fit(...named(name, (f) => `${ref.transitionName} stops requiring ${f} in ${inKeys} while the field is in the trash`), ruleSummaryWhenGone(ref, name)));
   }
   const used = `workflow ${W} is used in ${ix.projectKeys(all).join(', ')}`;
   if (withField.length === 0 && (kind === 'postFunction' || kind === 'condition')) {
-    // no project of the workflow has the field: the row rests only on what was not tested
+    // no project of the workflow the app can see has the field: the row rests only on what was not tested there; a
+    // project it cannot see that may have the field gets the rule's own sentence, if it is live
     const outside = DELETE_RULE_OUTSIDE_VERDICTS[kind];
+    if (unseen.length > 0) {
+      const h = hiddenWords(unseen);
+      return verdict('workflows', outside.effect, outside.rule, subject,
+        `${outside.consequence(t, name, where, used)}; ${h.cond}, ${lowerFirst(open.consequence(t, name, `workflow ${W} also lists ${h.used}`))}`,
+        DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, 'hidden'));
+    }
     return verdict('workflows', outside.effect, outside.rule, subject, outside.consequence(t, name, where, used), outside.summary(ref.transitionName, name, outKeys));
   }
   const notTested = kind === 'postFunction' ? `whether it also fails in ${where}, was not tested`
     : kind === 'condition' ? `whether it is also hidden in ${where}, was not tested`
       : `in ${where}, what the validator checks was not tested either`;
   return verdict('workflows', open.effect, open.rule, subject, open.consequence(t, name, `${used}; ${notTested}`), ruleSummaryWhenGone(ref, name));
+}
+
+/** What makes a transition not complete while the field is in the trash: its post function fails, or its condition hides it. */
+export type DeleteStop = 'fails' | 'hidden' | null;
+
+/**
+ * Whether this rule's own delete row says its transition fails (a post function) or is no longer offered (a condition):
+ * every case but a workflow no live project uses and the cases where no project of the workflow has the field (there
+ * it only may, not tested). Said with the same condition as the validator's row when the workflow's projects are not
+ * known or not visible, so the two rows never disagree.
+ */
+export function deleteRuleStop(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec): DeleteStop {
+  const kind = ruleCaseOf(ref);
+  if (kind !== 'postFunction' && kind !== 'condition') return null;
+  const stop = kind === 'postFunction' ? 'fails' : 'hidden';
+  if (workflowUsageUnreadWhy(ix, ref.workflowId) !== null) return stop;
+  const hidden = workflowProjectIds(ix, ref.workflowId).length === 0 ? workflowHiddenProjects(ix, ref.workflowId) : [];
+  if (hidden.length > 0) return hiddenLackField(ix, hidden, field) ? null : stop;
+  if (workflowInNoLiveProject(ix, ref.workflowId)) return null;
+  const without = ruleProjectsWithoutField(ix, ref, field);
+  const allWithout = without.length > 0 && workflowProjectIds(ix, ref.workflowId).every((p) => without.includes(p));
+  // every visible project lacks the field, but a project the app cannot see may have it: there, if it is live, the
+  // rule stops the transition, as deleteRuleRow says
+  if (allWithout) return hiddenMayHaveField(ix, workflowHiddenProjects(ix, ref.workflowId), field).length > 0 ? stop : null;
+  return stop;
+}
+
+/**
+ * The hidden projects (workflowHiddenProjects) that may have the field: on a field-schemes snapshot, all but those the
+ * fieldSchemes stage warned about on field schemes that all lack the field (hiddenLackField).
+ */
+export function hiddenMayHaveField(ix: SnapshotIndex, hidden: readonly HiddenProject[], field: FieldRec): HiddenProject[] {
+  return hidden.filter((h) => !hiddenLackField(ix, [h], field));
+}
+
+/**
+ * How a row names the projects the app cannot see that a workflow lists besides those it can: the condition ('if
+ * HIDDEN (10099) is live') and what is known of them, to follow "workflow W ... also lists ".
+ */
+function hiddenWords(hidden: readonly HiddenProject[]): { cond: string; used: string } {
+  const one = hidden.length === 1;
+  const who = andList(hidden.map((h) => h.label));
+  const known = hidden.every((h) => h.kind === 'warned')
+    ? `Jira lists ${one ? 'it' : 'them'} on a field scheme as not deleted (see Not covered), but ${one ? 'it' : 'they'} may be archived`
+    : `${one ? 'it' : 'they'} may be deleted or archived, or the app may lack Browse permission there`;
+  return {
+    cond: one ? `if ${who} is live` : `if any of ${who} is live`,
+    used: `${who}, which the app cannot see: ${known}, so whether ${one ? 'it is' : 'they are'} live is not known`,
+  };
+}
+
+/**
+ * On a field-schemes snapshot, whether every hidden project is one the fieldSchemes stage warned about and none of the
+ * field schemes it is listed on holds the field: there the field is not available, whichever of them it uses.
+ */
+function hiddenLackField(ix: SnapshotIndex, hidden: readonly HiddenProject[], field: FieldRec): boolean {
+  return ix.fieldModel === 'fieldSchemes' && hidden.every((h) => h.kind === 'warned' && h.schemeIds.length > 0
+    && h.schemeIds.every((id) => ix.fieldSchemesById.get(id)?.fieldIds.includes(field.id) === false));
+}
+
+/**
+ * The delete row of a rule in a workflow that lists no project the app can see, but some it cannot see that may be live
+ * (workflowHiddenProjects): a project the fieldSchemes stage warned about (not deleted, so live or archived), or, where
+ * nothing tells, one that may be deleted, archived, or one the app cannot browse. The rule's own sentence, said as
+ * holding if such a project is live ("If HIDDEN (10099) is live, ..."), closed with what is known of it; never "not
+ * live". MAY_CHANGE; a required-field validator whose hidden projects' field schemes all lack the field is NONE (it
+ * already skips the field there [E2, E3]), and a post function or condition there rests on what was not tested.
+ */
+function hiddenRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, hidden: readonly HiddenProject[], stop: DeleteStop): ImpactItem {
+  const name = field.name;
+  const kind = ruleCaseOf(ref);
+  const open = DELETE_RULE_VERDICTS[kind];
+  const subject = withNote(ruleRefSubject(ix, ref, field), TRASHED_RULE_NOTE);
+  const W = q(ref.workflowName);
+  const t = q(ref.transitionName);
+  const one = hidden.length === 1;
+  const who = andList(hidden.map((h) => h.label));
+  const cond = one ? `If ${who} is live` : `If any of ${who} is live`;
+  const known = hidden.every((h) => h.kind === 'warned')
+    ? `Jira lists ${one ? 'it' : 'them'} on a field scheme as not deleted (see Not covered), but ${one ? 'it' : 'they'} may be archived`
+    : `${one ? 'it' : 'they'} may be deleted or archived, or the app may lack Browse permission there`;
+  const used = `workflow ${W} lists ${who}, which the app cannot see: ${known}, so whether ${one ? 'it is' : 'they are'} live is not known`;
+  if (hiddenLackField(ix, hidden, field)) {
+    const schemes = [...new Set(hidden.flatMap((h) => h.schemeIds))].map((id) => q(ix.fieldSchemesById.get(id)?.name ?? id));
+    const lacks = `the field ${schemes.length === 1 ? 'scheme' : 'schemes'} it ${one ? 'is' : 'they are'} listed on (${schemes.join(', ')}) ${schemes.length === 1 ? 'does' : 'do'} not hold the field`;
+    if (kind === 'requiredValidator') {
+      return verdict('workflows', 'NONE', open.rule, subject,
+        `Nothing changes for this validator: ${used}; ${lacks}, so there the validator already lets the transition through without a value (seen when a field was outside the project's field scheme, whatever ignoreContext says), and deleting the field does not change what this validator checks`,
+        'Not affected: the validator already skips the field there');
+    }
+    if (kind === 'postFunction' || kind === 'condition') {
+      const outside = DELETE_RULE_OUTSIDE_VERDICTS[kind];
+      return verdict('workflows', outside.effect, outside.rule, subject,
+        `${cond}, ${lowerFirst(outside.consequence(t, name, `${who}, where the field is not available`, `${used}; ${lacks}`))}`,
+        outside.summary(ref.transitionName, name, who));
+    }
+  }
+  const text = kind === 'requiredValidator' && stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop) : open.consequence(t, name, used);
+  return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
+    kind === 'otherValidator' ? text : `${cond}, ${lowerFirst(text)}`,
+    DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, 'hidden'));
 }
 
 /** The summary of ruleConsequenceWhenGone. */
@@ -284,7 +419,8 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
     if (source.sourceKind === 'filter') filtersNamingField.set(source.sourceId, row);
     const open = DELETE_JQL_VERDICTS[source.sourceKind][row.form];
     const restore = row.sortRef && ORDER_MAY_CHANGE.has(row.form) ? `${row.note}${DELETE_JQL_ALSO_SORTS(jqlUnknownSortError(clauseAsJiraNamesIt(row.sortRef.asWritten)))}; ${RESTORE_REPAIRS}` : `${row.note}${RESTORE_REPAIRS}`;
-    items.push(verdict('jql', open.effect, open.rule, subject, open.consequence(row.gone, restore, row.kept), open.summary(name)));
+    // a text whose project clause names only projects the app knows nothing of may already fail (onDeadProjects)
+    items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, subject, open.consequence(row.gone, restore, row.kept), open.summary(name))));
   }
 
   for (const board of ix.snapshot.boards) {
@@ -306,13 +442,29 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
       const open = DELETE_BOARD_VERDICTS[how.form];
       // the filter's own restore clause, with "its filter's ORDER BY ..." in place of the sort sentence a filter row gets
       const restore = how.sortRef && ORDER_MAY_CHANGE.has(how.form) ? `${how.note}its filter's ORDER BY names the field too, so the issues may come back in another order; ${RESTORE_REPAIRS}` : `${how.note}${RESTORE_REPAIRS}`;
-      items.push(verdict('boards', open.effect, open.rule,
+      items.push(onDeadProjects(ix, verdict('boards', open.effect, open.rule,
         boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)}`, filter?.jql ?? null, field),
-        open.consequence(how.gone, restore, how.kept), open.summary(name)));
+        open.consequence(how.gone, restore, how.kept), open.summary(name))));
     }
   }
 
-  for (const ref of ix.ruleRefsOf(field.id)) items.push(deleteRuleRow(ix, ref, field));
+  // a transition whose post function on the field fails (or whose condition hides it) does not complete: its required-
+  // field validator's row says so instead of "Jira lets it complete without a value". Its post function and condition
+  // rows come first, so the transition's one item opens on what stops it (onePerObject keeps that order among equals)
+  const refs = ix.ruleRefsOf(field.id);
+  const stops = new Map<string, DeleteStop>();
+  for (const ref of refs) {
+    const stop = deleteRuleStop(ix, ref, field);
+    const key = `${ref.workflowId}/${ref.transitionId}`;
+    if (stop !== null && stops.get(key) !== 'fails') stops.set(key, stop);
+  }
+  // transitions in first-seen order; within one, its post functions and conditions first
+  const transitionOrder = [...new Set(refs.map((r) => `${r.workflowId}/${r.transitionId}`))];
+  const rank = (ref: WorkflowRuleRef): number => transitionOrder.indexOf(`${ref.workflowId}/${ref.transitionId}`) * 2
+    + (ruleCaseOf(ref) === 'postFunction' || ruleCaseOf(ref) === 'condition' ? 0 : 1);
+  for (const ref of [...refs].sort((a, b) => rank(a) - rank(b))) {
+    items.push(deleteRuleRow(ix, ref, field, stops.get(`${ref.workflowId}/${ref.transitionId}`) ?? null));
+  }
 
   for (const rt of ix.requestTypesOf(field.id)) {
     const visible = rt.portalFieldIds.includes(field.id);

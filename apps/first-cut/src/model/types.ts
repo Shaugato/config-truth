@@ -194,7 +194,9 @@ export interface WorkflowRuleRef {
   /**
    * The newer API's `parameters.ruleType` for rule keys that bundle several validators under one key
    * (system:validate-field-value: fieldRequired | fieldChanged | fieldHasSingleValue | fieldMatchesRegularExpression |
-   * dateFieldComparison | windowDateComparison); null for legacy rules and when absent
+   * dateFieldComparison | windowDateComparison), or 'clearsField' (CLEARS_FIELD_SUBTYPE, src/crawl/rule-scan.ts) on a
+   * post function that clears its field (system:update-field with an empty value, or ClearFieldValuePostFunction; the
+   * value a post function sets is never stored); null for other legacy rules and when absent
    */
   ruleSubType: string | null;
   fieldId: string;

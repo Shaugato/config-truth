@@ -16,7 +16,8 @@ import {
   kindLabel, lastUsedLabel, modelSkipNote, noSchemeReason, notCoveredLines, optionsFromReport, projectOptionsFromReport, reachLabel, relativeTime,
   schemeBlock, schemeHoldDetail, failedRunOutcome, schemeOptionLabel, schemeState, siteUrl, sortFields, traceLines, andList, formatDateTime, reachCountLabel, readableDates,
   countsSummary, requiredFor, requirementDirections, requirementSplit, noLinkReason, versionLabel, warningText, inlineCodeParts, withWorkTypeNames,
-  searchOfLink, KEY_LIST_MAX, projectKeysText, schemeChangeSentence, schemeCoversEveryProject,
+  searchOfLink, KEY_LIST_MAX, projectKeysText, schemeChangeSentence, schemeCoversEveryProject, WORK_TYPE_LIST_MAX, workTypeListText,
+  changeLabelFull, keptLine, lastUsedPhrase,
 } from '../../ui/src/format';
 import { fieldSchemeSummary } from '../../scripts/crawl-local';
 import { STAGES } from '../../src/model/types';
@@ -84,6 +85,32 @@ describe('labels', () => {
     expect(changeLabel({ kind: 'hide', configId: '10201' }, names)).toBe('Hide in field configuration \u201cITS config\u201d');
     expect(changeLabel({ kind: 'narrowContext', keepProjectIds: ['10000', '77'] }, names)).toBe('Restrict to ITS, 77');
     expect(changeLabel({ kind: 'narrowContext', keepProjectIds: [] }, names)).toBe('Restrict to no project');
+  });
+
+  it('Restrict to projects keeping many projects names the first KEY_LIST_MAX keys and "and N more projects"; changeLabelFull has every key, for a title', () => {
+    const ids = Array.from({ length: 55 }, (_, i) => String(20001 + i));
+    const projects = new Map(ids.map((id, i) => [id, `PRJ${i + 1}`]));
+    const change = { kind: 'narrowContext' as const, keepProjectIds: ids };
+    expect(changeLabel(change, { projects })).toBe('Restrict to PRJ1, PRJ2, PRJ3, PRJ4, PRJ5, PRJ6, PRJ7, PRJ8 and 47 more projects');
+    expect(changeLabelFull(change, { projects })).toBe(`Restrict to ${ids.map((id) => projects.get(id)).join(', ')}`);
+    // up to KEY_LIST_MAX keys: nothing is shortened, so no title
+    const few = { kind: 'narrowContext' as const, keepProjectIds: ids.slice(0, KEY_LIST_MAX) };
+    expect(changeLabel(few, { projects })).toBe(`Restrict to ${ids.slice(0, KEY_LIST_MAX).map((id) => projects.get(id)).join(', ')}`);
+    expect(changeLabelFull(few, { projects })).toBeNull();
+    expect(changeLabelFull({ kind: 'delete' })).toBeNull();
+    expect(keptLine(55, 60, 'PRJ1, PRJ2 and 53 more projects')).toBe('Keeping 55 of the 60 projects listed: PRJ1, PRJ2 and 53 more projects.');
+    expect(keptLine(1, 1, 'ITS')).toBe('Keeping ITS.');
+  });
+
+  it('lastUsedPhrase reads after a middle dot in the Field page lede for every lastUsed type', () => {
+    const now = new Date('2026-12-21T08:12:00.000Z');
+    expect(lastUsedPhrase({ lastUsedType: 'TRACKED', lastUsedAt: '2026-12-17T08:12:00.000Z' }, now)).toBe('last used 4 days ago');
+    expect(lastUsedPhrase({ lastUsedType: 'TRACKED', lastUsedAt: null }, now)).toBe('last use tracked by Jira, but no date given');
+    expect(lastUsedPhrase({ lastUsedType: 'NOT_TRACKED', lastUsedAt: null }, now)).toBe('last use not tracked by Jira');
+    expect(lastUsedPhrase({ lastUsedType: 'NO_INFORMATION', lastUsedAt: null }, now)).toBe('Jira has no last-use date for it');
+    expect(lastUsedPhrase({ lastUsedType: null, lastUsedAt: null }, now)).toBe('last use not known');
+    // the Fields table's column words stay as they were
+    expect(lastUsedLabel({ lastUsedType: 'NO_INFORMATION', lastUsedAt: null }, now)).toBe('no information');
   });
 
   it('changeLabel names the field scheme and the work types of a field-scheme change', () => {
@@ -698,5 +725,19 @@ describe('report row project keys', () => {
     expect(keysColumnClass(report(live, live.slice(1)), live)).toBe('');
     // unchanged for short lists
     expect(keysColumnClass(report(['APPS', 'ITS']), live)).toBe('report--keys-s');
+  });
+});
+
+describe('workTypeListText: a direction chip names at most WORK_TYPE_LIST_MAX work types', () => {
+  it('lists up to three names; past that, the first three and "and N more work types", with every name in `full`', () => {
+    expect(WORK_TYPE_LIST_MAX).toBe(3);
+    expect(workTypeListText([])).toEqual({ text: '', full: null });
+    expect(workTypeListText(['Epic'])).toEqual({ text: 'Epic', full: null });
+    expect(workTypeListText(['Epic', 'Story', 'Task'])).toEqual({ text: 'Epic, Story, Task', full: null });
+    expect(workTypeListText(['Epic', 'Story', 'Task', 'Bug'])).toEqual({ text: 'Epic, Story, Task and 1 more work type', full: 'Epic, Story, Task, Bug' });
+    const many = Array.from({ length: 19 }, (_, i) => `[System] Service request type ${i}`);
+    const t = workTypeListText(many);
+    expect(t.text).toBe('[System] Service request type 0, [System] Service request type 1, [System] Service request type 2 and 16 more work types');
+    expect(t.full).toBe(many.join(', '));
   });
 });

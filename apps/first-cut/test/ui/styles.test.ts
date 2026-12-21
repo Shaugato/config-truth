@@ -177,7 +177,24 @@ describe('long names with no space wrap instead of widening the page (styles.css
     expect(rule('.evaluating')['overflow-wrap']).toBe('anywhere');
     expect(rule('.page-title')['overflow-wrap']).toBe('anywhere');
     expect(FIELD_PAGE).toContain('<p className="headline">');
-    expect(FIELD_PAGE).toContain('<p className="muted small evaluating">Evaluating: {changeLabel(change, names)}</p>');
+    expect(FIELD_PAGE).toMatch(/<p className="muted small evaluating"[^>]*>\s*Evaluating: \{changeLabel\(change, names\)\}\s*<\/p>/);
     expect(FIELD_PAGE).toContain('<h1 className="page-title">');
+  });
+});
+
+// The Make required/optional direction chips name the work types each flips. With a service desk's long work type names
+// the label is wider than the main column; .chip has a fixed 32px height, so the wrapped lines ran over the chip and
+// the page under it. The direction chips use .chip--wrap, which grows with its text.
+describe('direction chips grow with their label (styles.css .chip--wrap)', () => {
+  it('.chip--wrap drops the fixed height, wraps its text and stays inside the column', () => {
+    const wrap = rule('.chip--wrap');
+    expect(wrap['height']).toBe('auto');
+    expect(wrap['min-height']).toBe('32px');
+    expect(wrap['white-space']).toBe('normal');
+    expect(wrap['max-width']).toBe('100%');
+    expect(wrap['overflow-wrap']).toBe('anywhere');
+    // declared after .chip, so its height wins
+    expect(CSS.indexOf('.chip--wrap {')).toBeGreaterThan(CSS.indexOf('.chip {'));
+    expect(FIELD_PAGE).toContain('className={`chip chip--wrap${on ? \' chip--active\' : \'\'}`}');
   });
 });

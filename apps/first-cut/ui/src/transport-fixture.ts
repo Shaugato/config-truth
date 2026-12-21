@@ -7,10 +7,14 @@ import { fieldOptions, fieldSummaries, impactOf } from '../../src/impact/engine'
 import type { CrawlStatus, Snapshot, Stage } from '../../src/model/types';
 import { STAGES, emptySnapshot, numericFieldId } from '../../src/model/types';
 import {
-  checkChangeAgainst, coverageOf, emptyValuesJql, fieldIdOf, mergeAutomationImportPart, parseAutomationImport, parseChange, parseValueCountPayload, toAnswerError, uncountableAnswer, withWorkTypesByScheme,
+  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, coverageOf, emptyValuesJql, fieldIdOf, mergeAutomationImportPart, parseAutomationImport, parseChange, parseValueCountPayload, toAnswerError, uncountableAnswer,
+  withWorkTypesByScheme,
 } from '../../src/resolver-deps';
 import { FIXTURE_BASE_URL, FIXTURE_RUN_ID, FIXTURE_VALUE_COUNTS, fixtureEmptyCount, fixtureJqlCheckErrors, fixtureSnapshot, fixtureStages } from './fixture-snapshot';
 import type { Transport } from './transport';
+
+/** The note of a fixture count: the resolver's note (VALUE_COUNT_APPROXIMATE_NOTE), marked as the fixture's. */
+const FIXTURE_COUNT_NOTE = `${VALUE_COUNT_APPROXIMATE_NOTE.replace(/\.$/, '')} (fixture).`;
 
 /** The fixture run started when its first stage did (FIXTURE_RUN_ID names the same second). */
 export const FIXTURE_STARTED_AT = '2026-12-20T05:12:00.000Z';
@@ -126,12 +130,12 @@ export class FixtureBackend {
           if (errors.length > 0) return uncountableAnswer(jql, errors);
           // counted from the seeded issues, so every work-type tick has a count (FIXTURE_EMPTY_COUNTS holds the live reads it matches)
           const count = fixtureEmptyCount(jql);
-          return { count, approximate: true, jql, note: count === null ? 'No count for this JQL in the fixture.' : 'Approximate count from the Jira search index, not an exact scan (fixture).' };
+          return { count, approximate: true, jql, note: count === null ? 'No count for this JQL in the fixture.' : FIXTURE_COUNT_NOTE };
         }
         const plainErrors = fixtureJqlCheckErrors(plainJql);
         if (plainErrors.length > 0) return uncountableAnswer(plainJql, plainErrors);
         const count = FIXTURE_VALUE_COUNTS[fieldId] ?? null;
-        return { count, approximate: true, jql: plainJql, note: count === null ? 'No count for this field in the fixture.' : 'Approximate count from the Jira search index, not an exact scan (fixture).' };
+        return { count, approximate: true, jql: plainJql, note: count === null ? 'No count for this field in the fixture.' : FIXTURE_COUNT_NOTE };
       }
       case 'automation.import': {
         const next = parseAutomationImport(payload);

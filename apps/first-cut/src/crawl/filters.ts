@@ -98,7 +98,7 @@ export const filtersStage: StageRunner = {
     const stored = new Set(existing.map((f) => f.id));
     const fields = await ctx.read('fields');
     const systemFields = await ctx.read('systemFields');
-    const users = jqlUserFieldsOf(fields);
+    const users = jqlUserFieldsOf(fields, systemFields);
     const page = await pageFromCursor<unknown>(
       ctx,
       'filters',

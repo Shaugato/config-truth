@@ -6,7 +6,7 @@
     "schemeId": "35",
     "required": true
   },
-  "asOf": "2026-12-21T05:53:32.508Z",
+  "asOf": "2026-12-21T10:07:50.427Z",
   "totals": {
     "BREAKS": 2,
     "MAY_CHANGE": 5,
@@ -69,8 +69,8 @@
           "what": "Post function \"Update field\" on transition \"Reopen\" (to \"To Do\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
           "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=41",
           "evidence": "system:update-field at parameters.field; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"",
-          "summary": "If the post function on Reopen clears Severity, issues lack a required value",
-          "consequence": "Transition \"Reopen\" in ITS has an Update field post function on \"Severity\" (the value it sets is not recorded, and the transition was not run): if it clears the field, which the field scheme now requires, the issues it moves end up without a required value; the edit screen marks the field required, so an edit there may ask for a value (not tested)"
+          "summary": "The post function on Reopen clears Severity, which the issues it moves now require",
+          "consequence": "Transition \"Reopen\" in ITS has a post function that clears \"Severity\" (it sets the field to empty; the transition was not run): the field scheme now requires the field, so the issues it moves are expected to end up without a required value; the edit screen marks the field required, so an edit there may ask for a value (not tested)"
         }
       ]
     },

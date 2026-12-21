@@ -48,8 +48,8 @@ function schemeSite(projectIds: readonly string[], projects: Record<string, unkn
 
 /** APPS (10036, scheme 36) and ITS (10039, scheme 35) are live on their schemes but project/search did not return them. */
 const VISIBLE = FS_PROJECTS.filter((p) => p.id !== '10036' && p.id !== '10039').map((p) => p.id);
-const APPS_UNSEEN = 'fieldSchemes: no project APPS (10036) is visible to the app, but it uses field scheme 36 (Quillbrook Apps field scheme), so that project is in no report (the app may lack Browse permission there, or the project is archived or was created during the crawl)';
-const ITS_UNSEEN = 'fieldSchemes: no project ITS (10039) is visible to the app, but it uses field scheme 35 (Jira Service Management Field Configuration Scheme for Space ITS), so that project is in no report (the app may lack Browse permission there, or the project is archived or was created during the crawl)';
+const APPS_UNSEEN = 'fieldSchemes: no project APPS (10036) is visible to the app, but it uses field scheme 36 (Quillbrook Apps field scheme), so the app does not read that project\'s screen scheme, workflow scheme or issues, and a report names it only where a filter, board, automation rule or workflow lists it (the app may lack Browse permission there, or the project is archived or was created during the crawl)';
+const ITS_UNSEEN = 'fieldSchemes: no project ITS (10039) is visible to the app, but it uses field scheme 35 (Jira Service Management Field Configuration Scheme for Space ITS), so the app does not read that project\'s screen scheme, workflow scheme or issues, and a report names it only where a filter, board, automation rule or workflow lists it (the app may lack Browse permission there, or the project is archived or was created during the crawl)';
 /** Design (customfield_10040) is in no scheme at all: the one field truly available nowhere */
 const DESIGN_ONLY = 'fieldSchemes: 1 custom field is in no field scheme and is available in no company-managed project: Design (customfield_10040)';
 
@@ -94,7 +94,7 @@ describe('a live project on a field scheme that the app cannot see', () => {
     await seed(f, 'fields', FS_FIELDS);
     await fieldSchemesStage.run(f.ctx);
     expect(f.warnings).toEqual([
-      'fieldSchemes: no project NEW (10099) is visible to the app, but it uses field scheme 1 (Default Field Scheme), so that project is in no report (the app may lack Browse permission there, or the project is archived or was created during the crawl)',
+      'fieldSchemes: no project NEW (10099) is visible to the app, but it uses field scheme 1 (Default Field Scheme), so the app does not read that project\'s screen scheme, workflow scheme or issues, and a report names it only where a filter, board, automation rule or workflow lists it (the app may lack Browse permission there, or the project is archived or was created during the crawl)',
       DESIGN_ONLY,
     ]);
     expect(f.warnings.join('\n')).not.toMatch(/10002|10000\)/);

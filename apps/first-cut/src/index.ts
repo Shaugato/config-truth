@@ -1,7 +1,9 @@
 // The manifest's handlers:
 //   index.handler        → function resolver        (jira:adminPage ct-first-cut-admin)
 //   index.crawlConsumer  → function crawl-consumer  (consumer crawl-queue-consumer, queue crawl-queue, 900 s)
-// Dependencies are built per invocation; nothing tenant-specific lives at module level.
+// Nothing tenant-specific lives at module level: `handler` holds only the seams (the KVS, Jira and queue adapters), and
+// every snapshot, admin answer and caller is read within one invocation and dropped with it (Forge's Node.js runtime
+// rules forbid keeping customer or tenant data in global state between invocations).
 import { errorLine, markRunFailed, runCrawlEvent } from './crawl/consumer';
 import { handleRetriedCrawlEvent } from './crawl-retry';
 import type { CrawlRetryContext } from './crawl-retry';
@@ -10,7 +12,7 @@ import { STAGE_RUNNERS } from './crawl/registry';
 import { forgeAppInfo, forgeJiraFetch } from './forge/jira';
 import { forgeKvs } from './forge/kvs';
 import { enqueueCrawlEvent } from './forge/queue';
-import { buildResolverDefinitions, siteBaseUrl } from './resolver';
+import { automationSummaryOf, buildResolverDefinitions, siteBaseUrl } from './resolver';
 import { SnapshotStore } from './store/snapshot-store';
 
 function store(): SnapshotStore {
@@ -24,6 +26,7 @@ export const handler = buildResolverDefinitions({
   appInfo: forgeAppInfo,
   now: () => new Date(),
   baseUrl: () => siteBaseUrl(store(), forgeJiraFetch()),
+  automationSummary: automationSummaryOf(forgeKvs()),
 });
 
 /** The part of the @forge/events AsyncEvent the consumer reads: the body it was pushed with, and retryContext on a re-delivery. */

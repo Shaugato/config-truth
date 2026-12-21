@@ -15,6 +15,9 @@ function workTypesPhrase(snapshot: Snapshot, ids: readonly string[] | undefined)
   return ` for ${andList(names)} issues`;
 }
 
+/** The most project keys a narrowContext headline names (the page's KEY_LIST_MAX). */
+export const HEADLINE_KEY_MAX = 8;
+
 /** 'Deleting "Severity"', 'Renaming "Severity" to "Impact"', ... */
 export function changePhrase(change: ChangeSpec, fieldName: string, snapshot: Snapshot): string {
   switch (change.kind) {
@@ -32,7 +35,12 @@ export function changePhrase(change: ChangeSpec, fieldName: string, snapshot: Sn
     }
     case 'narrowContext': {
       const keys = change.keepProjectIds.map((id) => snapshot.projects.find((p) => p.id === id)?.key ?? id);
-      return `Narrowing the context of ${q(fieldName)} to ${keys.length === 0 ? 'no project' : keys.join(', ')}`;
+      if (keys.length === 0) return `Narrowing the context of ${q(fieldName)} to no project`;
+      // The first HEADLINE_KEY_MAX keys, then "and N more projects", as the page's selector lines do.
+      const listed = keys.length <= HEADLINE_KEY_MAX
+        ? keys.join(', ')
+        : `${keys.slice(0, HEADLINE_KEY_MAX).join(', ')} and ${plural(keys.length - HEADLINE_KEY_MAX, 'more project', 'more projects')}`;
+      return `Narrowing the context of ${q(fieldName)} to ${listed}`;
     }
     case 'removeFromFieldScheme': {
       const scheme = (snapshot.fieldSchemes ?? []).find((s) => s.id === change.schemeId);
@@ -121,6 +129,8 @@ export const WORKFLOW_WORK_TYPES_LINE =
   "Which work type uses which workflow (a workflow scheme's work type mapping): not read; workflows are followed to projects, not to work types";
 export const CREATE_ACTIONS_LINE =
   'Automation Create issue actions that do not mention the field (they fail once it is required): not read';
+export const CONFIG_WORK_TYPES_LINE =
+  "Which work type uses which field configuration (a field configuration scheme's work type mapping): read, but not kept; field configurations are followed to projects, not to work types";
 export const TRANSITION_SCREENS_LINE =
   "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed";
 
@@ -237,6 +247,11 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
   const workflowRows = items === undefined || items.some((i) => i.area === 'workflows');
   if (partial && workflowRows && !(change?.kind === 'removeFromFieldScheme' && opts.wholeScheme === true)) {
     lines.push(WORKFLOW_WORK_TYPES_LINE);
+  }
+  // hiding the field in a configuration that a project's scheme maps beside others: it applies to some work types only
+  if (change?.kind === 'hide' && model !== 'fieldSchemes'
+    && snapshot.fieldConfigSchemes.some((s) => s.configIds.includes(change.configId) && s.projectIds.length > 0 && new Set(s.configIds).size > 1)) {
+    lines.push(CONFIG_WORK_TYPES_LINE);
   }
   if (change?.kind === 'setRequiredInFieldScheme' && change.required && makesRequired(items)) {
     const createActions = (auto as { createActions?: unknown } | null)?.createActions;

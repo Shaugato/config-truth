@@ -1,12 +1,12 @@
 {
-  "runId": "20261221T055305Z-urrc",
-  "asOf": "2026-12-21T05:53:32.508Z",
+  "runId": "20261221T100731Z-3ina",
+  "asOf": "2026-12-21T10:07:50.427Z",
   "stages": {
     "projects": {
       "stage": "projects",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:05.793Z",
-      "finishedAt": "2026-12-21T05:53:06.095Z",
+      "startedAt": "2026-12-21T10:07:31.384Z",
+      "finishedAt": "2026-12-21T10:07:31.664Z",
       "count": 4,
       "calls": 1,
       "warnings": [],
@@ -15,8 +15,8 @@
     "fields": {
       "stage": "fields",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:06.095Z",
-      "finishedAt": "2026-12-21T05:53:06.643Z",
+      "startedAt": "2026-12-21T10:07:31.664Z",
+      "finishedAt": "2026-12-21T10:07:32.183Z",
       "count": 70,
       "calls": 3,
       "warnings": [],
@@ -25,8 +25,8 @@
     "contexts": {
       "stage": "contexts",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:06.644Z",
-      "finishedAt": "2026-12-21T05:53:14.307Z",
+      "startedAt": "2026-12-21T10:07:32.183Z",
+      "finishedAt": "2026-12-21T10:07:38.977Z",
       "count": 73,
       "calls": 72,
       "warnings": [],
@@ -35,8 +35,8 @@
     "screens": {
       "stage": "screens",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:14.308Z",
-      "finishedAt": "2026-12-21T05:53:21.061Z",
+      "startedAt": "2026-12-21T10:07:38.977Z",
+      "finishedAt": "2026-12-21T10:07:44.673Z",
       "count": 45,
       "calls": 74,
       "warnings": [],
@@ -45,8 +45,8 @@
     "fieldSchemes": {
       "stage": "fieldSchemes",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:21.061Z",
-      "finishedAt": "2026-12-21T05:53:22.493Z",
+      "startedAt": "2026-12-21T10:07:44.673Z",
+      "finishedAt": "2026-12-21T10:07:46.067Z",
       "count": 5,
       "calls": 16,
       "warnings": [
@@ -57,8 +57,8 @@
     "fieldConfigs": {
       "stage": "fieldConfigs",
       "status": "skipped",
-      "startedAt": "2026-12-21T05:53:22.493Z",
-      "finishedAt": "2026-12-21T05:53:22.494Z",
+      "startedAt": "2026-12-21T10:07:46.067Z",
+      "finishedAt": "2026-12-21T10:07:46.068Z",
       "count": 0,
       "calls": 0,
       "warnings": [
@@ -69,18 +69,18 @@
     "workflows": {
       "stage": "workflows",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:22.494Z",
-      "finishedAt": "2026-12-21T05:53:29.053Z",
+      "startedAt": "2026-12-21T10:07:46.068Z",
+      "finishedAt": "2026-12-21T10:07:47.148Z",
       "count": 22,
-      "calls": 46,
+      "calls": 8,
       "warnings": [],
       "error": null
     },
     "filters": {
       "stage": "filters",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:29.053Z",
-      "finishedAt": "2026-12-21T05:53:29.301Z",
+      "startedAt": "2026-12-21T10:07:47.148Z",
+      "finishedAt": "2026-12-21T10:07:47.409Z",
       "count": 15,
       "calls": 1,
       "warnings": [],
@@ -89,8 +89,8 @@
     "boards": {
       "stage": "boards",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:29.301Z",
-      "finishedAt": "2026-12-21T05:53:31.686Z",
+      "startedAt": "2026-12-21T10:07:47.409Z",
+      "finishedAt": "2026-12-21T10:07:49.596Z",
       "count": 5,
       "calls": 17,
       "warnings": [],
@@ -99,8 +99,8 @@
     "requestTypes": {
       "stage": "requestTypes",
       "status": "done",
-      "startedAt": "2026-12-21T05:53:31.686Z",
-      "finishedAt": "2026-12-21T05:53:32.507Z",
+      "startedAt": "2026-12-21T10:07:49.596Z",
+      "finishedAt": "2026-12-21T10:07:50.427Z",
       "count": 4,
       "calls": 6,
       "warnings": [],
@@ -2388,227 +2388,227 @@
     {
       "id": "1",
       "name": "Default Screen",
-      "description": "Allows to update all system fields."
+      "description": null
     },
     {
       "id": "2",
       "name": "Workflow Screen",
-      "description": "This screen is used in the workflow and enables you to assign issues"
+      "description": null
     },
     {
       "id": "3",
       "name": "Resolve Issue Screen",
-      "description": "Allows to set resolution, change fix versions and assign an issue."
+      "description": null
     },
     {
       "id": "10000",
       "name": "ct-seed-screen-it-desk",
-      "description": "Made-up screen. [ct-seed-key:scr.it]"
+      "description": null
     },
     {
       "id": "10001",
       "name": "ct-seed-screen-lab",
-      "description": "Made-up screen. [ct-seed-key:scr.lab]"
+      "description": null
     },
     {
       "id": "10002",
       "name": "ct-seed-screen-software",
-      "description": "Made-up screen. [ct-seed-key:scr.sw]"
+      "description": null
     },
     {
       "id": "10003",
       "name": "ct-seed-screen-resolution",
-      "description": "Transition screen holding resolution. [ct-seed-key:scr.resolution]"
+      "description": null
     },
     {
       "id": "10004",
       "name": "ct-seed-screen-m4",
-      "description": "Made-up screen of the M4 projects. [ct-seed-key:scr.m4]"
+      "description": null
     },
     {
       "id": "10005",
       "name": "CTSSW: Scrum Default Issue Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10006",
       "name": "CTSSW: Scrum Bug Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10007",
       "name": "CTSSW: Scrum Epic Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10008",
       "name": "M4C: Scrum Default Issue Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10009",
       "name": "M4C: Scrum Bug Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10010",
       "name": "M4C: Scrum Epic Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10011",
       "name": "M4S: Scrum Default Issue Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10012",
       "name": "M4S: Scrum Bug Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10013",
       "name": "M4S: Scrum Epic Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10014",
       "name": "Field Screen for: CTSIT",
-      "description": ""
+      "description": null
     },
     {
       "id": "10015",
       "name": "CTSIT - Task and Subtask",
-      "description": ""
+      "description": null
     },
     {
       "id": "10016",
       "name": "Jira Service Desk Resolve Issue Screen - CTSIT - 1",
-      "description": "Allows to set resolution"
+      "description": null
     },
     {
       "id": "10017",
       "name": "CTSIT - Workflow Screen",
-      "description": "This screen is used in the workflow and enables you to assign issues"
+      "description": null
     },
     {
       "id": "10018",
       "name": "JIRA Service Desk Pending Reason screen - CTSIT",
-      "description": "Screen to specify the pending reason when transitioning to the Pending status"
+      "description": null
     },
     {
       "id": "10019",
       "name": "JIRA Service Desk Resolve Issue Screen - CTSIT - 2",
-      "description": "Allows to set resolution and linked issues"
+      "description": null
     },
     {
       "id": "10020",
       "name": "Field Screen for: CTSLAB",
-      "description": ""
+      "description": null
     },
     {
       "id": "10021",
       "name": "CTSLAB - Task and Subtask",
-      "description": ""
+      "description": null
     },
     {
       "id": "10022",
       "name": "Jira Service Desk Resolve Issue Screen - CTSLAB - 1",
-      "description": "Allows to set resolution"
+      "description": null
     },
     {
       "id": "10023",
       "name": "CTSLAB - Workflow Screen",
-      "description": "This screen is used in the workflow and enables you to assign issues"
+      "description": null
     },
     {
       "id": "10024",
       "name": "JIRA Service Desk Pending Reason screen - CTSLAB",
-      "description": "Screen to specify the pending reason when transitioning to the Pending status"
+      "description": null
     },
     {
       "id": "10025",
       "name": "JIRA Service Desk Resolve Issue Screen - CTSLAB - 2",
-      "description": "Allows to set resolution and linked issues"
+      "description": null
     },
     {
       "id": "10047",
       "name": "APPS: Kanban Default Issue Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10048",
       "name": "APPS: Kanban Bug Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10049",
       "name": "APPS: Kanban Epic Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10050",
       "name": "PAPI: Scrum Default Issue Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10051",
       "name": "PAPI: Scrum Bug Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10052",
       "name": "PAPI: Scrum Epic Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10053",
       "name": "PDASH: Project Management Default Issue Screen",
-      "description": ""
+      "description": null
     },
     {
       "id": "10054",
       "name": "ITS: Jira Service Management Screen",
-      "description": "This Jira Service Management Screen was generated automatically"
+      "description": null
     },
     {
       "id": "10055",
       "name": "ITS: Jira Service Management: General Request Issue Screen",
-      "description": "This Jira Service Management Screen was generated automatically"
+      "description": null
     },
     {
       "id": "10056",
       "name": "ITS: Jira Service Management: General Questions Issue Screen",
-      "description": "This Jira Service Management Screen was generated automatically"
+      "description": null
     },
     {
       "id": "10057",
       "name": "JIRA Service Desk Pending Reason screen",
-      "description": "Screen to specify the pending reason when transitioning to the Pending status"
+      "description": null
     },
     {
       "id": "10058",
       "name": "JIRA Service Desk Resolve Issue Screen",
-      "description": "Allows to set resolution and linked issues"
+      "description": null
     },
     {
       "id": "10059",
       "name": "Jira Service Desk Resolve Issue Screen",
-      "description": "Allows to set resolution"
+      "description": null
     },
     {
       "id": "10060",
       "name": "Jira Service Desk Resolve Issue Screen (1)",
-      "description": "Allows to set resolution"
+      "description": null
     },
     {
       "id": "10061",
       "name": "Workflow Screen (1)",
-      "description": "This screen is used in the workflow and enables you to assign issues"
+      "description": null
     },
     {
       "id": "10062",
       "name": "Quillbrook incident screen",
-      "description": "Create, edit and view screen for incidents and bugs in Apps and the IT desk."
+      "description": null
     }
   ],
   "screenFieldUses": [
@@ -3536,7 +3536,7 @@
     {
       "id": "2",
       "name": "Jira Service Management Field Configuration Scheme for Space CTSIT",
-      "description": "This Jira Service Management Field Configuration Scheme was generated for Space CTSIT",
+      "description": null,
       "isDefault": false,
       "projectIds": [],
       "fieldIds": [
@@ -3577,7 +3577,7 @@
     {
       "id": "3",
       "name": "Jira Service Management Field Configuration Scheme for Space CTSLAB",
-      "description": "This Jira Service Management Field Configuration Scheme was generated for Space CTSLAB",
+      "description": null,
       "isDefault": false,
       "projectIds": [],
       "fieldIds": [
@@ -3617,7 +3617,7 @@
     {
       "id": "35",
       "name": "Jira Service Management Field Configuration Scheme for Space ITS",
-      "description": "This Jira Service Management Field Configuration Scheme was generated for Space ITS",
+      "description": null,
       "isDefault": false,
       "projectIds": [
         "10039"
@@ -3653,7 +3653,7 @@
     {
       "id": "36",
       "name": "Quillbrook Apps field scheme",
-      "description": "Apps project fields; Severity is required here",
+      "description": null,
       "isDefault": false,
       "projectIds": [
         "10036"
@@ -5616,9 +5616,7 @@
       "id": "1cfdf185-e271-415b-a21c-886e4cd2e6ab",
       "name": "classic default workflow",
       "isDefault": false,
-      "schemeIds": [
-        "10000"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 7
     },
@@ -5626,12 +5624,8 @@
       "id": "dc7a0e7a-a25e-400a-a4f2-c5c45a8c7495",
       "name": "ct-seed-wf-bug",
       "isDefault": false,
-      "schemeIds": [
-        "10006"
-      ],
-      "projectIds": [
-        "10000"
-      ],
+      "schemeIds": [],
+      "projectIds": [],
       "transitionCount": 6
     },
     {
@@ -5650,25 +5644,16 @@
       "id": "4324be2e-65c1-45b3-89d1-49e483759ef2",
       "name": "ct-seed-wf-lab",
       "isDefault": false,
-      "schemeIds": [
-        "10005"
-      ],
-      "projectIds": [
-        "10004"
-      ],
+      "schemeIds": [],
+      "projectIds": [],
       "transitionCount": 8
     },
     {
       "id": "5961cf88-b936-49c9-bcc4-522621604952",
       "name": "ct-seed-wf-m4",
       "isDefault": false,
-      "schemeIds": [
-        "10007"
-      ],
-      "projectIds": [
-        "10001",
-        "10002"
-      ],
+      "schemeIds": [],
+      "projectIds": [],
       "transitionCount": 4
     },
     {
@@ -5687,9 +5672,7 @@
       "id": "be981f1e-bfc7-408b-aac5-4cc21d2fa775",
       "name": "CTSIT: General request workflow for Jira Service Management",
       "isDefault": false,
-      "schemeIds": [
-        "10008"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 4
     },
@@ -5697,9 +5680,7 @@
       "id": "ffa0221c-fde1-4781-914a-22e2bd90f23e",
       "name": "CTSIT: Jira Service Management default workflow",
       "isDefault": false,
-      "schemeIds": [
-        "10008"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 6
     },
@@ -5707,9 +5688,7 @@
       "id": "d1fe1687-8f02-45f9-8081-74194302353c",
       "name": "CTSLAB: General request workflow for Jira Service Management",
       "isDefault": false,
-      "schemeIds": [
-        "10009"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 4
     },
@@ -5717,9 +5696,7 @@
       "id": "7f3cec2a-36b5-4bda-b62b-4b8ca0e39f84",
       "name": "CTSLAB: Jira Service Management default workflow",
       "isDefault": false,
-      "schemeIds": [
-        "10009"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 6
     },
@@ -5727,9 +5704,7 @@
       "id": "253a8edd-782e-48b0-a78b-5c561de36088",
       "name": "ITS: Default ESM workflow for Jira Service Management",
       "isDefault": false,
-      "schemeIds": [
-        "10040"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 8
     },
@@ -5737,9 +5712,7 @@
       "id": "fff291c6-b7fc-4c61-b0a7-a16097b871b3",
       "name": "ITS: Jira Service Management default workflow",
       "isDefault": false,
-      "schemeIds": [
-        "10040"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 6
     },
@@ -5747,9 +5720,7 @@
       "id": "f9e39db7-2701-4413-a796-bc47ab5eaf8a",
       "name": "ITS: Simple ESM workflow for Jira Service Management",
       "isDefault": false,
-      "schemeIds": [
-        "10040"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 4
     },
@@ -5757,11 +5728,7 @@
       "id": "jira",
       "name": "jira",
       "isDefault": true,
-      "schemeIds": [
-        "10008",
-        "10009",
-        "10040"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 7
     },
@@ -5769,12 +5736,8 @@
       "id": "78ff8ca8-0670-40f2-b037-85cc3909b77a",
       "name": "PDASH: Project Management Workflow",
       "isDefault": false,
-      "schemeIds": [
-        "10039"
-      ],
-      "projectIds": [
-        "10038"
-      ],
+      "schemeIds": [],
+      "projectIds": [],
       "transitionCount": 7
     },
     {
@@ -5794,9 +5757,7 @@
       "id": "52002060-c905-4673-9457-2ab988d8b9c7",
       "name": "Software Simplified Workflow for Project APPS",
       "isDefault": false,
-      "schemeIds": [
-        "10037"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 5
     },
@@ -5804,9 +5765,7 @@
       "id": "20ae489f-d4bb-4f25-b8fc-3229ee261e27",
       "name": "Software Simplified Workflow for Project CTSSW",
       "isDefault": false,
-      "schemeIds": [
-        "10001"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 4
     },
@@ -5814,9 +5773,7 @@
       "id": "78c624d7-1594-4c27-ae24-188abbeb69d5",
       "name": "Software Simplified Workflow for Project M4C",
       "isDefault": false,
-      "schemeIds": [
-        "10002"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 4
     },
@@ -5824,9 +5781,7 @@
       "id": "c6077761-0927-4191-8ca9-8cd52ae1d0be",
       "name": "Software Simplified Workflow for Project M4S",
       "isDefault": false,
-      "schemeIds": [
-        "10003"
-      ],
+      "schemeIds": [],
       "projectIds": [],
       "transitionCount": 4
     },
@@ -5834,75 +5789,23 @@
       "id": "d62bc821-9d00-44d2-bb2c-1fece882eb35",
       "name": "Software Simplified Workflow for Project PAPI",
       "isDefault": false,
-      "schemeIds": [
-        "10038"
-      ],
-      "projectIds": [
-        "10037"
-      ],
+      "schemeIds": [],
+      "projectIds": [],
       "transitionCount": 4
     }
   ],
   "workflowSchemes": [
     {
-      "id": "10000",
-      "name": "classic"
+      "id": "10004",
+      "name": "ct-seed-workflow-scheme-it"
     },
     {
       "id": "10006",
       "name": "ct-seed-workflow-scheme-sw"
     },
     {
-      "id": "10004",
-      "name": "ct-seed-workflow-scheme-it"
-    },
-    {
-      "id": "10005",
-      "name": "ct-seed-workflow-scheme-lab"
-    },
-    {
-      "id": "10007",
-      "name": "ct-seed-workflow-scheme-m4"
-    },
-    {
-      "id": "10008",
-      "name": "Jira Service Management IT Support Workflow Scheme generated for Space CTSIT"
-    },
-    {
-      "id": "10009",
-      "name": "Jira Service Management IT Support Workflow Scheme generated for Space CTSLAB"
-    },
-    {
-      "id": "10040",
-      "name": "Jira Service Management IT Support Workflow Scheme generated for Space ITS"
-    },
-    {
-      "id": "10039",
-      "name": "PDASH: Project Management Workflow Scheme"
-    },
-    {
       "id": "10041",
       "name": "Quillbrook incident workflow scheme"
-    },
-    {
-      "id": "10037",
-      "name": "APPS: Software Simplified Workflow Scheme"
-    },
-    {
-      "id": "10001",
-      "name": "CTSSW: Software Simplified Workflow Scheme"
-    },
-    {
-      "id": "10002",
-      "name": "M4C: Software Simplified Workflow Scheme"
-    },
-    {
-      "id": "10003",
-      "name": "M4S: Software Simplified Workflow Scheme"
-    },
-    {
-      "id": "10038",
-      "name": "PAPI: Software Simplified Workflow Scheme"
     }
   ],
   "workflowRuleRefs": [
@@ -6004,7 +5907,7 @@
       "toStatusName": "To Do",
       "ruleKind": "postFunction",
       "ruleType": "system:update-field",
-      "ruleSubType": null,
+      "ruleSubType": "clearsField",
       "fieldId": "customfield_10114",
       "path": "parameters.field",
       "hasScreen": false,

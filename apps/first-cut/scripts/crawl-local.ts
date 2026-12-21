@@ -14,7 +14,8 @@
 //                      with src/automation/parse-export.ts against the snapshot's fields, then automation.import
 // Output: snapshot.json, coverage.json, fields.json, summary.md and impact/<fieldId>/{options,valueCount,delete,rename,
 // removeFromScreen-<screenId>}.json, plus on field-configuration snapshots {hide-<configId>,narrowContext-keep-<projectKey>,
-// narrowContext-keep-none}.json and on field-schemes snapshots, per scheme holding the field,
+// narrowContext-keep-none}.json (not those the resolver refuses as changing nothing, see plannedChanges) and on
+// field-schemes snapshots, per scheme holding the field,
 // {removeFromFieldScheme-<schemeId>,setRequired-<schemeId>-<true|false>}.json (the flip of its current setting).
 //
 // src/ is written for a bundler (extensionless relative imports, and classes with parameter properties, which Node's
@@ -315,9 +316,12 @@ export interface PlannedChange {
  * snapshot's field model: hide and narrowContext only on field-configuration snapshots; on field-schemes snapshots,
  * for each field scheme that holds the field, removing it and flipping its scheme-wide required setting (a scheme that
  * holds it only for some work types, isRequired null, is asked to make it required). An unknown model gets only the
- * changes that work the same way under both models.
+ * changes that work the same way under both models. The changes the resolver refuses as changing nothing, which the
+ * page does not offer either, are not asked: hide in a configuration that already hides the field, and (when
+ * field.options says no context of the field is global) keeping the one project the field reaches, or keeping none
+ * when it reaches no project.
  */
-export function plannedChanges(field: FieldRec, options: FieldOptions): PlannedChange[] {
+export function plannedChanges(field: FieldRec, options: FieldOptions & { hasGlobalContext?: boolean | null }): PlannedChange[] {
   const out: PlannedChange[] = [
     { file: 'delete.json', label: 'delete', change: { kind: 'delete' } },
     { file: 'rename.json', label: `rename to "${field.name} (renamed)"`, change: { kind: 'rename', newName: `${field.name} (renamed)` } },
@@ -325,9 +329,17 @@ export function plannedChanges(field: FieldRec, options: FieldOptions): PlannedC
   for (const s of options.screens) out.push({ file: `removeFromScreen-${safeName(s.id)}.json`, label: `remove from screen "${s.name}" (${s.id})`, change: { kind: 'removeFromScreen', screenId: s.id } });
   const model = options.fieldModel ?? 'fieldConfigurations';
   if (model === 'fieldConfigurations') {
-    for (const c of options.fieldConfigs) out.push({ file: `hide-${safeName(c.id)}.json`, label: `hide in field configuration "${c.name}" (${c.id})`, change: { kind: 'hide', configId: c.id } });
-    for (const p of options.projects) out.push({ file: `narrowContext-keep-${safeName(p.key)}.json`, label: `narrow contexts to ${p.key} only`, change: { kind: 'narrowContext', keepProjectIds: [p.id] } });
-    out.push({ file: 'narrowContext-keep-none.json', label: 'narrow contexts to no project', change: { kind: 'narrowContext', keepProjectIds: [] } });
+    for (const c of options.fieldConfigs) {
+      if (c.isHidden) continue;
+      out.push({ file: `hide-${safeName(c.id)}.json`, label: `hide in field configuration "${c.name}" (${c.id})`, change: { kind: 'hide', configId: c.id } });
+    }
+    const local = options.hasGlobalContext === false;
+    if (!(local && options.projects.length === 1)) {
+      for (const p of options.projects) out.push({ file: `narrowContext-keep-${safeName(p.key)}.json`, label: `narrow contexts to ${p.key} only`, change: { kind: 'narrowContext', keepProjectIds: [p.id] } });
+    }
+    if (!(local && options.projects.length === 0)) {
+      out.push({ file: 'narrowContext-keep-none.json', label: 'narrow contexts to no project', change: { kind: 'narrowContext', keepProjectIds: [] } });
+    }
   } else if (model === 'fieldSchemes') {
     for (const s of options.fieldSchemes ?? []) {
       if (!s.holdsField) continue;

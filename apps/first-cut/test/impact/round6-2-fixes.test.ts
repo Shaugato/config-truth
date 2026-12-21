@@ -77,7 +77,7 @@ describe('delete names only the projects where a required-field validator still 
     expect(start.effect).toBe('NONE');
     expect(start.projectKeys).toEqual(['APPS', 'ITS']);
     expect(start.summary).toBe('Not affected: the validator already skips the field in APPS, ITS');
-    expect(start.consequence).toMatch(/^Nothing changes for this validator: workflow "Quillbrook incident workflow" is used in APPS, ITS; in APPS, ITS, where the field is not available/);
+    expect(start.consequence).toMatch(/^Nothing changes for this validator: in APPS, ITS, where the field is not available, .*; workflow "Quillbrook incident workflow" is used in APPS, ITS$/);
   });
 
   it('the field in both projects: the row is as before (every project, no note)', () => {

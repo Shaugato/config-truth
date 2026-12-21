@@ -172,7 +172,9 @@ describe('8. "Make required" x an Update field post function on the field', () =
     const r = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true });
     const reopen = items(r, 'workflows').find((i) => i.objectId === `${WORKFLOW}/41`);
     expect(label(reopen)).toBe(`MAY_CHANGE F-26 ${WORKFLOW}/41 ITS`);
-    expect(reopen?.consequence).toBe('Transition "Reopen" in ITS has an Update field post function on "Severity" (the value it sets is not recorded, and the transition was not run): if it clears the field, which the field scheme now requires, the issues it moves end up without a required value; the edit screen marks the field required, so an edit there may ask for a value (not tested)');
+    // the crawl records the Reopen post function as clearing Severity (ruleSubType clearsField), so the row says so
+    expect(reopen?.consequence).toBe('Transition "Reopen" in ITS has a post function that clears "Severity" (it sets the field to empty; the transition was not run): the field scheme now requires the field, so the issues it moves are expected to end up without a required value; the edit screen marks the field required, so an edit there may ask for a value (not tested)');
+    expect(reopen?.summary).toBe('The post function on Reopen clears Severity, which the issues it moves now require');
     // no post function on Customer impact
     const ci = impactOf(fs(), QF.customerImpact, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true });
     expect(items(ci, 'workflows').some((i) => i.objectId === `${WORKFLOW}/41`)).toBe(false);
@@ -231,9 +233,9 @@ describe('12. removeFromFieldScheme NONE JQL row names only the projects of R th
     expect(row).toMatchObject({ effect: 'NONE', rule: 'F-29' });
     expect(row?.consequence).toBe('The JQL stays valid and covers only PAPI, not ITS, so what it returns does not change');
   });
-  it('a project clause the snapshot cannot resolve: "the projects of ITS it covers"', () => {
+  it('a project clause the snapshot cannot resolve: "ITS, as far as its project clause covers it"', () => {
     const r = impactOf(withFilter('project in projectsLeadByUser() AND Severity = "S1 Critical"'), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its });
-    expect(items(r, 'jql').find((i) => i.objectId === '10099')?.consequence).toBe('The JQL stays valid and still matches any values stored in the projects of ITS it covers, although the field is hidden there');
+    expect(items(r, 'jql').find((i) => i.objectId === '10099')?.consequence).toBe('The JQL stays valid and still matches any values stored in ITS, as far as its project clause covers it, although the field is hidden there');
   });
   it('filter 10052 (project in (APPS, ITS)) still names ITS', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its });

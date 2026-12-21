@@ -37,14 +37,15 @@
 //   ct:site:baseUrl                  { baseUrl } of the site, from GET /rest/api/3/serverInfo (independent of runs)
 // Chunk size is measured in UTF-8 bytes (what Forge's 240 KiB value limit counts), not in UTF-16 code units.
 // Personal data: the app stores none. Versions up to 3.3.0 stored each saved filter's owner (ownerAccountId,
-// ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses). Every array read
-// goes through scrubStoredRecords, so such a record is never served. Reads never write (overlapping writers of one
+// ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses), and versions up to
+// 3.4.0 stored field, field-scheme and screen descriptions as written (an admin's text can hold an owner's email).
+// Every array read goes through scrubStoredRecords, so such a record is never served. Reads never write (overlapping writers of one
 // array could leave its meta naming chunks another one deleted): the consumer rewrites a published run's arrays scrubbed
 // (scrubRun), and a finished crawl deletes every other run, so what an earlier version stored leaves KVS when the first
 // crawl after the upgrade finishes.
 import type { AutomationImport, AutomationRef, CrawlStatus, Snapshot, Stage, StageMeta } from '../model/types';
 import { STAGES, STAGE_OUTPUTS, emptySnapshot } from '../model/types';
-import { hasAccountIdOrEmail, redactJqlUsers } from '../crawl/jql-redact';
+import { hasAccountIdOrEmail, redactJqlUsers, replaceAccountIdsAndEmails } from '../crawl/jql-redact';
 import type { KvsLike } from './kvs';
 
 export const CHUNK_BYTES = 150_000;
@@ -323,14 +324,34 @@ function scrubBoard(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** A field's description: every account-id or email shaped part becomes "(user)" (src/crawl/fields.ts descriptionOf). */
+function scrubFieldDescription(r: Record<string, unknown>): Record<string, unknown> {
+  return typeof r['description'] === 'string' && hasAccountIdOrEmail(r['description']) ? { ...r, description: replaceAccountIdsAndEmails(r['description']) } : r;
+}
+
+/** A field scheme's or screen's description is not stored (src/crawl/field-schemes.ts parseScheme, screens.ts parseScreen). */
+function dropDescription(r: Record<string, unknown>): Record<string, unknown> {
+  return typeof r['description'] === 'string' ? { ...r, description: null } : r;
+}
+
+const SCRUBS: Partial<Record<ArrayKey, (r: Record<string, unknown>) => Record<string, unknown>>> = {
+  filters: scrubFilter,
+  boards: scrubBoard,
+  fields: scrubFieldDescription,
+  fieldSchemes: dropDescription,
+  screens: dropDescription,
+};
+
 /**
  * The records of one array with the personal data an earlier version stored taken out: a filter keeps only the
  * FilterRec keys (no owner), and filter, quick filter and sub-filter JQL go through redactJqlUsers (account ids, emails
- * and system user clause values become "(user)"); a board's project key or id shaped like an account id becomes null.
- * Other arrays are answered as they are. `changed`: whether any record differs from what was stored.
+ * and system user clause values become "(user)"); a board's project key or id shaped like an account id becomes null;
+ * a field's description has its account-id or email shaped parts replaced by "(user)"; a field scheme's or screen's
+ * description becomes null. Other arrays are answered as they are. `changed`: whether any record differs from what was
+ * stored.
  */
 export function scrubStoredRecords(arrayKey: ArrayKey, records: readonly unknown[]): { records: unknown[]; changed: boolean } {
-  const scrub = arrayKey === 'filters' ? scrubFilter : arrayKey === 'boards' ? scrubBoard : null;
+  const scrub = SCRUBS[arrayKey] ?? null;
   if (scrub === null) return { records: [...records], changed: false };
   let changed = false;
   const out = records.map((r) => {
@@ -343,7 +364,7 @@ export function scrubStoredRecords(arrayKey: ArrayKey, records: readonly unknown
 }
 
 /** The arrays an earlier version could have stored personal data in (scrubStoredRecords). */
-const SCRUBBED_KEYS: readonly ArrayKey[] = ['filters', 'boards'];
+const SCRUBBED_KEYS: readonly ArrayKey[] = ['filters', 'boards', 'fields', 'fieldSchemes', 'screens'];
 
 /** How many times readSnapshot re-reads the latest run when the run it was reading is replaced (and deleted) under it. */
 const SNAPSHOT_RUN_ATTEMPTS = 3;
@@ -635,7 +656,7 @@ export class SnapshotStore {
   }
 
   /**
-   * Rewrites a run's filters and boards when they hold personal data an earlier version stored (scrubStoredRecords):
+   * Rewrites a run's filters, boards, fields, field schemes and screens when they hold personal data an earlier version stored (scrubStoredRecords):
    * the scrubbed records as a new generation, the old keys removed. An array never written is left alone. Answers the
    * arrays rewritten. Only for a run no stage is writing (a published one): the consumer calls it when it publishes.
    */

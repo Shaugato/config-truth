@@ -174,6 +174,23 @@ export function schemeSetting(ix: SnapshotIndex, scheme: FieldSchemeRec, field: 
   return `optional${only}`;
 }
 
+/**
+ * Who uses a field scheme, for the 'what' of a scheme row: its projects the app can see, and a project it cannot see that
+ * uses it, or may (SnapshotIndex.unseenSchemeUse; the fieldSchemes stage lists that project under Not covered): 'APPS',
+ * 'no project', 'no project the app can see (a project it cannot see uses it, see Not covered)', 'APPS and a project
+ * the app cannot see (see Not covered)'. A scheme with projects the app can see is not marked for warnings the stage
+ * did not keep ('dropped'), which may concern any scheme.
+ */
+export function schemeUsers(ix: SnapshotIndex, scheme: FieldSchemeRec): string {
+  const keys = ix.projectKeys(scheme.projectIds);
+  const { use, why } = ix.unseenSchemeUse(scheme.id);
+  if (use === 'none') return listKeys(keys);
+  const verb = use === 'certain' ? 'uses it' : 'may use it';
+  if (!scheme.projectIds.some((p) => ix.projectsById.has(p))) return `no project the app can see (a project it cannot see ${verb}, see Not covered)`;
+  if (why === 'dropped') return listKeys(keys);
+  return `${keys.join(', ')} and ${use === 'certain' ? '' : 'maybe '}a project the app cannot see (see Not covered)`;
+}
+
 export function fieldSchemeSubject(ix: SnapshotIndex, scheme: FieldSchemeRec, field: FieldRec): Subject {
   const holds = scheme.fieldIds.includes(field.id);
   const item = ix.schemeItem(scheme.id, field.id) ?? defaultSchemeItem(scheme.id, field.id);
@@ -188,8 +205,8 @@ export function fieldSchemeSubject(ix: SnapshotIndex, scheme: FieldSchemeRec, fi
     objectName: scheme.name,
     projectKeys: ix.projectKeys(scheme.projectIds),
     what: holds
-      ? `Field scheme ${q(scheme.name)} holds ${q(field.name)} (${schemeSetting(ix, scheme, field)}); used by ${listKeys(ix.projectKeys(scheme.projectIds))}`
-      : `Field scheme ${q(scheme.name)} does not hold ${q(field.name)}; used by ${listKeys(ix.projectKeys(scheme.projectIds))}`,
+      ? `Field scheme ${q(scheme.name)} holds ${q(field.name)} (${schemeSetting(ix, scheme, field)}); used by ${schemeUsers(ix, scheme)}`
+      : `Field scheme ${q(scheme.name)} does not hold ${q(field.name)}; used by ${schemeUsers(ix, scheme)}`,
     // the admin URL of one field scheme is not confirmed (docs/field-schemes.md 4.5)
     link: null,
     evidence,
@@ -204,10 +221,70 @@ export function workflowProjectIds(ix: SnapshotIndex, workflowId: string): strin
   return (ix.workflowsById.get(workflowId)?.projectIds ?? []).filter((p) => ix.projectsById.has(p));
 }
 
+/**
+ * What is known of a project id that the crawl did not record (the projects stage reads only the live projects the app
+ * can browse), from the fieldSchemes stage: 'warned' when that stage warned that such a project uses a field scheme
+ * (src/crawl/field-schemes.ts unseenProjectWarning: Jira lists it there as not deleted, so it is live or archived);
+ * 'notLive' on a field-schemes snapshot whose fieldSchemes stage finished and kept all its warnings, which would have
+ * warned about it if a field scheme listed it as not deleted (Jira lists a trashed project on its field scheme with
+ * deleted: true, docs/field-schemes.md 2.2; whether a field scheme lists a team-managed project was not checked);
+ * 'unknown' otherwise (a field-configuration site, where nothing tells a deleted project from one the app cannot browse).
+ */
+export type UnrecordedProject = 'warned' | 'notLive' | 'unknown';
+
+const UNSEEN_PROJECT_RE = /^fieldSchemes: no project (?:(\S+) \((\d+)\)|(\d+)) is visible to the app, but it uses field scheme (\S+) \(/;
+
+/** The projects the fieldSchemes stage warned about (unseenProjectWarning): id -> its key (null when not given) and the schemes it is listed on. */
+function warnedProjects(ix: SnapshotIndex): Map<string, { key: string | null; schemeIds: string[] }> {
+  const out = new Map<string, { key: string | null; schemeIds: string[] }>();
+  for (const w of ix.snapshot.stages.fieldSchemes?.warnings ?? []) {
+    const m = UNSEEN_PROJECT_RE.exec(w);
+    const id = m?.[2] ?? m?.[3];
+    const schemeId = m?.[4];
+    if (m === null || id === undefined || schemeId === undefined) continue;
+    const seen = out.get(id) ?? { key: m[1] ?? null, schemeIds: [] };
+    if (!seen.schemeIds.includes(schemeId)) seen.schemeIds.push(schemeId);
+    out.set(id, seen);
+  }
+  return out;
+}
+
+export function unrecordedProject(ix: SnapshotIndex, projectId: string): UnrecordedProject {
+  if (warnedProjects(ix).has(projectId)) return 'warned';
+  const stage = ix.snapshot.stages.fieldSchemes;
+  const last = stage?.warnings[stage.warnings.length - 1];
+  const complete = stage?.status === 'done' && !(last !== undefined && WARNINGS_DROPPED_RE.test(last));
+  return ix.fieldModel === 'fieldSchemes' && complete ? 'notLive' : 'unknown';
+}
+
+/** A project id a workflow lists that the app cannot see and that may be live (unrecordedProject 'warned' or 'unknown'). */
+export interface HiddenProject {
+  id: string;
+  kind: 'warned' | 'unknown';
+  /** 'HIDDEN (10099)' when the fieldSchemes stage gave its key, else 'project 10003' */
+  label: string;
+  /** the field schemes the fieldSchemes stage warned it is listed on (warned only) */
+  schemeIds: string[];
+}
+
+/** The ids the workflow lists that no recorded project has and that may be live (unrecordedProject), in list order. */
+export function workflowHiddenProjects(ix: SnapshotIndex, workflowId: string): HiddenProject[] {
+  const warned = warnedProjects(ix);
+  const out: HiddenProject[] = [];
+  for (const id of new Set(ix.workflowsById.get(workflowId)?.projectIds ?? [])) {
+    if (ix.projectsById.has(id)) continue;
+    const kind = unrecordedProject(ix, id);
+    if (kind === 'notLive') continue;
+    const w = warned.get(id);
+    out.push({ id, kind, label: w?.key ? `${w.key} (${id})` : `project ${id}`, schemeIds: w?.schemeIds ?? [] });
+  }
+  return out;
+}
+
 /** A workflow the crawl read that lists projects, none of them live: no live project uses it. */
 export function workflowOnlyOnDeletedProjects(ix: SnapshotIndex, workflowId: string): boolean {
   const wf = ix.workflowsById.get(workflowId);
-  return wf !== undefined && wf.projectIds.length > 0 && workflowProjectIds(ix, workflowId).length === 0;
+  return wf !== undefined && wf.projectIds.length > 0 && workflowProjectIds(ix, workflowId).length === 0 && workflowHiddenProjects(ix, workflowId).length === 0;
 }
 
 /** src/crawl/shared.ts addWarning: past the warning cap, the stage's last warning counts the warnings it did not keep. */
@@ -316,11 +393,69 @@ export function ifWorkflowUsed(item: ImpactItem, ref: WorkflowRuleRef, keys: rea
 }
 
 /**
- * A workflow the crawl read whose projects were read and none is live: it lists only deleted projects, or none at all
- * (an inactive workflow no project or workflow scheme uses). No live project runs its transitions.
+ * The projects a workflow lists that the app cannot see and that the fieldSchemes stage warned use field scheme
+ * `schemeId` (workflowHiddenProjects, 'warned' and listed on it): Jira lists them there as not deleted, so a change to
+ * that scheme reaches them if they are live. None when which projects use the workflow is not known (ifWorkflowUsed
+ * says that instead).
+ */
+export function workflowHiddenOnScheme(ix: SnapshotIndex, workflowId: string, schemeId: string): HiddenProject[] {
+  if (workflowUsageUnread(ix, workflowId)) return [];
+  return workflowHiddenProjects(ix, workflowId).filter((h) => h.kind === 'warned' && h.schemeIds.includes(schemeId));
+}
+
+/** The words a row uses for hidden projects in place of project keys: 'HIDDEN (10099)', 'HIDDEN (10099) and project 10098'. */
+export function hiddenLabels(hidden: readonly HiddenProject[]): string {
+  return andList(hidden.map((h) => h.label));
+}
+
+/**
+ * A workflow rule's row (of any change but delete, which has its own hidden-project rows) when the only projects of the
+ * change's reach that run the workflow are ones the app cannot see that may be live (workflowHiddenOnScheme, or for a
+ * screen change workflowHiddenProjects): `item` is the row the rule gets if those projects were seen, built with
+ * hiddenLabels as its keys. As delete's rows, it is said as holding if one is live: it names and counts no project,
+ * BREAKS becomes MAY_CHANGE (other effects stay), the sentence opens "If HIDDEN (10099) is live, " (" and uses S" when
+ * the project is listed on several field schemes) and closes with what is known of it, and the summary carries the
+ * same condition, or "(project not visible)". `outcomes`: shorter forms of the row's own outcome, as ifWorkflowUsed's.
+ * `schemeName`: the field scheme the change is on (quoted), null for a change on no field scheme.
+ */
+export function ifHiddenLive(item: ImpactItem, ref: WorkflowRuleRef, hidden: readonly HiddenProject[], fieldName: string, outcomes: readonly string[] = [], schemeName: string | null = null): ImpactItem {
+  const one = hidden.length === 1;
+  const label = hiddenLabels(hidden);
+  const W = q(ref.workflowName);
+  const several = schemeName !== null && hidden.some((h) => h.schemeIds.length > 1);
+  const cond = `${one ? `If ${label} is live` : `If any of ${label} is live`}${several ? ` and uses ${schemeName}` : ''}`;
+  const it = one ? 'it' : 'they';
+  const known = hidden.every((h) => h.kind === 'warned')
+    ? `Jira lists ${one ? 'it' : 'them'} on ${schemeName === null ? 'a field scheme' : `field scheme ${schemeName}${several ? ' and on another one' : ''}`} as not deleted (see Not covered), but ${it} may be archived`
+    : `${it} may be deleted or archived, or the app may lack Browse permission there`;
+  const effect: Effect = item.effect === 'BREAKS' ? 'MAY_CHANGE' : item.effect;
+  const consequence = `${cond}, ${lowerFirst(dropKeys(item.consequence, label, ' there'))}; workflow ${W} lists ${label}, which the app cannot see: ${known}, so whether ${one ? 'it is' : 'they are'} live is not known`;
+  const base = dropKeys(item.summary, label, '');
+  const lead = (b: string): string => ([ref.transitionName, fieldName].some((n) => n !== '' && b.startsWith(n)) ? b : lowerFirst(b));
+  const own = fieldName === '' || ref.transitionName.includes(fieldName) ? -1 : base.indexOf(fieldName);
+  const swapped = own < 0 || base.indexOf(fieldName, own + 1) >= 0 ? null
+    : `${base.slice(0, own)}${own === 0 ? 'The field' : 'the field'}${base.slice(own + fieldName.length)}`;
+  const forms = swapped === null ? [base] : [base, swapped];
+  const shorter = [...new Set(outcomes.map((o) => dropKeys(o, label, '')))];
+  const summary = /^Not affected\b/.test(base)
+    ? fit(base, 'Not affected, whichever project uses this workflow')
+    : fit(...[...forms, ...shorter].map((f) => `${cond}, ${lead(f)}`),
+      ...[...forms, ...shorter].map((f) => `${upperFirst(f)} (project not visible)`),
+      effect === 'NONE' ? 'Nothing stops working, whichever project uses this workflow'
+        : effect === 'COSMETIC' ? 'A visible change if a project the app cannot see is live'
+          : 'May change if a project the app cannot see is live');
+  return { ...item, effect, projectKeys: [], consequence, summary };
+}
+
+/**
+ * A workflow the crawl read whose projects were read and none is live: it lists only projects known not to be live
+ * (unrecordedProject 'notLive'), or none at all (an inactive workflow no project or workflow scheme uses). No live
+ * project runs its transitions. A project it lists that the app cannot see and that may be live (workflowHiddenProjects)
+ * keeps it from counting.
  */
 export function workflowInNoLiveProject(ix: SnapshotIndex, workflowId: string): boolean {
-  return ix.workflowsById.has(workflowId) && workflowProjectIds(ix, workflowId).length === 0 && !workflowUsageUnread(ix, workflowId);
+  return ix.workflowsById.has(workflowId) && workflowProjectIds(ix, workflowId).length === 0 && !workflowUsageUnread(ix, workflowId)
+    && workflowHiddenProjects(ix, workflowId).length === 0;
 }
 
 export function ruleRefSubject(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec): Subject {
@@ -381,14 +516,24 @@ export function requestTypeSubject(rt: RequestTypeRec, field: FieldRec, ix?: Sna
  * projects, or only to projects that are not live, opens from the global automation page.
  */
 function automationKeys(ix: SnapshotIndex, projectIds: readonly string[]): { keys: string[]; linkKeys: string[] } {
-  const live = projectIds.filter((p) => ix.projectsById.has(p));
+  // a project the fieldSchemes stage warned about is named by its key and counted, as reachKeys does for JQL
+  const live = projectIds.filter((p) => ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null);
   const keys = ix.projectKeys(live);
   return { keys, linkKeys: projectIds.length === 1 ? keys : ix.projectKeys(projectIds) };
 }
 
-/** A rule scoped to projects (not global) none of which is live: it runs in no live project. */
+/** The note on a rule scoped to projects the fieldSchemes stage warned about: the app cannot see them. */
+function automationUnseenNote(ix: SnapshotIndex, projectIds: readonly string[]): string | null {
+  const unseen = distinct(projectIds).filter((p) => !ix.projectsById.has(p)).map((p) => ix.unseenProjectKey(p)).filter((k): k is string => k !== null);
+  return unseen.length === 0 ? null : `${andList([...unseen].sort())} ${unseen.length === 1 ? 'is a project' : 'are projects'} the app cannot see (see Not covered)`;
+}
+
+/**
+ * A rule scoped to projects (not global) none of which is live: it runs in no live project. A project the fieldSchemes
+ * stage warned about is not known to be dead (Jira lists it on a field scheme as not deleted), so it keeps the rule in.
+ */
 export function automationScopeNotLive(ix: SnapshotIndex, projectIds: readonly string[]): boolean {
-  return projectIds.length > 0 && !projectIds.some((p) => ix.projectsById.has(p));
+  return projectIds.length > 0 && !projectIds.some((p) => ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null);
 }
 
 /** The sentence and summary of a rule whose scope holds no live project (automationScopeNotLive): nothing changes. */
@@ -408,7 +553,7 @@ export function automationSubject(ix: SnapshotIndex, ref: AutomationRef, field: 
     objectId: ref.ruleId,
     objectName: ref.ruleName,
     projectKeys: keys,
-    what: `Rule ${q(ref.ruleName)} (${ref.state}) refers to ${q(field.name)} ${form} in its ${ref.componentKind} ${q(ref.componentType)}: ${ref.asWritten}`,
+    what: withReachNote(`Rule ${q(ref.ruleName)} (${ref.state}) refers to ${q(field.name)} ${form} in its ${ref.componentKind} ${q(ref.componentType)}: ${ref.asWritten}`, automationUnseenNote(ix, ref.projectIds)),
     link: linkFor({ kind: 'automationRule', ruleId: ref.ruleId, projectKeys: linkKeys, projectTypeKey: only?.typeKey ?? null }),
     evidence: `${ref.path}: ${ref.asWritten}`,
   };
@@ -456,7 +601,7 @@ export function automationRuleSubject(ix: SnapshotIndex, rule: AutomationRule, f
     objectId: rule.ruleId,
     objectName: rule.ruleName,
     projectKeys: keys,
-    what: `Rule ${q(rule.ruleName)} (${rule.state}) refers to ${q(field.name)} in ${andList(places)}`,
+    what: withReachNote(`Rule ${q(rule.ruleName)} (${rule.state}) refers to ${q(field.name)} in ${andList(places)}`, automationUnseenNote(ix, rule.projectIds)),
     link: linkFor({ kind: 'automationRule', ruleId: rule.ruleId, projectKeys: linkKeys, projectTypeKey: only?.typeKey ?? null }),
     evidence: rule.refs.map((r) => `${r.path}: ${r.asWritten}`).join('; '),
   };
@@ -472,9 +617,12 @@ export interface PartVerdict {
   summary: string;
 }
 
-/** 'The board ...' -> 'the board ...' for a clause joined after another (names such as Jira and all-caps keys kept). */
+/**
+ * 'The board ...' -> 'the board ...' and 'A required-field validator ...' -> 'a required-field validator ...' for a
+ * clause joined after another (names such as Jira and all-caps keys kept: a project key has at least two letters).
+ */
 export function lowerFirst(s: string): string {
-  return /^[A-Z][a-z]/.test(s) && !/^Jira\b/.test(s) ? `${s.charAt(0).toLowerCase()}${s.slice(1)}` : s;
+  return (/^[A-Z][a-z]/.test(s) || /^A /.test(s)) && !/^Jira\b/.test(s) ? `${s.charAt(0).toLowerCase()}${s.slice(1)}` : s;
 }
 
 export function upperFirst(s: string): string {
@@ -634,6 +782,19 @@ export function onePerObject(items: readonly ImpactItem[]): ImpactItem[] {
     const sorted = [...group].sort((a, b) => EFFECT_RANK[b.effect] - EFFECT_RANK[a.effect]);
     const worst = sorted[0]!;
     const join = (texts: readonly string[]): string => distinct(texts).map((t, i) => (i === 0 ? t : lowerFirst(t))).join('; ');
+    // a clause two rows both say ('workflow "W" is used in APPS, ITS') is said once, where it first comes
+    const joinClauses = (texts: readonly string[]): string => {
+      const said = new Set<string>();
+      const out: string[] = [];
+      distinct(texts).forEach((t, i) => clausesOf(t).forEach((c, j) => {
+        const k = lowerFirst(c);
+        if (said.has(k)) return;
+        said.add(k);
+        // each row's sentence after the first opens in lower case, as join does; its own later clauses stay as written
+        out.push(out.length === 0 ? c : j === 0 && i > 0 ? k : c);
+      }));
+      return out.join('; ');
+    };
     const evidence = distinct(sorted.map((i) => i.evidence).filter((e): e is string => e !== null));
     const board = first.objectKind === 'board';
     // the worst row's summary: it says what the item's effect rests on, and never more than the joined consequence
@@ -644,7 +805,7 @@ export function onePerObject(items: readonly ImpactItem[]): ImpactItem[] {
       projectKeys: distinct(sorted.filter((i) => i.effect === worst.effect).flatMap((i) => i.projectKeys)),
       // a board's filter and sub-filter rows often say the same thing: the board item says it once
       what: board ? mergeBoardWhats(first.objectName, sorted.map((i) => i.what)) : join(sorted.map((i) => i.what)),
-      consequence: board ? mergeBoardConsequences(sorted.map((i) => i.consequence)) : join(sorted.map((i) => i.consequence)),
+      consequence: board ? mergeBoardConsequences(sorted.map((i) => i.consequence)) : joinClauses(sorted.map((i) => i.consequence)),
       link: sorted.find((i) => i.link !== null)?.link ?? null,
       evidence: evidence.length === 0 ? null : evidence.join('; '),
     };
@@ -710,6 +871,33 @@ export function filterProjectIds(ix: SnapshotIndex, filter: FilterRec, field?: F
   return distinct([...boards.flatMap((b) => boardReachIds(ix, b, field)), ...(filter.sharedProjectIds ?? []), ...named, ...open]);
 }
 
+/**
+ * The keys of the projects a JQL text or a board reaches, for its row, and a note on those the app cannot see. A
+ * project the fieldSchemes stage warned about is named by the key that warning gives and counted (Jira lists it on a
+ * field scheme as not deleted), and the note says the app cannot see it; an id known not to be live (unrecordedProject
+ * 'notLive') is left out, as workflow rows leave it out; any other id the app did not record is left out of the keys
+ * (a bare id names nothing) and the note says it is reached.
+ */
+export function reachKeys(ix: SnapshotIndex, ids: readonly string[]): { keys: string[]; note: string | null } {
+  const shown: string[] = [];
+  const unseen: string[] = [];
+  const unknown: string[] = [];
+  for (const id of distinct(ids)) {
+    if (ix.projectsById.has(id)) shown.push(id);
+    else if (ix.unseenProjectKey(id) !== null) {
+      shown.push(id);
+      unseen.push(ix.unseenProjectKey(id)!);
+    } else if (unrecordedProject(ix, id) !== 'notLive') unknown.push(id);
+  }
+  const notes = [
+    ...(unseen.length === 0 ? [] : [`${andList([...unseen].sort())} ${unseen.length === 1 ? 'is a project' : 'are projects'} the app cannot see (see Not covered)`]),
+    ...(unknown.length === 0 ? [] : [`it also reaches ${unknown.length === 1 ? 'project' : 'projects'} ${andList(unknown)}, which the app cannot see`]),
+  ];
+  return { keys: ix.projectKeys(shown), note: notes.length === 0 ? null : notes.join('; ') };
+}
+
+const withReachNote = (what: string, note: string | null): string => (note === null ? what : `${what}; ${note}`);
+
 /** How every note on a board whose filter names no project opens (mergeBoardWhats says it once). */
 const BOARD_OPEN_LEAD = 'its filter does not limit the projects';
 
@@ -736,12 +924,13 @@ function boardOpenNote(ix: SnapshotIndex, board: BoardRec, field?: FieldRec): st
 export function boardSubject(ix: SnapshotIndex, board: BoardRec, what: string, evidence: string | null, field?: FieldRec): Subject {
   const ids = boardReachIds(ix, board, field);
   const note = boardOpenNote(ix, board, field);
+  const reach = reachKeys(ix, ids);
   return {
     objectKind: 'board',
     objectId: board.id,
     objectName: board.name,
-    projectKeys: ids.length > 0 ? ix.projectKeys(ids) : board.projectKey ? [board.projectKey] : [],
-    what: note !== null ? `${what}; ${note}` : what,
+    projectKeys: ids.length > 0 ? reach.keys : board.projectKey ? [board.projectKey] : [],
+    what: withReachNote(note !== null ? `${what}; ${note}` : what, reach.note),
     link: linkFor({ kind: 'board', boardId: board.id }),
     evidence,
   };
@@ -807,12 +996,13 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
   if (source.sourceKind === 'filter') {
     const filter = ix.filtersById.get(source.sourceId);
     if (!filter) return null;
+    const reach = reachKeys(ix, filterProjectIds(ix, filter, field));
     return {
       objectKind: 'filter',
       objectId: filter.id,
       objectName: filter.name,
-      projectKeys: ix.projectKeys(filterProjectIds(ix, filter, field)),
-      what: `Filter ${q(filter.name)} names ${q(field.name)} ${places}`,
+      projectKeys: reach.keys,
+      what: withReachNote(`Filter ${q(filter.name)} names ${q(field.name)} ${places}`, reach.note),
       link: linkFor({ kind: 'filter', filterId: filter.id }),
       evidence: filter.jql,
     };
@@ -823,12 +1013,13 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
     const quick = board.quickFilters.find((f) => f.id === source.subId);
     const name = quick?.name ?? `quick filter ${source.subId ?? '?'}`;
     const ids = boardReachIds(ix, board, field, source.subId);
+    const reach = reachKeys(ix, ids);
     return {
       objectKind: 'quickFilter',
       objectId: `${board.id}/${source.subId ?? ''}`,
       objectName: `${name} (board ${q(board.name)})`,
-      projectKeys: ids.length > 0 ? ix.projectKeys(ids) : board.projectKey ? [board.projectKey] : [],
-      what: `Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`,
+      projectKeys: ids.length > 0 ? reach.keys : board.projectKey ? [board.projectKey] : [],
+      what: withReachNote(`Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`, reach.note),
       link: linkFor({ kind: 'board', boardId: board.id }),
       evidence: quick?.jql ?? first,
     };

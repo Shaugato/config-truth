@@ -11,6 +11,7 @@ import type { PartVerdict } from './dependents';
 import { FIELD_DOES_NOT_EXIST, clauseAsJiraNamesIt, jqlErrorFor, sourceJql, splitSharedRefs } from './change-delete';
 import { byNameClauseUse, writtenName } from './jql-scope';
 import type { ImpactItem } from './types';
+import { onDeadProjects } from './dead-projects';
 import { fit } from './summary';
 import {
   BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, RENAME_ALSO_SORTS_LIKELY, RENAME_AUTOMATION_JQL_VERDICT, RENAME_BOARD_BY_NAME_SOME_VERDICT, RENAME_BOARD_BY_NAME_VERDICT, RENAME_JQL_BY_NAME_SOME_VERDICTS, RENAME_BOARD_ORDER_ONLY_VERDICT, RENAME_JQL_BY_NAME_VERDICT, RENAME_JQL_ORDER_ONLY_VERDICT, RENAME_THEN,
@@ -132,7 +133,11 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
   // the JQL that already says the new name for another field comes first: where it and the field's own row are one
   // object (onePerObject), the row that says what is not known leads, and the own row leaves out "the same issues"
   const clash = newNameClashItems(ix, field, wanted);
-  const items: ImpactItem[] = [...clash.items];
+  // a text whose project clause names only projects the app knows nothing of may already fail (onDeadProjects)
+  const items: ImpactItem[] = clash.items.map((i) => onDeadProjects(ix, i));
+  const pushJql = (item: ImpactItem): void => {
+    items.push(onDeadProjects(ix, item));
+  };
 
   // one item per JQL text; the worst reference in it decides (a name reference over an id reference). The saved JQL
   // is never rewritten (jira-behaviour-evidence E1), so a name stays the old name.
@@ -155,7 +160,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       const shared = sharedNameWords(split.name, split.others, split.many, 'rename');
       if (source.sourceKind === 'filter') sharedFilters.set(source.sourceId, shared);
       const open = RENAME_JQL_SHARED_VERDICT;
-      items.push(verdict('jql', open.effect, open.rule, subject, open.consequence(RENAME_WHO[source.sourceKind], shared), open.summary(source.sourceKind === 'board_sub_filter')));
+      pushJql(verdict('jql', open.effect, open.rule, subject, open.consequence(RENAME_WHO[source.sourceKind], shared), open.summary(source.sourceKind === 'board_sub_filter')));
       continue;
     }
     const note = split.shared.length > 0 ? sharedNameNote(split.name, split.others, split.many, 'rename') : '';
@@ -167,7 +172,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       else idFilters.add(source.sourceId);
     }
     if (!byName) {
-      items.push(verdict('jql', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, BY_ID_UNAFFECTED_SUMMARY));
+      pushJql(verdict('jql', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, BY_ID_UNAFFECTED_SUMMARY));
       continue;
     }
     // an old name only in ORDER BY: the sort error, likely but not observed for an old name, and the same issues (P1,
@@ -175,21 +180,21 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     if (!whereByName) {
       const sortError = jqlUnknownSortError(clauseAsJiraNamesIt(byName.asWritten));
       if (clash.keys.has(sourceObjectKey(source))) {
-        items.push(verdict('jql', 'MAY_CHANGE', 'F-01', subject, RENAME_ORDER_ONLY_SORT(sortError, RENAME_WHO[source.sourceKind]), RENAME_NEW_NAME_CLASH.summary(source.sourceKind)));
+        pushJql(verdict('jql', 'MAY_CHANGE', 'F-01', subject, RENAME_ORDER_ONLY_SORT(sortError, RENAME_WHO[source.sourceKind]), RENAME_NEW_NAME_CLASH.summary(source.sourceKind)));
         continue;
       }
       const open = RENAME_JQL_ORDER_ONLY_VERDICT;
-      items.push(verdict('jql', open.effect, open.rule, subject,
+      pushJql(verdict('jql', open.effect, open.rule, subject,
         withNote(open.consequence(sortError, RENAME_WHO[source.sourceKind], whereByIdOf(refs)), note),
         open.summary(source.sourceKind === 'board_sub_filter')));
       continue;
     }
     if (kept !== null) {
       const open = RENAME_JQL_BY_NAME_SOME_VERDICTS[source.sourceKind];
-      items.push(verdict('jql', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName, refs), kept), note), open.summary()));
+      pushJql(verdict('jql', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName, refs), kept), note), open.summary()));
       continue;
     }
-    items.push(verdict('jql', RENAME_JQL_BY_NAME_VERDICT.effect, RENAME_JQL_BY_NAME_VERDICT.rule, subject,
+    pushJql(verdict('jql', RENAME_JQL_BY_NAME_VERDICT.effect, RENAME_JQL_BY_NAME_VERDICT.rule, subject,
       withNote(RENAME_JQL_BY_NAME_VERDICT.consequence(renameJqlErrors(byName, refs), RENAME_THEN[source.sourceKind], RENAME_WHO[source.sourceKind]), note),
       RENAME_JQL_BY_NAME_VERDICT.summary(source.sourceKind)));
   }
@@ -199,7 +204,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     if (board.filterId !== null && shared !== undefined) {
       const filter = ix.filtersById.get(board.filterId);
       const open = RENAME_JQL_SHARED_VERDICT;
-      items.push(verdict('boards', open.effect, open.rule,
+      pushJql(verdict('boards', open.effect, open.rule,
         boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)} by a name another field shares`, filter?.jql ?? null, field),
         open.consequence("The board's filter", shared), open.summary(true)));
     }
@@ -208,21 +213,21 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       const byName = nameFilters.get(board.filterId);
       const subject = boardSubject(ix, board,
         `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)} ${byName !== undefined ? 'by name' : 'by id'}`, filter?.jql ?? null, field);
-      if (byName === undefined) items.push(verdict('boards', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, "Not affected: the board's filter names the field by id"));
+      if (byName === undefined) pushJql(verdict('boards', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, "Not affected: the board's filter names the field by id"));
       else if (byName.orderOnly) {
         const sortError = jqlUnknownSortError(clauseAsJiraNamesIt(byName.ref.asWritten));
         if (clash.keys.has(`board|${board.id}`)) {
-          items.push(verdict('boards', 'MAY_CHANGE', 'F-01', subject, RENAME_ORDER_ONLY_SORT(sortError, "The board's filter"), RENAME_NEW_NAME_CLASH.summary('board')));
+          pushJql(verdict('boards', 'MAY_CHANGE', 'F-01', subject, RENAME_ORDER_ONLY_SORT(sortError, "The board's filter"), RENAME_NEW_NAME_CLASH.summary('board')));
         } else {
           const open = RENAME_BOARD_ORDER_ONLY_VERDICT;
-          items.push(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(sortError, whereByIdOf(byName.refs)), byName.note), open.summary()));
+          pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(sortError, whereByIdOf(byName.refs)), byName.note), open.summary()));
         }
       } else if (byName.kept !== null) {
         const open = RENAME_BOARD_BY_NAME_SOME_VERDICT;
-        items.push(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs), byName.kept), byName.note), open.summary()));
+        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs), byName.kept), byName.note), open.summary()));
       } else {
         const open = RENAME_BOARD_BY_NAME_VERDICT;
-        items.push(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs)), byName.note), open.summary()));
+        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs)), byName.note), open.summary()));
       }
     }
     if (board.estimationFieldId === field.id) {

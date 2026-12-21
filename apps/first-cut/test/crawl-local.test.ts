@@ -168,6 +168,23 @@ describe('plannedChanges', () => {
     expect(changes[3]).toEqual({ kind: 'removeFromFieldScheme', schemeId: '36' });
   });
 
+  it('does not ask the changes the resolver refuses as changing nothing (the page does not offer them either)', () => {
+    const hidden = { id: '10001', name: 'Hides it', isDefault: false, isHidden: true, isRequired: false };
+    const two = [...base.projects, { id: '10039', key: 'ITS', name: 'IT Service Desk' }];
+    // a configuration that already hides the field is not asked to hide it
+    expect(files({ ...base, fieldConfigs: [...base.fieldConfigs, hidden] })).toContain('hide-10000.json');
+    expect(files({ ...base, fieldConfigs: [...base.fieldConfigs, hidden] })).not.toContain('hide-10001.json');
+    const local = (o: FieldOptions & { hasGlobalContext: boolean | null }) => plannedChanges(field, o).map((c) => c.file);
+    // no global context and one project reached: keeping it changes nothing; keeping none is still a change
+    expect(local({ ...base, hasGlobalContext: false })).toEqual(['delete.json', 'rename.json', 'removeFromScreen-10062.json', 'hide-10000.json', 'narrowContext-keep-none.json']);
+    // no project reached: nothing to restrict
+    expect(local({ ...base, projects: [], hasGlobalContext: false }).some((f) => f.startsWith('narrowContext'))).toBe(false);
+    // two projects, or a global context, or not known: each keep is asked
+    expect(local({ ...base, projects: two, hasGlobalContext: false }).filter((f) => f.startsWith('narrowContext'))).toEqual(['narrowContext-keep-APPS.json', 'narrowContext-keep-ITS.json', 'narrowContext-keep-none.json']);
+    expect(local({ ...base, hasGlobalContext: true }).filter((f) => f.startsWith('narrowContext'))).toEqual(['narrowContext-keep-APPS.json', 'narrowContext-keep-none.json']);
+    expect(local({ ...base, hasGlobalContext: null }).filter((f) => f.startsWith('narrowContext'))).toEqual(['narrowContext-keep-APPS.json', 'narrowContext-keep-none.json']);
+  });
+
   it('asks only the model-independent changes when the model is unknown', () => {
     expect(files({ ...base, fieldModel: 'unknown', fieldSchemes: [scheme('36', true, true)] })).toEqual(['delete.json', 'rename.json', 'removeFromScreen-10062.json']);
   });

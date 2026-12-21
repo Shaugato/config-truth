@@ -1,16 +1,18 @@
 // Verdicts for taking a field off one screen (removeFromScreen) and for hiding it in one field configuration (hide).
-import type { AutomationRef, FieldRec } from '../model/types';
+import type { AutomationRef, FieldRec, WorkflowRuleRef } from '../model/types';
 import { FIELD_SCHEMES_REFUSAL } from './field-model';
 import { isAvailable, type Requirement, type ScreenChain, type SnapshotIndex } from './index';
 import {
   automationRuleSubject, automationRules, boardSubject, chainText, configItemSubject, isEditOrCreateAction, jqlSources, jqlSourceSubject,
   orList, projectSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, unsureSchemeWords, workTypeWords, verdict, workflowProjectIds,
-  ifWorkflowUsed, ruleHitOf, usageUnreadWords, workflowUsageUnreadWhy,
+  ifWorkflowUsed, ruleHitOf, usageUnreadWords, workflowUsageUnreadWhy, hiddenLabels, ifHiddenLive, workflowHiddenProjects,
 } from './dependents';
+import { hiddenMayHaveField } from './change-delete';
 import type { Subject } from './dependents';
 import { requiresField } from './rule-words';
 import type { ImpactItem } from './types';
-import { HIDE_VALIDATOR_VERDICT, REMOVE_FROM_SCREEN_UNKNOWN, RULE_NOT_RUN, SCREEN_SCHEME_WORK_TYPES_NOT_KEPT, UI_CREATE_EXPECTED_TO_FAIL, UI_CREATE_FAILS, createRefused } from './verdicts';
+import { onDeadProjects } from './dead-projects';
+import { CONFIG_WORK_TYPES_NOT_KEPT, HIDE_PORTAL_VERDICT, HIDE_VALIDATOR_VERDICT, REMOVE_FROM_SCREEN_UNKNOWN, RULE_NOT_RUN, SCREEN_SCHEME_WORK_TYPES_NOT_KEPT, UI_CREATE_EXPECTED_TO_FAIL, UI_CREATE_FAILS, createRefused } from './verdicts';
 import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, named } from './summary';
 
 /** The error an Edit issue / Create issue action logs when a field it sets is not on the screen (Atlassian KB). */
@@ -74,7 +76,7 @@ export function jqlTextItems(ix: SnapshotIndex, field: FieldRec, effect: ImpactI
         continue;
       }
     }
-    items.push(verdict('jql', effect, rule, subject, consequence, summary));
+    items.push(onDeadProjects(ix, verdict('jql', effect, rule, subject, consequence, summary)));
   }
   const lower = `${consequence.charAt(0).toLowerCase()}${consequence.slice(1)}`;
   for (const board of ix.snapshot.boards) {
@@ -82,9 +84,9 @@ export function jqlTextItems(ix: SnapshotIndex, field: FieldRec, effect: ImpactI
     const filter = ix.filtersById.get(board.filterId);
     const both = bothBoards.has(board.id);
     const evidence = both ? `${filter?.jql ?? ''}; sub-filter: ${board.subFilterJql ?? ''}` : filter?.jql ?? null;
-    items.push(verdict('boards', effect, rule,
+    items.push(onDeadProjects(ix, verdict('boards', effect, rule,
       boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(field.name)}${both ? ', and its sub-filter names it too' : ''}`, evidence, field),
-      both ? `The board shows what its filter and sub-filter return: ${lower}` : `The board shows what its filter returns: ${lower}`, boardSummary));
+      both ? `The board shows what its filter and sub-filter return: ${lower}` : `The board shows what its filter returns: ${lower}`, boardSummary)));
   }
   return items;
 }
@@ -226,7 +228,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
         ? `issues whose work type uses ${requirement.source}`
         : issuesOfTypes(ix, requirement.workTypeIds);
       const unread = [
-        ...(requirement.someWorkTypes === true ? ['the crawl does not read which work type uses which field configuration'] : []),
+        ...(requirement.someWorkTypes === true ? [CONFIG_WORK_TYPES_NOT_KEPT] : []),
         ...(others.length > 0 ? [SCREEN_SCHEME_WORK_TYPES_NOT_KEPT] : []),
       ];
       // the scheme note says why the project is in doubt, so the availability note is not said again
@@ -301,13 +303,27 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
         const W = q(ref.workflowName);
         const rest = restEdit ? '; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)' : '';
         items.push(verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: [] },
-          `If a project uses workflow ${W}, issues without a value in ${q(field.name)} there may no longer complete transition ${t} from Jira's screens: the field it requires is no longer on the transition's screen, and it can still be filled first only where another edit screen of that project holds it (where the field is not available, the validator skips it)${rest}; ${usageUnreadWords(why, W)}`,
+          `If a project uses workflow ${W}, issues without a value in ${q(field.name)} there may no longer complete transition ${t} from Jira's screens: the field it requires is no longer on the transition's screen, and it can still be filled first only where another edit screen of that project holds it (${unavailableNote(ix, ref)})${rest}; ${usageUnreadWords(why, W)}`,
           fit(...named(field.name, (f) => `If a project uses this workflow, issues without ${f} may no longer complete ${ref.transitionName}`),
             blockSummary(ref.transitionName, field.name, true))));
         continue;
       }
       const where = workflowProjectIds(ix, ref.workflowId).filter((p) => holdsIn(p) !== false);
-      if (wf && where.length === 0) continue;
+      if (wf && where.length === 0) {
+        // no project the app can see that has the field runs the workflow, but one it cannot see that may be live, and
+        // may have the field, does: the transition's screen loses the field wherever the workflow runs, so the row is
+        // said as holding if that project is live (its edit screens were not read)
+        const hidden = hiddenMayHaveField(ix, workflowHiddenProjects(ix, ref.workflowId), field);
+        if (hidden.length === 0) continue;
+        const label = hiddenLabels(hidden);
+        const rest = restEdit ? '; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)' : '';
+        const row = verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: [] },
+          `Issues without a value in ${q(field.name)} in ${label} may no longer complete transition ${t} from Jira's screens: the field it requires is no longer on the transition's screen, and which other edit screens there hold it was not read${rest}`,
+          blockSummary(ref.transitionName, field.name, true));
+        items.push(ifHiddenLive(row, ref, hidden, field.name, [...named(field.name, (f) => `issues without ${f} may no longer complete ${ref.transitionName}`),
+          'issues without the field may no longer complete the transition']));
+        continue;
+      }
       const rest = restEdit ? ' (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)' : '';
       const lacking = where.filter((p) => otherEditScreens(p).length === 0);
       const keeping = where.filter((p) => otherEditScreens(p).length > 0);
@@ -407,6 +423,21 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
   return items;
 }
 
+/**
+ * What a required-field validator does where the field is not available, for removeFromScreen's sentence when the
+ * workflow's projects are not known: on a field-schemes site it skips the field whatever ignoreContext says [E2, E3]; on
+ * a field-configuration site a field no context covers is on no screen there, so with ignoreContext on it skips the
+ * field (documented [D]) and with it off it already asked for a value no screen there gave; either way nothing changes
+ * there (README removeFromScreen F-30 row).
+ */
+export function unavailableNote(ix: SnapshotIndex, ref: WorkflowRuleRef): string {
+  if (ix.fieldModel === 'fieldSchemes') return 'where the field is not available, the validator skips it';
+  const where = 'where no context of the field covers the project';
+  if (ref.ignoreContext === true) return `${where}, the validator skips it, so nothing changes there`;
+  if (ref.ignoreContext === false) return `${where}, the validator already asked for a value no screen there gave, so nothing changes there`;
+  return `${where}, nothing changes there: the validator skips the field when its ignoreContext is on, and already asked for a value no screen there gave when it is off`;
+}
+
 export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string): ImpactItem[] {
   const items: ImpactItem[] = [];
   const config = ix.fieldConfigsById.get(configId);
@@ -421,15 +452,37 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
     items.push(verdict('fieldConfigs', 'NONE', 'F-10', configItemSubject(ix, row, field), 'Already hidden in this configuration; nothing changes', 'Not affected: already hidden in this configuration'));
     return items;
   }
-  const projectIds = new Set(ix.configProjectIds(configId));
-  if (projectIds.size === 0) {
+  const usedBy = ix.configProjectIds(configId);
+  if (usedBy.length === 0) {
     items.push(verdict('fieldConfigs', 'NONE', 'F-10', configItemSubject(ix, row, field), 'No project uses this field configuration; nothing changes', 'Not affected: no project uses this field configuration'));
     return items;
   }
-  const disappears = `he field disappears from every screen and issue view in the projects that use ${q(configName)}`;
-  items.push(verdict('fieldConfigs', 'COSMETIC', 'F-10', configItemSubject(ix, row, field),
+  // only the projects that use the configuration and have the field (its contexts reach them, or were not all read)
+  const projectIds = new Set(usedBy.filter((id) => {
+    const a = ix.availabilityIn(field.id, id);
+    return a === 'unknown' || a === 'all' || a.length > 0;
+  }));
+  if (projectIds.size === 0) {
+    items.push(verdict('fieldConfigs', 'NONE', 'F-10', configItemSubject(ix, row, field),
+      `No project that uses this field configuration has ${q(field.name)} (its contexts do not reach them); nothing changes`,
+      'Not affected: no project using this configuration has the field'));
+    return items;
+  }
+  const partly = projectIds.size < usedBy.length;
+  const reachedKeys = ix.projectKeys([...projectIds]);
+  // a project whose field configuration scheme maps more than one configuration uses this one for some work types
+  // only, and which ones is not kept (CONFIG_WORK_TYPES_NOT_KEPT)
+  const sharedWith = (projectId: string): boolean => ix.snapshot.fieldConfigSchemes.some((s) => s.projectIds.includes(projectId) && s.configIds.includes(configId) && new Set(s.configIds).size > 1);
+  const someTypes = [...projectIds].some(sharedWith);
+  const disappears = someTypes
+    ? `he field disappears from every screen and issue view of the work types that use ${q(configName)}, in the projects whose field configuration scheme maps it (${CONFIG_WORK_TYPES_NOT_KEPT})`
+    : partly ? `he field disappears from every screen and issue view in ${reachedKeys.join(', ')}, the projects that use ${q(configName)} and have the field`
+      : `he field disappears from every screen and issue view in the projects that use ${q(configName)}`;
+  const configSubject = configItemSubject(ix, row, field);
+  items.push(verdict('fieldConfigs', 'COSMETIC', 'F-10', partly ? { ...configSubject, projectKeys: reachedKeys } : configSubject,
     row.isRequired ? `Jira refuses to hide a required field until it is made optional; once optional and hidden, t${disappears}` : `T${disappears}`,
-    row.isRequired ? 'It must be made optional first, then it leaves every screen there' : 'The field leaves every screen and issue view in those projects'));
+    row.isRequired ? (someTypes ? 'It must be made optional first, then it leaves the screens of the work types using it' : 'It must be made optional first, then it leaves every screen there')
+      : someTypes ? 'The field leaves every screen of the work types that use this configuration' : 'The field leaves every screen and issue view in those projects'));
 
   for (const ref of ix.ruleRefsOf(field.id)) {
     if (!requiresField(ref)) continue;
@@ -443,8 +496,9 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
   }
   for (const rt of ix.requestTypesOf(field.id)) {
     if (!projectIds.has(rt.projectId)) continue;
-    items.push(verdict('portal', 'BREAKS', 'F-12', requestTypeSubject(rt, field, ix), 'A hidden field cannot be shown on the request form; the request type form loses the field',
-      'The request type form loses the field'));
+    // a form that holds the field only as a hidden preset, or a work type that may use another configuration
+    const open = HIDE_PORTAL_VERDICT(rt.portalFieldIds.includes(field.id), sharedWith(rt.projectId) ? q(configName) : null);
+    items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), open.consequence, open.summary));
   }
   for (const { subject } of editCreateRulesIn(ix, field, projectIds)) {
     items.push(verdict('automation', 'MAY_CHANGE', 'F-29', subject,

@@ -34,7 +34,8 @@ function parseScreen(raw: unknown): ScreenRec | null {
   const o = asObj(raw);
   const id = o ? idStr(o['id']) : null;
   if (!o || id === null) return null;
-  return { id, name: str(o['name']) ?? '', description: str(o['description']) };
+  // the description is not stored: nothing reads it, and an admin's free text can name a person (no personal data)
+  return { id, name: str(o['name']) ?? '', description: null };
 }
 
 function parseScreenScheme(raw: unknown): ScreenSchemeRec | null {

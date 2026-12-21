@@ -60,7 +60,8 @@ describe('making a field required lists a required-field validator that already 
     expect(wf[0]?.what).toContain('on transition "Start work"');
     // the opposite change lists the same validator: both directions now show it
     const back = impactOf(fs(), QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false });
-    expect(items(back, 'workflows').map(label)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`]);
+    // and its Reopen post function, which clears the field (SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT)
+    expect(items(back, 'workflows').map(label)).toEqual([`NONE FS-02 ${WORKFLOW}/21 APPS`, `NONE FS-02 ${WORKFLOW}/41 APPS`]);
   });
 
   it('a validator on a transition with no screen holding the field (Resolve, Customer impact) says the scheme adds nothing there', () => {

@@ -323,9 +323,9 @@ async function finish(deps: ConsumerDeps, status: CrawlStatus, log: (l: string) 
 }
 
 /**
- * A run that was going when the app was upgraded from 3.3.0 or earlier can hold records its stages stored then (filter
- * owners, JQL with account ids): the published run's filters and boards are rewritten without them (SnapshotStore
- * scrubRun). A KVS error here is logged: readSnapshot still serves the records scrubbed, and the next finished crawl
+ * A run that was going when the app was upgraded can hold records its stages stored then (filter owners and JQL with
+ * account ids up to 3.3.0; field, field-scheme and screen descriptions as written up to 3.4.0): the published run's
+ * arrays are rewritten without them (SnapshotStore scrubRun). A KVS error here is logged: readSnapshot still serves the records scrubbed, and the next finished crawl
  * deletes this run.
  */
 async function scrubPublished(deps: ConsumerDeps, runId: string, log: (l: string) => void): Promise<void> {

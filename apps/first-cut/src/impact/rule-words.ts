@@ -15,6 +15,7 @@ const RULE_TYPE_LABEL: Record<string, string> = {
   fieldchangedvalidator: 'Field changed',
   updateissuecustomfieldpostfunction: 'Update custom field',
   updateissuefieldfunction: 'Update field',
+  clearfieldvaluepostfunction: 'Clear field value',
   'system:update-field': 'Update field',
   'system:copy-value-from-other-field': 'Copy value from other field',
   copyvaluefromotherfieldpostfunction: 'Copy value from other field',

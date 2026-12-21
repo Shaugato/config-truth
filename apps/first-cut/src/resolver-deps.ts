@@ -16,7 +16,7 @@ import { notCovered } from './impact/text';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from './impact/field-model';
 import type { ChangeSpec } from './impact/types';
 import type { JiraFetch } from './jira/fetch';
-import type { AutomationImport, AutomationRef, FieldSchemeItem, Snapshot } from './model/types';
+import type { AutomationImport, AutomationRef, FieldSchemeItem, Snapshot, StageMeta } from './model/types';
 import { STAGES } from './model/types';
 import type { SnapshotStore } from './store/snapshot-store';
 
@@ -346,7 +346,8 @@ export function parseChange(v: unknown): ChangeSpec {
     case 'narrowContext': {
       const ids = v['keepProjectIds'];
       if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) throw bad('narrowContext: keepProjectIds must be a list of project ids (strings); an empty list keeps no project.');
-      return { kind: 'narrowContext', keepProjectIds: ids as string[] };
+      // a project named twice is kept once (the engine's rows and headline would name it twice)
+      return { kind: 'narrowContext', keepProjectIds: [...new Set(ids as string[])] };
     }
     case 'removeFromFieldScheme': {
       const schemeId = nonEmptyString(v['schemeId'], 'removeFromFieldScheme: schemeId');
@@ -414,13 +415,18 @@ export function renameRefusal(current: string, newName: string): string | null {
  * the field's screens (screenLacksFieldRefusal, as schemeLacksFieldForRemoveRefusal for a field scheme). A field-scheme change on a field the snapshot holds must also be one Jira takes and
  * that changes something (schemeChangeRefusal): the scheme holds the field, Jira allows the operation on it
  * (FieldSchemeItem.canRemove / canChangeRequired), the field is on a work type the change names, and a requirement
- * change does not ask for the requirement the field already has. Throws AnswerError(NOT_ON_THIS_SITE) or
- * AnswerError(BAD_REQUEST). delete, rename and removeFromScreen fit every model.
+ * change does not ask for the requirement the field already has. On a field-configuration site, hide must not name a
+ * configuration that already hides the field (configHidesFieldRefusal) or, when the snapshot holds every context of the
+ * field, one that no project the field reaches uses (configLacksFieldRefusal); narrowContext must keep only projects in
+ * the snapshot that the field reaches today, and must drop at least one of them unless a context also lists a project
+ * the snapshot lacks (narrowContextRefusal). Throws
+ * AnswerError(NOT_ON_THIS_SITE) or AnswerError(BAD_REQUEST). delete, rename and removeFromScreen fit every model.
  * `opts.allowSameRequirement` lets a setRequiredInFieldScheme that changes no requirement through (emptyValuesJql
  * answers it with its own NOTHING_NEWLY_REQUIRED).
  */
 export function checkChangeAgainst(
-  snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'> & Partial<Pick<Snapshot, 'screens' | 'screenFieldUses' | 'fieldConfigs' | 'fields' | 'fieldSchemeItems'>>,
+  snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'> &
+    Partial<Pick<Snapshot, 'screens' | 'screenFieldUses' | 'fieldConfigs' | 'fieldConfigItems' | 'fieldConfigSchemes' | 'fields' | 'fieldSchemeItems' | 'projects' | 'contexts'>>,
   change: ChangeSpec,
   fieldId?: string,
   opts: { allowSameRequirement?: boolean } = {},
@@ -455,6 +461,22 @@ export function checkChangeAgainst(
   if (change.kind === 'hide' && snapshot.fieldConfigs && !snapshot.fieldConfigs.some((c) => c.id === change.configId)) {
     throw bad(`Field configuration ${change.configId} is not in the snapshot. Pick one of the field configurations listed for the field, or run a new crawl.`);
   }
+  // a configuration that already hides the field: the engine would answer one NONE row and a headline of "breaks nothing"
+  if (change.kind === 'hide' && field !== undefined && (snapshot.fieldConfigItems ?? []).some((i) => i.configId === change.configId && i.fieldId === field.id && i.isHidden)) {
+    const configName = snapshot.fieldConfigs?.find((c) => c.id === change.configId)?.name || change.configId;
+    throw bad(configHidesFieldRefusal(configName));
+  }
+  // a configuration none of whose projects the field reaches: the engine would answer one COSMETIC row naming projects
+  // where the field is not available at all
+  if (change.kind === 'hide' && field !== undefined && (unreachedConfigIds(snapshot, field.id) ?? []).includes(change.configId)) {
+    const configName = snapshot.fieldConfigs?.find((c) => c.id === change.configId)?.name || change.configId;
+    throw bad(configLacksFieldRefusal(configName, field.name));
+  }
+  if (change.kind === 'narrowContext') {
+    const refusal = narrowContextRefusal(snapshot, change.keepProjectIds, field);
+    if (refusal !== null) throw bad(refusal);
+    return;
+  }
   if (change.kind !== 'removeFromFieldScheme' && change.kind !== 'setRequiredInFieldScheme') return;
 
   const scheme = snapshot.fieldSchemes.find((s) => s.id === change.schemeId);
@@ -474,6 +496,117 @@ export function checkChangeAgainst(
   if (field === undefined || snapshot.fieldSchemeItems === undefined) return;
   const refusal = schemeChangeRefusal(scheme, snapshot.fieldSchemeItems, field.id, change, names);
   if (refusal !== null && !(opts.allowSameRequirement && refusal.sameRequirement)) throw bad(refusal.text);
+}
+
+/** The answer to a hide in a field configuration that already hides the field. */
+export function configHidesFieldRefusal(configName: string): string {
+  return `Field configuration "${configName}" already hides the field, so nothing changes.`;
+}
+
+/**
+ * True when the snapshot holds every context of the field: the contexts stage finished and did not warn for this field
+ * (the engine's own test, contextsReadFor in src/impact/index.ts). Otherwise the projects it reaches are not known.
+ */
+function contextsKnown(snapshot: Pick<Snapshot, 'stages'>, fieldId: string): boolean {
+  return contextsReadIn(snapshot.stages.contexts, fieldId);
+}
+
+/**
+ * The contexts stage's own test for one field: true when the stage finished and none of its warnings (the folded line
+ * past the warning cap included) names the field's context list. The Fields page reads the same test from the coverage
+ * answer, the Field page from field.options contextsKnown, so both say the same about a field whose contexts were not read.
+ */
+export function contextsReadIn(meta: Pick<StageMeta, 'status' | 'warnings'> | undefined, fieldId: string): boolean {
+  return meta?.status === 'done' && !meta.warnings.some((w) => w.startsWith('contexts: ') && w.includes(` of ${fieldId};`));
+}
+
+/**
+ * The projects the field's contexts reach, as the engine counts them (src/impact/index.ts contextProjectIds): every
+ * project when a context is global, else every id a context lists, also ids the snapshot's project list lacks (an
+ * archived project, or one the app cannot browse). Null when the snapshot has no context list.
+ */
+function contextReach(snapshot: Partial<Pick<Snapshot, 'contexts'>>, fieldId: string): { global: boolean; ids: Set<string> } | null {
+  if (snapshot.contexts === undefined) return null;
+  const contexts = snapshot.contexts.filter((c) => c.fieldId === fieldId);
+  return { global: contexts.some((c) => c.isGlobalContext), ids: new Set(contexts.flatMap((c) => c.projectIds)) };
+}
+
+/**
+ * The project ids the field's contexts list that are not in the snapshot's project list (archived, deleted, or not
+ * browsable by the app: nothing in the crawl tells these apart), in the order the contexts list them. [] when a context
+ * is global, or when the snapshot has no context or project list.
+ */
+export function unlistedContextProjectIds(snapshot: Partial<Pick<Snapshot, 'contexts' | 'projects'>>, fieldId: string): string[] {
+  const reach = contextReach(snapshot, fieldId);
+  const projects = snapshot.projects;
+  if (reach === null || reach.global || projects === undefined) return [];
+  const listed = new Set(projects.map((p) => p.id));
+  return [...reach.ids].filter((id) => !listed.has(id));
+}
+
+/**
+ * The field configurations (each with a project, as field.options lists them) none of whose projects the field's
+ * contexts reach: hiding the field there changes nothing. Null when that is not known: the snapshot does not hold every
+ * context of the field (contextsKnown), or has no context, configuration or configuration scheme list. [] when a
+ * context is global.
+ */
+export function unreachedConfigIds(
+  snapshot: Pick<Snapshot, 'stages'> & Partial<Pick<Snapshot, 'contexts' | 'fieldConfigs' | 'fieldConfigSchemes'>>,
+  fieldId: string,
+): string[] | null {
+  const reach = contextReach(snapshot, fieldId);
+  if (reach === null || snapshot.fieldConfigs === undefined || snapshot.fieldConfigSchemes === undefined || !contextsKnown(snapshot, fieldId)) return null;
+  if (reach.global) return [];
+  const schemes = snapshot.fieldConfigSchemes;
+  return snapshot.fieldConfigs
+    .map((c) => ({ id: c.id, projectIds: new Set(schemes.filter((s) => s.configIds.includes(c.id)).flatMap((s) => s.projectIds)) }))
+    .filter((c) => c.projectIds.size > 0 && ![...c.projectIds].some((id) => reach.ids.has(id)))
+    .map((c) => c.id);
+}
+
+/** The answer to a hide in a field configuration that no project with the field uses. */
+export function configLacksFieldRefusal(configName: string, fieldName: string): string {
+  return `No project that uses field configuration "${configName}" has "${fieldName}" (its contexts do not reach them), so hiding it there changes nothing.`;
+}
+
+/**
+ * Why a narrowContext keeping `keep` is not a narrowing the engine can judge, or null when it is. Every kept id must be
+ * a project in the snapshot. When the snapshot knows the field's contexts: every kept project must be one the field
+ * reaches today (every project when a context is global, else the contexts' projects), and, with no global context,
+ * the change must drop at least one of them (keeping all of them changes nothing). A global context made into one for
+ * every project is a change (a project created later no longer gets the field), so it is judged.
+ */
+export function narrowContextRefusal(
+  snapshot: Pick<Snapshot, 'stages'> & Partial<Pick<Snapshot, 'projects' | 'contexts'>>,
+  keep: readonly string[],
+  field: { id: string; name: string } | undefined,
+): string | null {
+  const projects = snapshot.projects;
+  const keyOf = (id: string) => projects?.find((p) => p.id === id)?.key ?? id;
+  if (projects !== undefined) {
+    const unknown = keep.filter((id) => !projects.some((p) => p.id === id));
+    if (unknown.length > 0) {
+      return `${unknown.length === 1 ? 'Project' : 'Projects'} ${andList(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not in the snapshot. Pick from the projects listed for the field, or run a new crawl.`;
+    }
+  }
+  if (field === undefined || snapshot.contexts === undefined || projects === undefined || !contextsKnown(snapshot, field.id)) return null;
+  const contexts = snapshot.contexts.filter((c) => c.fieldId === field.id);
+  const global = contexts.some((c) => c.isGlobalContext);
+  const reach = global ? projects.map((p) => p.id) : projects.map((p) => p.id).filter((id) => contexts.some((c) => c.projectIds.includes(id)));
+  // contexts that list only projects the snapshot lacks: keeping none is a change (it removes the field from those)
+  if (!global && reach.length === 0 && !(keep.length === 0 && unlistedContextProjectIds(snapshot, field.id).length > 0)) {
+    return `No context of "${field.name}" reaches a project in the snapshot, so there is nothing to restrict.`;
+  }
+  const outside = keep.filter((id) => !reach.includes(id));
+  if (outside.length > 0) {
+    const keys = andList(outside.map(keyOf));
+    return `"${field.name}" does not reach ${outside.length === 1 ? 'project' : 'projects'} ${keys} today, so keeping ${outside.length === 1 ? 'it' : 'them'} is not a narrowing. Pick from the projects listed for the field.`;
+  }
+  // a context that also lists a project the snapshot lacks: keeping every listed project still removes the field there
+  if (!global && reach.every((id) => keep.includes(id)) && unlistedContextProjectIds(snapshot, field.id).length === 0) {
+    return `"${field.name}" is available only in ${andList(reach.map(keyOf))} today, so keeping ${reach.length === 1 ? 'that project' : 'every one of them'} changes nothing.`;
+  }
+  return null;
 }
 
 /** The answer to a removeFromScreen on a screen the field is not on. */
@@ -605,6 +738,31 @@ export type FieldOptionsAnswer = FieldOptions & {
    * "all projects" in a report row whose keys include every one of them instead of listing every key
    */
   liveProjectKeys: string[] | null;
+  /**
+   * whether a context of the field is global: true when a context the snapshot holds is global; false only when the
+   * snapshot holds every context of the field (contextsKnown) and none is global; null when that is not known (a context
+   * list that could not be read, no context list, or no field id given). With false, keeping every project the field
+   * reaches changes nothing, so the page does not offer it as a change (the resolver refuses it: narrowContextRefusal).
+   */
+  hasGlobalContext: boolean | null;
+  /**
+   * whether the snapshot holds every context of the field (the contexts stage finished and did not warn for this field:
+   * the test narrowContextRefusal and the engine's contextsReadFor use); null when no field id was given. When false,
+   * the projects the field reaches (FieldOptions.projects on a field-configuration site) may be missing some, so the
+   * page neither says the field reaches no project nor that keeping every listed project changes nothing.
+   */
+  contextsKnown: boolean | null;
+  /**
+   * the project ids the field's contexts list that the snapshot's project list lacks (unlistedContextProjectIds):
+   * archived, deleted, or not browsable by the app. The selector cannot list them, so restricting to every listed
+   * project still removes the field from these: the page sends that change instead of saying it changes nothing.
+   */
+  unlistedContextProjectIds: string[];
+  /**
+   * the field configurations none of whose projects the field reaches (unreachedConfigIds): Hide does not open on or
+   * offer them, and the resolver refuses them. Null when not known (the snapshot does not hold every context of the field).
+   */
+  unreachedConfigIds: string[] | null;
 };
 
 export function workTypesByScheme(snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'>): Record<string, string[]> {
@@ -632,9 +790,13 @@ export function workTypeRequiredByScheme(snapshot: Partial<Pick<Snapshot, 'field
   return out;
 }
 
-/** Adds workTypesByScheme, liveProjectCount, liveProjectKeys and (given the field id) workTypeRequiredByScheme to the engine's FieldOptions. */
+/**
+ * Adds workTypesByScheme, liveProjectCount, liveProjectKeys and (given the field id) workTypeRequiredByScheme,
+ * hasGlobalContext, contextsKnown, unlistedContextProjectIds and unreachedConfigIds to the engine's FieldOptions.
+ */
 export function withWorkTypesByScheme(
-  snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'> & Partial<Pick<Snapshot, 'fieldSchemeItems' | 'projects'>>,
+  snapshot: Pick<Snapshot, 'stages' | 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'> &
+    Partial<Pick<Snapshot, 'fieldSchemeItems' | 'projects' | 'contexts' | 'fieldConfigs' | 'fieldConfigSchemes'>>,
   options: FieldOptions,
   fieldId?: string,
 ): FieldOptionsAnswer {
@@ -644,7 +806,18 @@ export function withWorkTypesByScheme(
     workTypeRequiredByScheme: fieldId === undefined ? {} : workTypeRequiredByScheme(snapshot, fieldId),
     liveProjectCount: snapshot.projects ? snapshot.projects.length : null,
     liveProjectKeys: snapshot.projects ? snapshot.projects.map((p) => p.key).sort() : null,
+    hasGlobalContext: hasGlobalContextOf(snapshot, fieldId),
+    contextsKnown: fieldId === undefined ? null : snapshot.contexts !== undefined && contextsKnown(snapshot, fieldId),
+    unlistedContextProjectIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? [] : unlistedContextProjectIds(snapshot, fieldId),
+    unreachedConfigIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? null : unreachedConfigIds(snapshot, fieldId),
   };
+}
+
+/** FieldOptionsAnswer.hasGlobalContext: a global context the snapshot holds is true; false only when every context is held. */
+function hasGlobalContextOf(snapshot: Pick<Snapshot, 'stages'> & Partial<Pick<Snapshot, 'contexts'>>, fieldId: string | undefined): boolean | null {
+  if (fieldId === undefined || snapshot.contexts === undefined) return null;
+  if (snapshot.contexts.some((c) => c.fieldId === fieldId && c.isGlobalContext)) return true;
+  return contextsKnown(snapshot, fieldId) ? false : null;
 }
 
 // ---------- field.valueCount for "Make required in field scheme" ----------
@@ -733,6 +906,19 @@ export function unsupportedJqlNote(errors: readonly string[]): string {
   const reason = errors.find((e) => /operator/i.test(e)) ?? errors[0] ?? 'Jira rejected the JQL.';
   return `Jira cannot count this field's values with JQL: ${reason}`;
 }
+
+/**
+ * The note of a field.valueCount count. Jira's search counts only the issues its caller may browse: in the deployed app
+ * the caller is the app user (api.asApp), so issues in projects whose Browse Projects permission the app does not hold,
+ * or under an issue security level it is not in, are left out without any sign in the answer. The note says so, and the
+ * page shows the count with this scope next to it (VALUE_COUNT_SCOPE), so a low number, 0 included, is never read as
+ * "no such issue".
+ */
+export const VALUE_COUNT_APPROXIMATE_NOTE =
+  'Approximate count from the Jira search index of the issues the app can browse; issues in projects or under security levels the app cannot browse are not counted.';
+
+/** The short scope the page shows next to a count (Field page: Issues with a value, Issues without a value right now). */
+export const VALUE_COUNT_SCOPE = 'approximate; only issues the app can browse';
 
 /** The last sentence of a field.valueCount note that a second ask may answer: the page shows Try again next to it. */
 export const VALUE_COUNT_RETRY = 'Try again in a moment.';

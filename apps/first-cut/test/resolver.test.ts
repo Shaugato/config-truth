@@ -1,15 +1,16 @@
 // The resolver over memoryKvs + SnapshotStore + a fake Jira fetch. Every method answers Answer<T> and never throws.
 import { describe, expect, it } from 'vitest';
-import type { Answer } from '../src/api';
+import type { Answer, FieldSummary } from '../src/api';
 import { METHOD_NAMES } from '../src/api';
 import type { JiraFetch, JiraInit } from '../src/jira/fetch';
 import { FIELD_SCHEMES_REFUSAL } from '../src/impact/field-model';
 import { STAGE_OUTPUTS, emptySnapshot } from '../src/model/types';
 import type { AutomationRef, Snapshot } from '../src/model/types';
-import { VALUE_COUNT_RETRY, jqlCheckErrorsOf, makeRunId, siteBaseUrl, unsupportedJqlNote, valueCountNoteAsksRetry, valueCountStatusNote, workTypesByScheme } from '../src/resolver-deps';
+import { VALUE_COUNT_APPROXIMATE_NOTE, VALUE_COUNT_RETRY, configHidesFieldRefusal, configLacksFieldRefusal, contextsReadIn, emptyValuesJql, withWorkTypesByScheme, jqlCheckErrorsOf, makeRunId, narrowContextRefusal, siteBaseUrl, unsupportedJqlNote, valueCountNoteAsksRetry, valueCountStatusNote, workTypesByScheme } from '../src/resolver-deps';
 import { notCovered } from '../src/impact/text';
+import { fieldOptions, fieldSummaries } from '../src/impact/engine';
 import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, schemeLacksFieldRefusal } from '../src/resolver';
-import { ADMIN_CHECK_FAILED, ADMIN_CHECK_TTL_MS, FORBIDDEN, jiraAdminCheck, screenLacksFieldRefusal } from '../src/resolver';
+import { ADMIN_CHECK_FAILED, FORBIDDEN, jiraAdminCheck, screenLacksFieldRefusal } from '../src/resolver';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -20,9 +21,12 @@ import {
 import { createFixtureTransport } from '../ui/src/transport-fixture';
 import { planImportBatches } from '../ui/src/import-batches';
 import type { FieldOptionsAnswer, ResolverDeps } from '../src/resolver';
+import { AUTOMATION_META_KEY, automationSummaryOf } from '../src/resolver';
+import { coverageOf } from '../src/resolver-deps';
+import type { KvsLike } from '../src/store/kvs';
 import { FIXTURE_VALUE_COUNTS, FX_FIELD, FX_SCHEME, fixtureJqlCheckErrors, fixtureSnapshot } from '../ui/src/fixture-snapshot';
 import { memoryKvs } from '../src/store/kvs';
-import { F, quillbrookSnapshot } from './fixtures/snapshot';
+import { CONFIG, F, P, quillbrookSnapshot } from './fixtures/snapshot';
 import { SnapshotStore } from '../src/store/snapshot-store';
 import type { ArrayKey } from '../src/store/snapshot-store';
 
@@ -1156,20 +1160,20 @@ describe('every resolver method is for Jira admins only', () => {
     expect(await invoke(defs, 'fields.list', {}, '712020:nobody')).toEqual({ ok: false, error: { code: FORBIDDEN, message: ERROR_MESSAGES[FORBIDDEN] } });
   });
 
-  it('a Jira admin gets the answers; the check goes through the Jira seam as POST /rest/api/3/permissions/check and is reused for calls made together', async () => {
+  it('a Jira admin gets the answers; the check goes through the Jira seam as POST /rest/api/3/permissions/check, once for every call', async () => {
     const pf = permissionFetch({ '712020:admin': ['ADMINISTER'] });
     const h = harness({ fetch: pf.fetch });
     await storeSnapshot(h.store, fixtureSnapshot());
     const defs = buildResolverDefinitions(h.deps);
     const [list, info, cov] = await Promise.all([invoke(defs, 'fields.list', {}, '712020:admin'), invoke(defs, 'site.info', {}, '712020:admin'), invoke(defs, 'snapshot.coverage', {}, '712020:admin')]);
     expect(list.ok && info.ok && cov.ok).toBe(true);
-    expect(pf.calls.filter((c) => c.path === '/rest/api/3/permissions/check')).toHaveLength(1);
+    // each call is its own invocation: no answer is kept between them
+    expect(pf.calls.filter((c) => c.path === '/rest/api/3/permissions/check')).toHaveLength(3);
     expect(expectOk(await invoke(defs, 'automation.clear', {}, '712020:admin'))).toEqual({ cleared: true });
     expect(await h.store.getAutomation()).toBeNull();
   });
 
-  it('a refusal is not kept, a grant is kept only ADMIN_CHECK_TTL_MS and only for the same site; a failed check says so (ADMIN_CHECK_FAILED)', async () => {
-    let now = NOW.getTime();
+  it('no admin answer is kept between calls: a refusal, a grant and a grant taken away each count from the next call; a failed check says so (ADMIN_CHECK_FAILED)', async () => {
     const answers: (boolean | Error)[] = [];
     const asked: string[] = [];
     const check = async (accountId: string) => {
@@ -1179,20 +1183,20 @@ describe('every resolver method is for Jira admins only', () => {
       return a ?? false;
     };
     const h = harness();
-    const defs = buildResolverDefinitions({ ...h.deps, now: () => new Date(now), isJiraAdmin: check });
-    answers.push(false, true);
+    const defs = buildResolverDefinitions({ ...h.deps, isJiraAdmin: check });
+    answers.push(false, true, true);
     expect(await invoke(defs, 'crawl.status', {}, 'u1')).toMatchObject({ ok: false, error: { code: FORBIDDEN } });
     // made admin a moment later: the next call asks again and passes
     expect((await invoke(defs, 'crawl.status', {}, 'u1')).ok).toBe(true);
     expect((await invoke(defs, 'crawl.status', {}, 'u1')).ok).toBe(true);
-    expect(asked).toEqual(['u1', 'u1']);
+    expect(asked).toEqual(['u1', 'u1', 'u1']);
+    // the admin right taken away: the very next call is refused, never passed on an earlier grant
+    answers.push(false);
+    expect(await invoke(defs, 'crawl.status', {}, 'u1')).toMatchObject({ ok: false, error: { code: FORBIDDEN } });
     // another site asks for itself
     answers.push(false);
     expect(await invoke(defs, 'crawl.status', {}, 'u1', 'ari:cloud:jira::site/bbbb')).toMatchObject({ ok: false, error: { code: FORBIDDEN } });
-    // the grant runs out
-    now += ADMIN_CHECK_TTL_MS;
-    answers.push(false);
-    expect(await invoke(defs, 'crawl.status', {}, 'u1')).toMatchObject({ ok: false, error: { code: FORBIDDEN } });
+    expect(asked).toHaveLength(5);
     // Jira does not answer the check: not a refusal of the user, and not a pass
     const pf = permissionFetch({ u2: 429 });
     const failing = buildResolverDefinitions(harness({ fetch: pf.fetch }).deps);
@@ -1267,7 +1271,7 @@ describe('field.valueCount shows no count for JQL Jira cannot use on the field',
     }
     // a clean check still counts, 0 included
     const zero = expectOk(await harness({ fetch: countingJira(count).fetch }).methods['field.valueCount']({ fieldId: 'customfield_10117' }));
-    expect(zero).toMatchObject({ count: 0, note: 'Approximate count from the Jira search index, not an exact scan.' });
+    expect(zero).toMatchObject({ count: 0, note: VALUE_COUNT_APPROXIMATE_NOTE });
   });
 
   it('jqlCheckErrorsOf reads the parse answer; unsupportedJqlNote prefers the operator error', () => {
@@ -1543,5 +1547,539 @@ describe('field.options lists the live projects\' keys', () => {
     const r = expectOk(await h.methods['field.impact']({ fieldId: FX_FIELD.targetReleaseDate, change: { kind: 'delete' } })) as { groups: { items: { projectKeys: string[] }[] }[] };
     const every = r.groups.flatMap((g) => g.items).filter((it) => (a.liveProjectKeys ?? []).every((k) => it.projectKeys.includes(k)));
     expect(every.length).toBeGreaterThan(0);
+  });
+});
+
+// ---------- hide and narrowContext checked against the snapshot ----------
+
+describe('field-configuration sites: hide and narrowContext that change nothing, or name projects the field does not reach, are refused', () => {
+  async function fieldConfigHarness(edit?: (s: Snapshot) => void) {
+    const h = harness();
+    const snap = quillbrookSnapshot();
+    edit?.(snap);
+    await storeSnapshot(h.store, snap);
+    const impact = (fieldId: string, change: unknown) => h.methods['field.impact']({ fieldId, change });
+    return { h, snap, impact };
+  }
+
+  it('hide in a field configuration that already hides the field is BAD_REQUEST with a plain sentence; another configuration is judged (Due by)', async () => {
+    const { impact } = await fieldConfigHarness();
+    const err = expectError(await impact(F.dueBy, { kind: 'hide', configId: CONFIG.itsIncident }), 'BAD_REQUEST');
+    expect(err.message).toBe(configHidesFieldRefusal('ITS incident fields'));
+    expect(err.message).toBe('Field configuration "ITS incident fields" already hides the field, so nothing changes.');
+    // Severity has a global context, so the configuration APPS uses is one where hiding it changes something
+    expect(expectOk(await impact(F.severity, { kind: 'hide', configId: CONFIG.defaultConfig })).change).toEqual({ kind: 'hide', configId: CONFIG.defaultConfig });
+    // a configuration that requires the field (not hides it) is judged as before
+    expect(expectOk(await impact(F.severity, { kind: 'hide', configId: CONFIG.itsIncident })).change).toEqual({ kind: 'hide', configId: CONFIG.itsIncident });
+  });
+
+  it('narrowContext keeping every project a non-global context reaches is BAD_REQUEST; keeping fewer, or none, is judged; a global context kept everywhere is judged', async () => {
+    const { impact } = await fieldConfigHarness();
+    // Customer impact: one context for ITS and APPS
+    const all = expectError(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, P.APPS] }), 'BAD_REQUEST');
+    expect(all.message).toBe('"Customer impact" is available only in ITS and APPS today, so keeping every one of them changes nothing.');
+    expect(expectOk(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS] })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.ITS] });
+    expect(expectOk(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [] })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [] });
+    // Due by: one context for ITS only
+    expect(expectError(await impact(F.dueBy, { kind: 'narrowContext', keepProjectIds: [P.ITS] }), 'BAD_REQUEST').message).toBe('"Due by" is available only in ITS today, so keeping that project changes nothing.');
+    // Severity has a global context: keeping every project makes it a context for those projects only, a change
+    const every = [P.ITS, P.APPS, P.PAPI, P.PDASH];
+    expect(expectOk(await impact(F.severity, { kind: 'narrowContext', keepProjectIds: every })).change).toEqual({ kind: 'narrowContext', keepProjectIds: every });
+  });
+
+  it('narrowContext naming a project the snapshot does not hold, or one the field does not reach, is BAD_REQUEST; a project named twice is kept once', async () => {
+    const { impact } = await fieldConfigHarness();
+    expect(expectError(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: ['99999'] }), 'BAD_REQUEST').message).toBe(
+      'Project 99999 is not in the snapshot. Pick from the projects listed for the field, or run a new crawl.',
+    );
+    expect(expectError(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, '99998', '99999'] }), 'BAD_REQUEST').message).toBe(
+      'Projects 99998 and 99999 are not in the snapshot. Pick from the projects listed for the field, or run a new crawl.',
+    );
+    expect(expectError(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.PAPI, P.PDASH] }), 'BAD_REQUEST').message).toBe(
+      '"Customer impact" does not reach projects PAPI and PDASH today, so keeping them is not a narrowing. Pick from the projects listed for the field.',
+    );
+    expect(expectError(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, P.PAPI] }), 'BAD_REQUEST').message).toBe(
+      '"Customer impact" does not reach project PAPI today, so keeping it is not a narrowing. Pick from the projects listed for the field.',
+    );
+    const twice = expectOk(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, P.ITS] }));
+    expect(twice.change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.ITS] });
+    expect(twice.headline).not.toMatch(/ITS, ITS/);
+    expect(parseChange({ kind: 'narrowContext', keepProjectIds: ['1', '1', '2'] })).toEqual({ kind: 'narrowContext', keepProjectIds: ['1', '2'] });
+  });
+
+  it('a field no context of which reaches a live project has nothing to restrict (BAD_REQUEST); one whose contexts list only projects the snapshot lacks loses the field there when none is kept', async () => {
+    const { impact } = await fieldConfigHarness((s) => {
+      for (const c of s.contexts) if (c.fieldId === F.dueBy) c.projectIds = [];
+    });
+    expect(expectError(await impact(F.dueBy, { kind: 'narrowContext', keepProjectIds: [] }), 'BAD_REQUEST').message).toBe(
+      'No context of "Due by" reaches a project in the snapshot, so there is nothing to restrict.',
+    );
+    // an id the project list lacks (archived, deleted, or not browsable by the app): keeping none removes the field there
+    const unseen = await fieldConfigHarness((s) => {
+      for (const c of s.contexts) if (c.fieldId === F.dueBy) c.projectIds = ['424242'];
+    });
+    const report = expectOk(await unseen.impact(F.dueBy, { kind: 'narrowContext', keepProjectIds: [] }));
+    expect(report.change).toEqual({ kind: 'narrowContext', keepProjectIds: [] });
+    expect(report.groups.flatMap((g) => g.items).some((i) => i.projectKeys.includes('424242'))).toBe(true);
+  });
+
+  it('when the snapshot does not hold every context of the field, only unknown project ids are refused: the reach is not judged', async () => {
+    const { impact } = await fieldConfigHarness((s) => {
+      s.stages.contexts.warnings = [`contexts: 500 on /rest/api/3/field/${F.customerImpact}/context of ${F.customerImpact}; its contexts were not read`];
+    });
+    expect(expectOk(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.PAPI] })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.PAPI] });
+    expect(expectOk(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, P.APPS] })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.ITS, P.APPS] });
+    expectError(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: ['99999'] }), 'BAD_REQUEST');
+    const failed = await fieldConfigHarness((s) => {
+      s.stages.contexts.status = 'failed';
+    });
+    expect(expectOk(await failed.impact(F.dueBy, { kind: 'narrowContext', keepProjectIds: [P.ITS] })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.ITS] });
+  });
+
+  it('the fixture transport applies the same refusals (it runs checkChangeAgainst)', async () => {
+    const tr = createFixtureTransport();
+    tr.backend.snapshot = quillbrookSnapshot();
+    tr.backend.latest = { runId: tr.backend.snapshot.runId, asOf: tr.backend.snapshot.asOf };
+    const hide = await tr.invoke('field.impact', { fieldId: F.dueBy, change: { kind: 'hide', configId: CONFIG.itsIncident } });
+    expect(hide.ok ? null : hide.error).toEqual({ code: 'BAD_REQUEST', message: configHidesFieldRefusal('ITS incident fields') });
+    const narrow = await tr.invoke('field.impact', { fieldId: F.customerImpact, change: { kind: 'narrowContext', keepProjectIds: ['99999'] } });
+    expect(narrow.ok ? null : narrow.error.code).toBe('BAD_REQUEST');
+  });
+
+  it('field.options says whether a context of the field is global (Severity yes, Customer impact no), so the page knows when keeping every project is no change', async () => {
+    const { h } = await fieldConfigHarness();
+    expect((expectOk(await h.methods['field.options']({ fieldId: F.severity })) as FieldOptionsAnswer).hasGlobalContext).toBe(true);
+    expect((expectOk(await h.methods['field.options']({ fieldId: F.customerImpact })) as FieldOptionsAnswer).hasGlobalContext).toBe(false);
+    expect(narrowContextRefusal({ stages: quillbrookSnapshot().stages }, ['1'], undefined)).toBeNull();
+  });
+
+  it('field.options says whether the snapshot holds every context of the field (contextsKnown), and hasGlobalContext is false only then, the test narrowContextRefusal uses', async () => {
+    const opts = async (edit: ((s: Snapshot) => void) | undefined, fieldId: string) => {
+      const { h } = await fieldConfigHarness(edit);
+      return expectOk(await h.methods['field.options']({ fieldId })) as FieldOptionsAnswer;
+    };
+    const whole = await opts(undefined, F.customerImpact);
+    expect([whole.contextsKnown, whole.hasGlobalContext]).toEqual([true, false]);
+    // Severity's global context not read: the context list warned for the field; the ITS context it holds is not the reach
+    const sevUnread = (s: Snapshot) => {
+      s.contexts = s.contexts.filter((c) => !(c.fieldId === F.severity && c.isGlobalContext));
+      s.stages.contexts.warnings = [`contexts: 500 on the context list of ${F.severity}; its contexts could not be read`];
+    };
+    const sev = await opts(sevUnread, F.severity);
+    expect([sev.contextsKnown, sev.hasGlobalContext]).toEqual([false, null]);
+    expect(sev.projects.map((p) => p.id)).toEqual([P.ITS]);
+    // the resolver judges the same keep list the page now sends
+    const { h } = await fieldConfigHarness(sevUnread);
+    expect(expectOk(await h.methods['field.impact']({ fieldId: F.severity, change: { kind: 'narrowContext', keepProjectIds: [P.ITS] } })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.ITS] });
+    // another field of the same snapshot is unaffected by that warning
+    expect((await opts(sevUnread, F.customerImpact)).contextsKnown).toBe(true);
+    // a global context the snapshot holds is global whatever else could not be read
+    const partlyGlobal = await opts((s) => {
+      s.stages.contexts.warnings = [`contexts: 500 on the context list of ${F.severity}; its contexts could not be read`];
+    }, F.severity);
+    expect([partlyGlobal.contextsKnown, partlyGlobal.hasGlobalContext]).toEqual([false, true]);
+    // the stage failed: no field's contexts are known
+    const failed = await opts((s) => {
+      s.contexts = [];
+      s.stages.contexts.status = 'failed';
+    }, F.dueBy);
+    expect([failed.contextsKnown, failed.hasGlobalContext, failed.projects]).toEqual([false, null, []]);
+  });
+});
+
+// ---------- the snapshot kept in memory between calls ----------
+
+describe('nothing a call reads outlives its invocation; snapshot.coverage reads the run status, not the whole snapshot', () => {
+  /** A memory KVS that counts gets and Forge read units (10 KB of a value, rounded up; at least one per get). */
+  function meteredKvs() {
+    const inner = memoryKvs();
+    const meter = { gets: 0, units: 0 };
+    const kvs: KvsLike & { map: Map<string, string> } = {
+      ...inner,
+      async get<T>(key: string) {
+        meter.gets++;
+        const raw = inner.map.get(key);
+        meter.units += Math.max(1, Math.ceil(Buffer.byteLength(raw ?? '', 'utf8') / 10240));
+        return inner.get<T>(key);
+      },
+    };
+    return { kvs, meter };
+  }
+  const invoke = (defs: ReturnType<typeof buildResolverDefinitions>, functionKey: string, payload: unknown, installContext = 'ari:cloud:jira::site/aaaa') =>
+    defs({ call: { functionKey, payload: payload as never }, context: {} as never }, { installContext, principal: { accountId: '712020:admin' } }) as Promise<Answer<unknown>>;
+
+  function meteredHarness() {
+    const { kvs, meter } = meteredKvs();
+    const store = new SnapshotStore(kvs);
+    const deps: ResolverDeps = {
+      store,
+      fetch: fakeFetch().fetch,
+      enqueueCrawl: async () => {},
+      appInfo: () => ({ appVersion: '1.2.3', environment: 'DEVELOPMENT' }),
+      now: () => NOW,
+      baseUrl: async () => null,
+      isJiraAdmin: async () => true,
+      automationSummary: automationSummaryOf(kvs),
+    };
+    return { kvs, meter, store, deps, defs: buildResolverDefinitions(deps) };
+  }
+  /** As the consumer publishes a run: its arrays, its own status (ct:snap:<runId>:status), then ct:snap:latest. */
+  async function publish(store: SnapshotStore, snap: Snapshot) {
+    await storeSnapshot(store, snap);
+    await store.setRunStatus({ ...pendingStatus(snap.runId, snap.asOf), state: 'done', finishedAt: snap.asOf, stages: snap.stages });
+  }
+  const wholeCoverage = async (store: SnapshotStore) => {
+    const snap = await store.readSnapshot();
+    if (!snap) throw new Error('no snapshot');
+    return coverageOf(snap);
+  };
+
+  it('two sites served by one set of definitions: a call for site A after a call for site B reads A\'s storage again, and A\'s deleted snapshot is never answered', async () => {
+    const sites = { a: meteredKvs(), b: meteredKvs() };
+    let site: 'a' | 'b' = 'a';
+    const routed: KvsLike = {
+      get: (k) => sites[site].kvs.get(k),
+      set: (k, v) => sites[site].kvs.set(k, v),
+      delete: (k) => sites[site].kvs.delete(k),
+      listKeys: (p) => sites[site].kvs.listKeys(p),
+    };
+    const store = new SnapshotStore(routed);
+    const defs = buildResolverDefinitions({
+      store, fetch: fakeFetch().fetch, enqueueCrawl: async () => {}, appInfo: () => ({ appVersion: null, environment: null }), now: () => NOW, baseUrl: async () => null,
+      isJiraAdmin: async () => true, automationSummary: automationSummaryOf(routed),
+    });
+    const a = fixtureSnapshot();
+    a.fields = a.fields.map((f) => ({ ...f, name: `SECRET-A ${f.name}` }));
+    const b = { ...quillbrookSnapshot(), runId: a.runId };
+    site = 'a';
+    await publish(store, a);
+    site = 'b';
+    await publish(store, b);
+    const names = async (s: 'a' | 'b') => {
+      site = s;
+      sites[s].meter.gets = 0;
+      const v = expectOk(await invoke(defs, 'fields.list', {}, `ari:cloud:jira::site/${s}`)) as { fields: FieldSummary[] };
+      return v.fields.map((f) => f.field.name);
+    };
+    expect((await names('a')).every((n) => n.startsWith('SECRET-A'))).toBe(true);
+    expect((await names('b')).some((n) => n.startsWith('SECRET-A'))).toBe(false);
+    // the second call for A reads A's storage whole again: nothing of the first call was kept
+    expect((await names('a')).every((n) => n.startsWith('SECRET-A'))).toBe(true);
+    expect(sites.a.meter.gets).toBeGreaterThan(20);
+    // A's snapshot removed from A's storage: the next call says so, it never answers from memory
+    site = 'a';
+    await sites.a.kvs.delete('ct:snap:latest');
+    for (const name of ['fields.list', 'snapshot.coverage', 'field.options'] as const) {
+      expectError(await invoke(defs, name, { fieldId: FX_FIELD.severity }, 'ari:cloud:jira::site/a'), 'NO_SNAPSHOT');
+    }
+  });
+
+  it('snapshot.coverage answers exactly as a whole read does from four small KVS reads: with an import, after a clear, and on a newer run', async () => {
+    const c = meteredHarness();
+    const snap = fixtureSnapshot();
+    await publish(c.store, snap);
+    expect(snap.automation).not.toBeNull();
+    /** the answer, and the KVS gets and read units the call alone took */
+    const coverage = async () => {
+      c.meter.gets = 0;
+      c.meter.units = 0;
+      const value = expectOk(await invoke(c.defs, 'snapshot.coverage', {}));
+      return { value, gets: c.meter.gets, units: c.meter.units };
+    };
+    const first = await coverage();
+    expect(first.value).toEqual(await wholeCoverage(c.store));
+    expect(first.gets).toBe(4);
+    expect(first.units).toBe(4);
+    await c.store.setAutomation(null);
+    const cleared = await coverage();
+    expect(cleared.value).toEqual(await wholeCoverage(c.store));
+    expect((cleared.value as { automation: unknown }).automation).toBeNull();
+    expect(cleared.gets).toBe(4);
+    const next = { ...fieldConfigurationsSnapshot(), runId: 'run-2', asOf: '2026-12-21T01:00:00.000Z' };
+    next.stages = { ...next.stages, contexts: { ...next.stages.contexts, warnings: ['contexts: 403 on the context list of customfield_10116; its contexts could not be read'] } };
+    await publish(c.store, next);
+    const newer = await coverage();
+    expect(newer.value).toEqual(await wholeCoverage(c.store));
+    expect((newer.value as { asOf: string; runId: string }).asOf).toBe('2026-12-21T01:00:00.000Z');
+    expect((newer.value as { runId: string }).runId).toBe('run-2');
+    expect(newer.gets).toBe(4);
+  });
+
+  it('a crawl that finishes while snapshot.coverage reads is answered from the new run, never a mix of the two', async () => {
+    const c = meteredHarness();
+    const old = fixtureSnapshot();
+    const next = { ...fieldConfigurationsSnapshot(), runId: 'run-2', asOf: '2026-12-21T02:00:00.000Z' };
+    await publish(c.store, next);
+    await publish(c.store, old);
+    // the new run becomes latest just after the old run's status is read
+    const get = c.kvs.get.bind(c.kvs);
+    let flipped = false;
+    c.kvs.get = async <T,>(key: string) => {
+      const v = await get<T>(key);
+      if (!flipped && key === `ct:snap:${old.runId}:status`) {
+        flipped = true;
+        await c.store.setLatest(next.runId, next.asOf);
+      }
+      return v;
+    };
+    const got = expectOk(await invoke(c.defs, 'snapshot.coverage', {})) as { runId: string; stages: { stage: string; status: string }[] };
+    expect(flipped).toBe(true);
+    expect(got.runId).toBe('run-2');
+    expect(got).toEqual(await wholeCoverage(c.store));
+  });
+
+  it('snapshot.coverage reads the whole snapshot when the run has no status of its own or the import meta lacks its summary, and without the dep', async () => {
+    const c = meteredHarness();
+    const snap = fixtureSnapshot();
+    // stored as before ct:snap:<runId>:status existed: the stages come from ct:crawl:current
+    await storeSnapshot(c.store, snap);
+    c.meter.gets = 0;
+    expect(expectOk(await invoke(c.defs, 'snapshot.coverage', {}))).toEqual(await wholeCoverage(c.store));
+    expect(c.meter.gets).toBeGreaterThan(20);
+    await c.store.setRunStatus({ ...pendingStatus(snap.runId, snap.asOf), state: 'done', finishedAt: snap.asOf, stages: snap.stages });
+    const meta = (await c.kvs.get<Record<string, unknown>>(AUTOMATION_META_KEY)) ?? {};
+    await c.kvs.set(AUTOMATION_META_KEY, { ...meta, ruleCount: 'three' });
+    expect(await automationSummaryOf(c.kvs)()).toBeUndefined();
+    c.meter.gets = 0;
+    expectOk(await invoke(c.defs, 'snapshot.coverage', {}));
+    expect(c.meter.gets).toBeGreaterThan(20);
+    await c.kvs.set(AUTOMATION_META_KEY, meta);
+    const plain = buildResolverMethods({ ...c.deps, automationSummary: undefined });
+    c.meter.gets = 0;
+    expect(expectOk(await plain['snapshot.coverage']({}))).toEqual(await wholeCoverage(c.store));
+    expect(c.meter.gets).toBeGreaterThan(20);
+    await c.kvs.delete('ct:snap:latest');
+    expectError(await invoke(c.defs, 'snapshot.coverage', {}), 'NO_SNAPSHOT');
+  });
+
+  it('automationSummaryOf reads importedAt and ruleCount from the store\'s import meta (AUTOMATION_META_KEY), null when none is stored', async () => {
+    const kvs = memoryKvs();
+    const store = new SnapshotStore(kvs);
+    const auto = fixtureSnapshot().automation;
+    if (!auto) throw new Error('the fixture has no automation import');
+    const summary = automationSummaryOf(kvs);
+    expect(await summary()).toBeNull();
+    await store.setAutomation(auto);
+    expect(await summary()).toEqual({ importedAt: auto.importedAt, ruleCount: auto.ruleCount });
+    await store.setAutomation(null);
+    expect(await summary()).toBeNull();
+    expect(await kvs.get(AUTOMATION_META_KEY)).toBeUndefined();
+  });
+
+  it('src/index.ts and src/resolver.ts keep no site data at module level: no snapshot cache, no admin answer map', () => {
+    const index = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8');
+    const resolver = readFileSync(fileURLToPath(new URL('../src/resolver.ts', import.meta.url)), 'utf8');
+    expect(index).toMatch(/automationSummary: automationSummaryOf\(forgeKvs\(\)\)/);
+    for (const src of [index, resolver]) {
+      expect(src).not.toMatch(/snapshotCache|makeSnapshotCache|ADMIN_CHECK_TTL_MS/);
+      expect(src).not.toMatch(/new (Weak)?Map\(|new (Weak)?Set\(/);
+    }
+  });
+});
+
+// ---------- Hide in a field configuration no project with the field uses; contexts that list projects the snapshot lacks ----------
+
+describe('field-configuration sites: Hide where no project has the field, and contexts that list projects the app cannot see', () => {
+  async function fieldConfigSite(edit?: (s: Snapshot) => void) {
+    const h = harness();
+    const snap = quillbrookSnapshot();
+    edit?.(snap);
+    await storeSnapshot(h.store, snap);
+    const impact = (fieldId: string, change: unknown) => h.methods['field.impact']({ fieldId, change });
+    const options = async (fieldId: string) => expectOk(await h.methods['field.options']({ fieldId })) as FieldOptionsAnswer;
+    return { impact, options };
+  }
+
+  it('Affected service (context: ITS only): field.options marks Default Field Configuration (APPS) unreached, and Hide there is BAD_REQUEST; ITS incident fields is judged', async () => {
+    const { impact, options } = await fieldConfigSite();
+    const o = await options(F.affectedService);
+    expect(o.unreachedConfigIds).toEqual([CONFIG.defaultConfig]);
+    const err = expectError(await impact(F.affectedService, { kind: 'hide', configId: CONFIG.defaultConfig }), 'BAD_REQUEST');
+    expect(err.message).toBe(configLacksFieldRefusal('Default Field Configuration', 'Affected service'));
+    expect(err.message).toBe('No project that uses field configuration "Default Field Configuration" has "Affected service" (its contexts do not reach them), so hiding it there changes nothing.');
+    expect(expectOk(await impact(F.affectedService, { kind: 'hide', configId: CONFIG.itsIncident })).change).toEqual({ kind: 'hide', configId: CONFIG.itsIncident });
+    // Due by: the configuration ITS uses hides it already, and APPS's is not reached: no Hide is left
+    expect((await options(F.dueBy)).unreachedConfigIds).toEqual([CONFIG.defaultConfig]);
+    expectError(await impact(F.dueBy, { kind: 'hide', configId: CONFIG.defaultConfig }), 'BAD_REQUEST');
+    // a global context reaches every configuration's projects
+    expect((await options(F.severity)).unreachedConfigIds).toEqual([]);
+  });
+
+  it('when the field\'s contexts were not all read, no configuration is called unreached and Hide is judged', async () => {
+    const { impact, options } = await fieldConfigSite((s) => {
+      s.stages.contexts.warnings = [`contexts: 500 on /rest/api/3/field/${F.affectedService}/context of ${F.affectedService}; its contexts were not read`];
+    });
+    expect((await options(F.affectedService)).unreachedConfigIds).toBeNull();
+    expect(expectOk(await impact(F.affectedService, { kind: 'hide', configId: CONFIG.defaultConfig })).change).toEqual({ kind: 'hide', configId: CONFIG.defaultConfig });
+  });
+
+  it('a context that also lists a project the snapshot lacks: field.options names it, and keeping every listed project is judged, with that project losing the field', async () => {
+    const { impact, options } = await fieldConfigSite((s) => {
+      for (const c of s.contexts) if (c.fieldId === F.customerImpact) c.projectIds = [...c.projectIds, '10099'];
+    });
+    const o = await options(F.customerImpact);
+    expect(o.unlistedContextProjectIds).toEqual(['10099']);
+    expect(o.projects.map((p) => p.key).sort()).toEqual(['APPS', 'ITS']);
+    const report = expectOk(await impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, P.APPS] }));
+    const lost = report.groups.flatMap((g) => g.items).filter((i) => i.projectKeys.includes('10099'));
+    expect(lost.length).toBeGreaterThan(0);
+    expect(lost.some((i) => i.effect === 'BREAKS')).toBe(true);
+    // without the extra id the same change keeps every project and is refused, as before
+    const plain = await fieldConfigSite();
+    expect((await plain.options(F.customerImpact)).unlistedContextProjectIds).toEqual([]);
+    expectError(await plain.impact(F.customerImpact, { kind: 'narrowContext', keepProjectIds: [P.ITS, P.APPS] }), 'BAD_REQUEST');
+    // a global context covers every project: nothing is unlisted
+    expect((await plain.options(F.severity)).unlistedContextProjectIds).toEqual([]);
+  });
+
+  it('contextsReadIn is the test field.options contextsKnown uses: a failed stage, or a warning naming the field, means not read', () => {
+    const meta = (status: 'done' | 'failed', warnings: string[]) => ({ status, warnings });
+    expect(contextsReadIn(meta('done', []), F.affectedService)).toBe(true);
+    expect(contextsReadIn(meta('failed', []), F.affectedService)).toBe(false);
+    expect(contextsReadIn(undefined, F.affectedService)).toBe(false);
+    expect(contextsReadIn(meta('done', [`contexts: 403 on the context list of ${F.affectedService}; its contexts could not be read`]), F.affectedService)).toBe(false);
+    expect(contextsReadIn(meta('done', [`contexts: 403 on the context list of ${F.affectedService}; its contexts could not be read`]), F.severity)).toBe(true);
+  });
+});
+
+// ---------- field.valueCount says what the count covers ----------
+
+describe('field.valueCount: the note says the count covers only the issues the app can browse', () => {
+  it('a count, 0 included, carries VALUE_COUNT_APPROXIMATE_NOTE, which names projects and security levels the app cannot browse', async () => {
+    const zero = expectOk(await harness({ fetch: countingJira({ status: 200, body: { count: 0 } }).fetch }).methods['field.valueCount']({ fieldId: 'customfield_10117' }));
+    expect(zero).toMatchObject({ count: 0, approximate: true, note: VALUE_COUNT_APPROXIMATE_NOTE });
+    expect(VALUE_COUNT_APPROXIMATE_NOTE).toBe(
+      'Approximate count from the Jira search index of the issues the app can browse; issues in projects or under security levels the app cannot browse are not counted.',
+    );
+    const fx = await createFixtureTransport().invoke('field.valueCount', { fieldId: FX_FIELD.severity });
+    expect(fx.ok && fx.value.note).toContain('issues the app can browse');
+  });
+});
+
+// ---------- fields.list, field.options and the "Make required" count read only the arrays they use ----------
+
+describe('KVS reads: fields.list, field.options and the Make-required count read only their arrays, with the whole-snapshot answer', () => {
+  function recordingHarness(fetch: JiraFetch = fakeFetch().fetch) {
+    const inner = memoryKvs();
+    const read: string[] = [];
+    const meter = { units: 0 };
+    const kvs: KvsLike = {
+      ...inner,
+      async get<T>(key: string) {
+        read.push(key);
+        meter.units += Math.max(1, Math.ceil(Buffer.byteLength(inner.map.get(key) ?? '', 'utf8') / 10240));
+        return inner.get<T>(key);
+      },
+    };
+    const store = new SnapshotStore(kvs);
+    const deps: ResolverDeps = {
+      store, fetch, enqueueCrawl: async () => {}, appInfo: () => ({ appVersion: null, environment: null }), now: () => NOW, baseUrl: async () => null,
+      isJiraAdmin: async () => true, automationSummary: automationSummaryOf(kvs),
+    };
+    return { inner, store, read, meter, methods: buildResolverMethods(deps) };
+  }
+  /** As the consumer publishes a run: its arrays, its own status, then ct:snap:latest. */
+  async function publish(store: SnapshotStore, snap: Snapshot) {
+    await storeSnapshot(store, snap);
+    await store.setRunStatus({ ...pendingStatus(snap.runId, snap.asOf), state: 'done', finishedAt: snap.asOf, stages: snap.stages });
+  }
+  const liveSnapshot = (): Snapshot => JSON.parse(readFileSync(fileURLToPath(new URL('../scripts/out/live/snapshot.json', import.meta.url)), 'utf8')) as Snapshot;
+  const fixtures: [string, () => Snapshot][] = [['quillbrook (field configurations)', quillbrookSnapshot], ['fixture (field schemes)', fixtureSnapshot], ['the test site live snapshot', liveSnapshot]];
+  /** The arrays a call read, from the chunk and meta keys it got (ct:snap:<runId>:<array>:...). */
+  const arraysRead = (keys: readonly string[], runId: string) =>
+    new Set(keys.filter((k) => k.startsWith(`ct:snap:${runId}:`)).map((k) => k.slice(`ct:snap:${runId}:`.length).split(':')[0]!).filter((k) => k !== 'status'));
+
+  for (const [name, make] of fixtures) {
+    it(`${name}: fields.list and field.options answer exactly as from the whole snapshot`, async () => {
+      const h = recordingHarness();
+      const snap = make();
+      await publish(h.store, snap);
+      const whole = await h.store.readSnapshot();
+      if (!whole) throw new Error('no snapshot');
+      h.read.length = 0;
+      expect(expectOk(await h.methods['fields.list']({}))).toEqual({ asOf: whole.asOf, fields: fieldSummaries(whole) });
+      const listRead = arraysRead(h.read, snap.runId);
+      for (const k of ['filters', 'workflows', 'workflowSchemes', 'screens', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields', 'fieldConfigs', 'fieldConfigSchemes', 'workTypes']) expect(listRead.has(k), k).toBe(false);
+      for (const f of whole.fields) {
+        h.read.length = 0;
+        expect(expectOk(await h.methods['field.options']({ fieldId: f.id })), f.id).toEqual(withWorkTypesByScheme(whole, fieldOptions(whole, f.id), f.id));
+        const optRead = arraysRead(h.read, snap.runId);
+        for (const k of ['filters', 'jqlFieldRefs', 'boards', 'requestTypes', 'workflows', 'workflowRuleRefs', 'systemFields']) expect(optRead.has(k), `${f.id} ${k}`).toBe(false);
+        expect(h.read.some((k) => k.startsWith('ct:auto:')), f.id).toBe(false);
+      }
+    });
+  }
+
+  it('the "Make required" count asks Jira with the same JQL (or refuses with the same answer) as from the whole snapshot, for every field, scheme and single work type', async () => {
+    for (const make of [fixtureSnapshot, liveSnapshot]) {
+      const jira = countingJira({ status: 200, body: { count: 2 } });
+      const h = recordingHarness(jira.fetch);
+      const snap = make();
+      await publish(h.store, snap);
+      const whole = await h.store.readSnapshot();
+      if (!whole) throw new Error('no snapshot');
+      for (const f of whole.fields) {
+        for (const scheme of whole.fieldSchemes) {
+          for (const workTypeIds of [undefined, ...whole.workTypes.slice(0, 3).map((w) => [w.id])]) {
+            const requiredIn = workTypeIds ? { schemeId: scheme.id, workTypeIds } : { schemeId: scheme.id };
+            let expected: { jql: string } | { error: { code: string; message: string } };
+            try {
+              expected = { jql: emptyValuesJql(whole, f.id, requiredIn) };
+            } catch (e) {
+              expected = { error: toAnswerError(e) };
+            }
+            h.read.length = 0;
+            const a = await h.methods['field.valueCount']({ fieldId: f.id, requiredIn } as never);
+            const label = `${f.id} ${JSON.stringify(requiredIn)}`;
+            if ('jql' in expected) expect(expectOk(a).jql, label).toBe(expected.jql);
+            else expect(a.ok ? null : a.error, label).toEqual(expected.error);
+            const read = arraysRead(h.read, snap.runId);
+            for (const k of ['filters', 'jqlFieldRefs', 'boards', 'contexts', 'screenFieldUses', 'workflows', 'workflowRuleRefs']) expect(read.has(k), `${label} ${k}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('fields.list and field.options cost fewer read units than a whole read (field.impact) on the test-site snapshot', async () => {
+    const h = recordingHarness();
+    const snap = liveSnapshot();
+    await publish(h.store, snap);
+    const fieldId = snap.fields[0]!.id;
+    const unitsOf = async (run: () => Promise<unknown>) => {
+      h.meter.units = 0;
+      await run();
+      return h.meter.units;
+    };
+    const list = await unitsOf(() => h.methods['fields.list']({}));
+    const options = await unitsOf(() => h.methods['field.options']({ fieldId }));
+    const impact = await unitsOf(() => h.methods['field.impact']({ fieldId, change: { kind: 'delete' } }));
+    expect(list).toBeLessThan(impact * 0.75);
+    expect(options).toBeLessThan(impact * 0.75);
+  });
+
+  it('a crawl that replaces the snapshot during a part read: the answer is the new run\'s, never a mix', async () => {
+    const h = recordingHarness();
+    const a = quillbrookSnapshot();
+    await publish(h.store, a);
+    const b = { ...quillbrookSnapshot(), runId: '20261221T000000Z-bbbb', asOf: '2026-12-21T00:00:00.000Z' };
+    b.fields = b.fields.map((f) => ({ ...f, name: `${f.name} (new)` }));
+    await publish(h.store, b);
+    // a is latest again; the first read of a's fields array switches latest to b and deletes a's keys
+    await h.store.setLatest(a.runId, a.asOf);
+    let switched = false;
+    const orig = h.store.readArray.bind(h.store);
+    h.store.readArray = (async (runId: string, key: ArrayKey) => {
+      if (!switched && runId === a.runId && key === 'fields') {
+        switched = true;
+        await h.store.setLatest(b.runId, b.asOf);
+        await h.store.deleteRun(a.runId);
+      }
+      return orig(runId, key as never);
+    }) as typeof h.store.readArray;
+    const list = expectOk(await h.methods['fields.list']({}));
+    expect(switched).toBe(true);
+    expect(list.asOf).toBe(b.asOf);
+    expect(list.fields.every((f) => f.field.name.endsWith('(new)'))).toBe(true);
   });
 });

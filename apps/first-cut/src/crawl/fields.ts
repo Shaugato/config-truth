@@ -13,8 +13,10 @@
 //   - a listed field the lookup does not return either is recorded from the list alone, with a warning, since its lock
 //     state and counts are unknown (isLocked false, counts and searcherKey null);
 //   - when the search's total is larger than the fields it confirmed, some were missed: a warning says so.
+// A field's description is stored with every account-id or email shaped part replaced by `(user)` (descriptionOf).
 import { jiraJson, pageOffset, query } from '../jira/fetch';
 import type { FieldRec, SystemFieldRec } from '../model/types';
+import { replaceAccountIdsAndEmails } from './jql-redact';
 import type { StageContext, StageRunner } from './stage';
 import { asArr, asObj, bool, chunks, collectItem, fetchOpts, isCustomFieldId, mergeByKey, num, pageFromCursor, seqCursor, str } from './shared';
 
@@ -46,6 +48,12 @@ function parseFieldListEntry(raw: unknown): FieldListEntry | null {
   return { id, name: str(o['name']) ?? '', custom: bool(o['custom']) || isCustomFieldId(id), clauseNames, schema: asObj(o['schema']) };
 }
 
+/** A field's description as stored: as Jira sends it, with every account-id or email shaped part replaced by `(user)`. */
+export function descriptionOf(raw: unknown): string | null {
+  const text = str(raw);
+  return text === null ? null : replaceAccountIdsAndEmails(text);
+}
+
 export function parseSearchedField(raw: unknown, clauseNames: readonly string[]): FieldRec | null {
   const o = asObj(raw);
   const id = o ? str(o['id']) : null;
@@ -64,7 +72,8 @@ export function parseSearchedField(raw: unknown, clauseNames: readonly string[])
     lastUsedAt: lastUsed ? str(lastUsed['value']) : null,
     screensCount: num(o['screensCount']),
     contextsCount: num(o['contextsCount']),
-    description: str(o['description']),
+    // shown on the Field page; an account id or email in it (an owner contact) becomes "(user)" (no personal data)
+    description: descriptionOf(o['description']),
     clauseNames: [...clauseNames],
   };
 }

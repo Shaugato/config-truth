@@ -42,10 +42,10 @@ const SIX = ['customfield_10114', 'customfield_10115', 'customfield_10116', 'cus
 
 const EXPECTED_SCHEMES: FieldSchemeRec[] = [
   { id: '1', name: 'Default Field Scheme', description: null, isDefault: true, projectIds: ['10037', '10038'], fieldIds: ['customfield_10118', 'customfield_10011', 'customfield_10067'], reportedFieldsCount: 83 },
-  { id: '2', name: 'Jira Service Management Field Configuration Scheme for Space CTSIT', description: 'This Jira Service Management Field Configuration Scheme was generated for Space CTSIT', isDefault: false, projectIds: [], fieldIds: ['customfield_10119'], reportedFieldsCount: 51 },
+  { id: '2', name: 'Jira Service Management Field Configuration Scheme for Space CTSIT', description: null, isDefault: false, projectIds: [], fieldIds: ['customfield_10119'], reportedFieldsCount: 51 },
   { id: '3', name: 'Jira Service Management Field Configuration Scheme for Space CTSLAB', description: null, isDefault: false, projectIds: [], fieldIds: ['customfield_10117'], reportedFieldsCount: 50 },
   { id: '35', name: 'Jira Service Management Field Configuration Scheme for Space ITS', description: null, isDefault: false, projectIds: ['10039'], fieldIds: SIX, reportedFieldsCount: 43 },
-  { id: '36', name: 'Quillbrook Apps field scheme', description: 'Apps project fields; Severity is required here', isDefault: false, projectIds: ['10036'], fieldIds: ['customfield_10114', 'customfield_10115', 'customfield_10116', 'customfield_10118', 'customfield_10119', 'customfield_10117'], reportedFieldsCount: 88 },
+  { id: '36', name: 'Quillbrook Apps field scheme', description: null, isDefault: false, projectIds: ['10036'], fieldIds: ['customfield_10114', 'customfield_10115', 'customfield_10116', 'customfield_10118', 'customfield_10119', 'customfield_10117'], reportedFieldsCount: 88 },
 ];
 
 const EXPECTED_ITEMS: FieldSchemeItem[] = [

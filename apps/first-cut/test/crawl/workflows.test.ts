@@ -102,7 +102,9 @@ describe('workflows stage, the newer workflows API', () => {
     expect(f.warnings).toEqual([]);
     expect(jira.calls.some((c) => c.startsWith(PATH))).toBe(false);
     expect(jira.calls.filter((c) => c.startsWith(V2_PATH))).toHaveLength(2);
-    expect(jira.calls.filter((c) => c.includes('projectUsages'))).toHaveLength(3);
+    // WF1's two pages; 'jira' (WF2) has no rule naming a custom field, so its usages are not read
+    expect(jira.calls.filter((c) => c.includes('projectUsages'))).toHaveLength(2);
+    expect(jira.calls.some((c) => c.startsWith(WF2))).toBe(false);
     expect(jira.calls.filter((c) => c.startsWith('/rest/api/3/workflowscheme?'))).toHaveLength(2);
   });
 

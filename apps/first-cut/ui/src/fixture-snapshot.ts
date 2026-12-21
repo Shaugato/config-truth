@@ -348,7 +348,7 @@ export function fixtureSnapshot(): Snapshot {
   s.workflowRuleRefs = [
     { ...rule, transitionId: '21', transitionName: 'Start work', toStatusName: 'In Progress', ruleKind: 'validator', ruleType: 'system:validate-field-value', ruleSubType: 'fieldRequired', fieldId: F.severity, path: 'parameters.fieldsRequired', hasScreen: true, transitionScreenId: '10062', ignoreContext: true },
     { ...rule, transitionId: '31', transitionName: 'Resolve', toStatusName: 'Done', ruleKind: 'validator', ruleType: 'system:validate-field-value', ruleSubType: 'fieldRequired', fieldId: F.customerImpact, path: 'parameters.fieldsRequired', hasScreen: false, transitionScreenId: null, ignoreContext: true },
-    { ...rule, transitionId: '41', transitionName: 'Reopen', toStatusName: 'To Do', ruleKind: 'postFunction', ruleType: 'system:update-field', ruleSubType: null, fieldId: F.severity, path: 'parameters.field', hasScreen: false, transitionScreenId: null, ignoreContext: null },
+    { ...rule, transitionId: '41', transitionName: 'Reopen', toStatusName: 'To Do', ruleKind: 'postFunction', ruleType: 'system:update-field', ruleSubType: 'clearsField', fieldId: F.severity, path: 'parameters.field', hasScreen: false, transitionScreenId: null, ignoreContext: null },
   ];
 
   const filter = (id: string, name: string, jql: string, sharedProjectIds: string[]) => ({

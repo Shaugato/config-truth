@@ -6,12 +6,12 @@
     "schemeId": "36",
     "required": false
   },
-  "asOf": "2026-12-21T05:53:32.508Z",
+  "asOf": "2026-12-21T10:07:50.427Z",
   "totals": {
     "BREAKS": 0,
     "MAY_CHANGE": 0,
     "COSMETIC": 2,
-    "NONE": 1
+    "NONE": 2
   },
   "groups": [
     {
@@ -32,7 +32,23 @@
           "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=21",
           "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows a screen; workflow scheme \"Quillbrook incident workflow scheme\"",
           "summary": "Start work still requires Severity, its screen stops marking it required",
-          "consequence": "The validator still requires the field on transition \"Start work\": making it optional in the scheme does not remove the validator; its screen \"Quillbrook incident screen\" stops marking the field required (seen in the transitions metadata), but the validator still asks for a value"
+          "consequence": "Transition \"Start work\" in APPS still requires \"Severity\" through its validator; its screen \"Quillbrook incident screen\" stops marking the field required (seen in the transitions metadata)"
+        },
+        {
+          "effect": "NONE",
+          "area": "workflows",
+          "rule": "FS-02",
+          "objectKind": "transition",
+          "objectId": "c99cf0d4-1660-47ef-8f48-4573ce890500/41",
+          "objectName": "Reopen (Quillbrook incident workflow)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Post function \"Update field\" on transition \"Reopen\" (to \"To Do\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
+          "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=41",
+          "evidence": "system:update-field at parameters.field; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"",
+          "summary": "Reopen still clears Severity, which the field scheme no longer requires",
+          "consequence": "Transition \"Reopen\" in APPS has a post function that clears \"Severity\" (it sets the field to empty; the transition was not run): the field scheme no longer requires the field there, so the issues it moves no longer lack a value the scheme requires"
         }
       ]
     },
