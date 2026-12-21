@@ -3,11 +3,10 @@
 // opened as static/admin/index.html?fixture=1 outside Forge and shows the same answers, refusals and messages included. A started crawl advances one stage per
 // crawl.status poll (every 3 s on the Overview in fixture mode: Overview.tsx POLL_TIMING.fixtureMs), so the activity trace can be watched and screenshotted.
 import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
-import { fieldSummaries } from '../../src/impact/engine';
 import type { CrawlStatus, Snapshot, Stage } from '../../src/model/types';
 import { STAGES, emptySnapshot, numericFieldId } from '../../src/model/types';
 import {
-  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, packImpactReport, pageImpactOf, parseChange, parseValueCountPayload,
+  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, crawlStartPayloadOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListAnswerOf, fieldsListOffsetOf, importAutomationPart, packImpactReport, pageImpactOf, parseChange, parseValueCountPayload,
   toAnswerError, uncountableAnswer,
 } from '../../src/resolver-deps';
 import type { FieldOptionsAnswer } from '../../src/resolver-deps';
@@ -105,6 +104,8 @@ export class FixtureBackend {
         this.tick();
         return { current: this.current, live: this.current?.state === 'running', latestRunId: this.latest?.runId ?? null, latestAsOf: this.latest?.asOf ?? null };
       case 'crawl.start': {
+        // checked as the resolver checks it; the fixture's runs never stall, so `fresh` changes nothing here
+        crawlStartPayloadOf(payload);
         if (this.current?.state === 'running') throw new Error('CRAWL_RUNNING');
         return { runId: this.start() };
       }
@@ -113,7 +114,7 @@ export class FixtureBackend {
       case 'fields.list': {
         const offset = fieldsListOffsetOf(payload);
         const snap = this.snapshotOrThrow();
-        return fieldsListPage(snap.asOf, fieldSummaries(snap), idleSchemeUseMaps(snap), offset, this.fieldsListBudget);
+        return fieldsListAnswerOf(snap, offset, this.fieldsListBudget);
       }
       case 'field.impact': {
         const fieldId = fieldIdOf(payload);

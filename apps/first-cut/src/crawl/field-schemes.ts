@@ -19,7 +19,10 @@
 //      held in a non-default way). A 404 on either means the scheme was deleted during the crawl: a warning, and the
 //      scheme is left out of the list (never recorded with empty lists, which would read as a scheme no project uses
 //      and holding nothing). Any other error (400, 403, 5xx) fails the stage, so the field model is 'unknown' and the
-//      resolver refuses field-scheme changes instead of judging them from a scheme it could not read.
+//      resolver refuses field-scheme changes instead of judging them from a scheme it could not read. So does a 404
+//      that cannot mean a deleted scheme: one on the default scheme (Jira does not let anyone delete it; it is read
+//      first), or on every listed scheme. Jira's API documents a 404 there when the feature is switched off
+//      (schemeReadsUnavailableError).
 //   5. Only when some custom field is held by no field scheme that a project uses: GET /rest/api/3/field/search?type=custom
 //      &id=...&projectIds=<one company-managed project> (AVAILABILITY_PATH; at most MAX_AVAILABILITY_CALLS reads),
 //      because Jira makes some product fields available outside field schemes (checkConsistency). The same read, per
@@ -27,12 +30,16 @@
 //      will not remove (Jira- or product-managed, FieldSchemeItem.canRemove false), names the projects where Jira makes
 //      such a field available anyway (availableOutsideSchemes; at most MAX_OUTSIDE_SCHEME_CALLS reads).
 // Ids are normalised to strings (Jira sends numbers in lists, strings by id). Writes `fieldSchemes`,
-// `fieldSchemeItems`, `workTypes`, `projectWorkTypes`. Cursor: the index of the next scheme, with `:gone` appended once
-// any invocation of the run left a scheme out on a 404, and `:unseen=<ids>` naming the schemes read so far that a
+// `fieldSchemeItems`, `workTypes`, `projectWorkTypes`. Cursor: the index of the next scheme, with `:gone=<n>` appended
+// once invocations of the run have left n schemes out on a 404, and `:unseen=<ids>` naming the schemes read so far that a
 // project the app cannot see uses (parseSchemesCursor), so the final invocation still withholds the "in no field
-// scheme" count, and still counts those schemes as in use, however the checkpoints fell. A fresh run writes the work types and, at a checkpoint,
+// scheme" count, and still counts those schemes as in use, however the checkpoints fell. An invocation that left a
+// scheme out on a 404 and read the last scheme checkpoints before the closing check (step 5), which calls Jira: the
+// stored list no longer holds that scheme, so only the cursor's `:gone` keeps the count withheld if Jira's hourly limit
+// stops the check and the stage runs again from its last checkpoint. A fresh run writes the work types and, at a checkpoint,
 // the whole scheme list (schemes not read yet have empty lists; schemes left out on a 404 are gone from it, and the
-// cursor counts in the stored list), so a resume reads neither the scheme list nor the work types again.
+// cursor counts in the stored list), so a resume reads neither the scheme list nor the work types again; nor does a
+// resume whose cursor says a scheme was left out and whose stored list is empty (it fails the stage, as above).
 // Once Jira has listed at least one field scheme (or a resume finds the stored list), the stage records SCHEMES_SEEN_LINE
 // as a stop line (StageContext.stopLine): if the stage then fails or the crawl stops for Jira's hourly limit, the failed
 // stage keeps it, so the engine knows the site runs field schemes that were not read (src/impact/schemes-site.ts); the
@@ -219,6 +226,24 @@ function isGone(e: unknown): e is JiraHttpError {
 }
 
 /**
+ * The error that fails the stage when a 404 on the per-scheme reads cannot mean a scheme deleted during the crawl: Jira
+ * refuses to delete the default scheme (docs/field-schemes.md, "Deleting a scheme"), and Jira's API documents a 404 on
+ * /config/fieldschemes/{id}/fields when the feature is switched off. Leaving the schemes out would read as a site whose
+ * schemes hold nothing, so the stage fails and the field model is 'unknown', as for a 400, 403 or 5xx there.
+ */
+export function schemeReadsUnavailableError(what: string): Error {
+  return new Error(`${what}, so Jira's per-scheme field scheme reads are not available to the app and where each custom field is available is not known (Jira also answers 404 there when they are switched off)`);
+}
+
+/** The stage error when the default scheme answers 404 on its own reads. */
+export function defaultSchemeGoneError(scheme: Pick<FieldSchemeRec, 'id' | 'name'>, path: string): Error {
+  return schemeReadsUnavailableError(`${path} answered 404 for the default field scheme ${scheme.id} (${scheme.name}), which Jira does not let anyone delete`);
+}
+
+/** The stage error when every scheme Jira listed answered 404 on its own reads. */
+export const ALL_SCHEMES_GONE_WHAT = 'every field scheme Jira listed answered 404 on its own reads, yet a site on field schemes always keeps its default scheme';
+
+/**
  * The warning for a live project (deleted:false on the scheme's /projects) that the projects stage did not record. It
  * starts `fieldSchemes: no project ... is visible to the app`, so src/impact/text.ts gapWarnings lists it under Not
  * covered as a gap, and it names the scheme's id (unseenProjectSchemeIds reads it back).
@@ -281,6 +306,12 @@ async function readScheme(ctx: StageContext, scheme: FieldSchemeRec, liveProject
   const o = fetchOpts(ctx);
   const base = `${LIST_PATH}/${encodeURIComponent(scheme.id)}`;
   let gone = false;
+  // the default scheme cannot have been deleted, so its 404 is not a miss: it fails the stage (schemeReadsUnavailableError)
+  const missed = (path: string) => (e: unknown): e is JiraHttpError => {
+    if (!isGone(e)) return false;
+    if (scheme.isDefault) throw defaultSchemeGoneError(scheme, path);
+    return true;
+  };
   const warning = (path: string) => (e: JiraHttpError) => {
     gone = true;
     return `fieldSchemes: ${e.status} on ${path}; scheme ${scheme.id} (${scheme.name}) was not found, so it is left out (it was probably deleted during the crawl)`;
@@ -288,7 +319,7 @@ async function readScheme(ctx: StageContext, scheme: FieldSchemeRec, liveProject
   scheme.projectIds = [];
   scheme.fieldIds = [];
 
-  const projectRows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, `${base}/projects`, SCHEME_PAGE, o, EXPERIMENTAL_API), warning(`${base}/projects`), isGone);
+  const projectRows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, `${base}/projects`, SCHEME_PAGE, o, EXPERIMENTAL_API), warning(`${base}/projects`), missed(`${base}/projects`));
   if (gone) return null;
   const projectIds: string[] = [];
   const unseen: { id: string; key: string | null }[] = [];
@@ -309,7 +340,7 @@ async function readScheme(ctx: StageContext, scheme: FieldSchemeRec, liveProject
   }
   scheme.projectIds = projectIds;
 
-  const fieldRows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, `${base}/fields`, SCHEME_PAGE, o, EXPERIMENTAL_API), warning(`${base}/fields`), isGone);
+  const fieldRows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, `${base}/fields`, SCHEME_PAGE, o, EXPERIMENTAL_API), warning(`${base}/fields`), missed(`${base}/fields`));
   if (gone) return null;
   // warned only once the scheme is known to be kept (a scheme gone on /fields is left out with its own warning)
   for (const u of unseen) ctx.warn(unseenProjectWarning(scheme, u.id, u.key));
@@ -334,25 +365,34 @@ export interface SchemesCursor {
   index: number;
   /** an earlier invocation left a scheme out on a 404 */
   goneEarlier: boolean;
+  /** how many schemes earlier invocations left out on a 404 (a cursor written before the count reads as 1) */
+  goneCount: number;
   /** the schemes read by earlier invocations that a live project the app cannot see uses */
   unseenEarlier: string[];
 }
 
 /**
- * The cursor `<index>`, then `:gone` when an earlier invocation left a scheme out on a 404, then `:unseen=<ids>` (comma
- * separated, URI-encoded) naming the schemes read so far that a project the app cannot see uses.
+ * The cursor `<index>`, then `:gone=<n>` when earlier invocations left n schemes out on a 404 (`:gone`, written before
+ * the count, reads as 1), then `:unseen=<ids>` (comma separated, URI-encoded) naming the schemes read so far that a
+ * project the app cannot see uses. The count makes every checkpoint differ from the cursor its invocation started from
+ * even when every scheme it read was left out (the index then stays where it was): the consumer stops a stage that hands
+ * back the checkpoint it started from (src/crawl/consumer.ts NO_PROGRESS_ERROR_START).
  */
 export function parseSchemesCursor(cursor: string | null): SchemesCursor {
-  if (cursor === null) return { index: 0, goneEarlier: false, unseenEarlier: [] };
+  if (cursor === null) return { index: 0, goneEarlier: false, goneCount: 0, unseenEarlier: [] };
   const [index, ...flags] = cursor.split(':');
   const unseen = flags.find((f) => f.startsWith(UNSEEN_PREFIX));
   const unseenEarlier = unseen === undefined ? [] : unseen.slice(UNSEEN_PREFIX.length).split(',').filter((x) => x !== '').map((x) => decodeURIComponent(x));
-  return { index: cursorIndex(index ?? null), goneEarlier: flags.includes(GONE_FLAG), unseenEarlier };
+  const goneFlag = flags.find((f) => f === GONE_FLAG || f.startsWith(`${GONE_FLAG}=`));
+  const counted = goneFlag === undefined ? 0 : goneFlag === GONE_FLAG ? 1 : Number(goneFlag.slice(GONE_FLAG.length + 1));
+  const goneCount = goneFlag === undefined ? 0 : Number.isInteger(counted) && counted >= 1 ? counted : 1;
+  return { index: cursorIndex(index ?? null), goneEarlier: goneCount > 0, goneCount, unseenEarlier };
 }
 
-export function schemesCursor(index: number, anyGone: boolean, unseen: readonly string[] = []): string {
+/** `goneCount`: how many schemes the run has left out on a 404 so far (0: none). */
+export function schemesCursor(index: number, goneCount: number, unseen: readonly string[] = []): string {
   const parts = [String(index)];
-  if (anyGone) parts.push(GONE_FLAG);
+  if (goneCount > 0) parts.push(`${GONE_FLAG}=${goneCount}`);
   if (unseen.length > 0) parts.push(`${UNSEEN_PREFIX}${unseen.map((id) => encodeURIComponent(id)).join(',')}`);
   return parts.join(':');
 }
@@ -503,7 +543,9 @@ function keyList(keys: readonly string[], named: number): string {
  * named field is available, so the reports count those projects; when it only counts some fields or projects ("and N
  * more"), src/impact/text.ts adds a Not covered line. The second (src/impact/text.ts OUTSIDE_SCHEME_UNASKED_RE) is a gap
  * of the Field schemes stage. test/impact/outside-scheme-availability.test.ts and outside-scheme-not-covered.test.ts
- * parse this function's own output, so they keep the texts in step.
+ * parse this function's own output, so they keep the texts in step. Both, and checkConsistency's "in no field scheme"
+ * lines, are kept past the warning cap (src/crawl/shared.ts KEPT_PAST_CAP): they come after one warning per project the
+ * app cannot see, and the engine reads them as data.
  */
 export function outsideSchemeWarnings(found: ReadonlyMap<string, readonly string[]>, unasked: readonly string[], fields: readonly FieldRec[]): string[] {
   const out: string[] = [];
@@ -533,7 +575,8 @@ export function outsideSchemeWarnings(found: ReadonlyMap<string, readonly string
  * some product fields available outside field schemes (JSM's Status pages and Incident manager in a service project:
  * docs/field-schemes.md 2.5), so those fields are first looked up per company-managed project (availableInAProject).
  * The ones Jira lists somewhere get their own line; the rest are said to be available in no company-managed project
- * only when every such project was asked.
+ * only when every such project was asked, and in no company-managed project "the app can see" when a live project the
+ * app cannot see uses a field scheme (`inUse` not empty): that project was not asked.
  */
 async function checkConsistency(
   ctx: StageContext, schemes: readonly FieldSchemeRec[], items: readonly FieldSchemeItem[], projects: readonly ProjectRec[], fields: readonly FieldRec[], noneLeftOut: boolean,
@@ -568,7 +611,10 @@ async function checkConsistency(
   if (none === 0) return;
   const idle = unused.filter((id) => anywhere.has(id)).length;
   const where = idle === 0 ? 'in no field scheme' : idle === none ? 'only in field schemes no project uses' : `in no field scheme that a project uses (${idle} only in schemes no project uses)`;
-  const claim = check.complete ? ` and ${none === 1 ? 'is' : 'are'} available in no company-managed project` : '';
+  // a live project the app cannot see (inUse) was not asked: Jira may make a product field available there outside its
+  // field scheme, so the claim covers only the projects the app can see
+  const reach = inUse.size > 0 ? ' the app can see' : '';
+  const claim = check.complete ? ` and ${none === 1 ? 'is' : 'are'} available in no company-managed project${reach}` : '';
   ctx.warn(`fieldSchemes: ${none} custom field${none === 1 ? ' is' : 's are'} ${where}${claim}: ${namedFieldList(unused, names)}`);
 }
 
@@ -587,7 +633,9 @@ export const fieldSchemesStage: StageRunner = {
     const parsed = parseSchemesCursor(ctx.cursor);
     let start = parsed.index;
     const seen = () => ctx.stopLine?.(SCHEMES_SEEN_LINE);
-    if (schemes.length > 0) seen();
+    // a resume whose cursor says a scheme was left out reads no list again, even when the stored list is empty (every
+    // scheme was left out): listing again would read every scheme again and leave them out again, without end
+    if (schemes.length > 0 || parsed.goneEarlier) seen();
     else {
       // a fresh run (or a resume that finds no stored list): read the list and the work types
       const raw = await listSchemes(ctx, !resuming, seen);
@@ -596,10 +644,13 @@ export const fieldSchemesStage: StageRunner = {
         for (const key of ['fieldSchemes', 'fieldSchemeItems', 'workTypes', 'projectWorkTypes'] as const) await ctx.write(key, []);
         return { done: true, count: 0 };
       }
-      schemes = mergeByKey([], raw.flatMap((r) => {
+      // the default scheme first: Jira does not let anyone delete it, so a 404 on its reads fails the stage
+      // (defaultSchemeGoneError) before any other scheme is left out as deleted
+      const parsedList = mergeByKey([], raw.flatMap((r) => {
         const s = parseScheme(r);
         return s ? [s] : [];
       }), (s) => s.id);
+      schemes = [...parsedList.filter((s) => s.isDefault), ...parsedList.filter((s) => !s.isDefault)];
       items = [];
       start = 0;
       const wt = await readWorkTypes(ctx, projects);
@@ -635,11 +686,21 @@ export const fieldSchemesStage: StageRunner = {
         await save();
         // every scheme left out in this invocation sat before i + 1, so the next one's index in the stored list moves down
         const kept = [...unseen].filter((id) => !gone.has(id));
-        return { done: false, cursor: schemesCursor(i + 1 - gone.size, parsed.goneEarlier || gone.size > 0, kept), count: schemes.length };
+        return { done: false, cursor: schemesCursor(i + 1 - gone.size, parsed.goneCount + gone.size, kept), count: schemes.length };
       }
     }
     await save();
-    await checkConsistency(ctx, schemes, items, projects, fields, !parsed.goneEarlier && gone.size === 0, unseen);
+    // nothing left: every listed scheme answered 404 on its own reads, in this invocation or earlier ones
+    if (schemes.length === 0) throw schemeReadsUnavailableError(ALL_SCHEMES_GONE_WHAT);
+    if (gone.size > 0) {
+      // the stored list no longer holds the schemes left out now, and the closing check below calls Jira: were Jira's
+      // hourly limit to stop it there, the stage would run again from its last checkpoint, whose cursor predates the 404,
+      // with its warnings put back as they were, and would never see the left-out scheme again. So it checkpoints first:
+      // the next invocation runs only the check, from a cursor that says a scheme was left out, with the 404 warning kept
+      const kept = [...unseen].filter((id) => !gone.has(id));
+      return { done: false, cursor: schemesCursor(schemes.length, parsed.goneCount + gone.size, kept), count: schemes.length };
+    }
+    await checkConsistency(ctx, schemes, items, projects, fields, !parsed.goneEarlier, unseen);
     return { done: true, count: schemes.length };
   },
 };

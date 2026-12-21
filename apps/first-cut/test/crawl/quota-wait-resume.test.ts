@@ -144,7 +144,8 @@ describe('a crawl that costs more than one hour of Jira\'s app quota', () => {
     const site = bigSite(clock);
     const q = queueSim(clock);
     const logs: string[] = [];
-    const deps: ConsumerDeps = { store, fetch: site.fetch, runners: BIG_SITE_RUNNERS, enqueue: q.enqueue, now: () => new Date(clock.t), log: (l) => void logs.push(l) };
+    // the run spends Jira's whole pool, as one with no hourly share would (test/crawl/hourly-share.test.ts keeps to the share)
+    const deps: ConsumerDeps = { store, fetch: site.fetch, runners: BIG_SITE_RUNNERS, enqueue: q.enqueue, now: () => new Date(clock.t), log: (l) => void logs.push(l), hourlySharePoints: Number.POSITIVE_INFINITY };
 
     await q.enqueue({ runId: 'r-big' });
     let invocations = 0;
@@ -288,7 +289,8 @@ describe('a run that waits for Jira', () => {
     const q = queueSim(clock);
     const deps: ConsumerDeps = { store, fetch, runners: [flaky, { stage: 'fields', needs: [], run: async (ctx) => { await ctx.write('fields', []); await ctx.write('systemFields', []); return { done: true, count: 0 }; } }], enqueue: q.enqueue, now: () => new Date(clock.t) };
     await runCrawlEvent({ runId: 'r2' }, deps);
-    expect((await store.getCurrent())?.stages.projects.warnings).toEqual(['projects: waiting: Jira’s hourly limit on this app’s calls is used up (one limit for every site that has the app installed); the crawl goes on from this stage\'s last checkpoint after 10:01 UTC']);
+    // the stage has no checkpoint yet, so the line says it starts again, not that it goes on from a checkpoint
+    expect((await store.getCurrent())?.stages.projects.warnings).toEqual(['projects: waiting: Jira’s hourly limit on this app’s calls is used up (one limit for every site that has the app installed); the crawl starts this stage again after 10:01 UTC']);
     for (let e = q.next(); e !== null; e = q.next()) await runCrawlEvent(e, deps);
     const st = await store.getCurrent();
     expect(tries).toBe(2);

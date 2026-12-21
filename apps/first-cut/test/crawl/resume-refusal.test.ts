@@ -48,9 +48,9 @@ interface Case {
   /** when the first invocation runs out of time (default after the first item) */
   outOfTimeAfter?: number;
   /**
-   * The cursor to resume from instead of the one the first invocation returned. Boards: a resume from the list stored
-   * at the checkpoint (`<seq>:list<n>:<id>`) lists nothing again, so only a cursor of the older form `<seq>:<id>` re-reads
-   * the listing.
+   * The cursor to resume from instead of the one the first invocation returned. Boards and fieldConfigs: a resume from
+   * the list stored at the checkpoint (`<seq>:list<n>:<id>`, `<seq>:list:<id>`) lists nothing again, so only a cursor of
+   * the older form `<seq>:<id>` re-reads the listing.
    */
   resumeCursor?: string;
 }
@@ -70,7 +70,9 @@ const CASES: Case[] = [
     },
   },
   { name: 'requestTypes', runner: requestTypesStage, ok: DESK_ROUTES, listing: '/rest/servicedeskapi/servicedesk', stored: 'requestTypes', seedFirst: async (f) => seed(f, 'projects', [ITS]) },
-  { name: 'fieldConfigs', runner: fieldConfigsStage, ok: CONFIG_ROUTES, listing: '/rest/api/3/fieldconfiguration', stored: 'fieldConfigItems', seedFirst: async (f) => seed(f, 'projects', PROJECTS), outOfTimeAfter: 2 },
+  // a resume from the list stored at the first invocation (`<seq>:list:<id>`) lists nothing again, so only a cursor of
+  // the older form `<seq>:<id>` re-reads the listing
+  { name: 'fieldConfigs', runner: fieldConfigsStage, ok: CONFIG_ROUTES, listing: '/rest/api/3/fieldconfiguration', stored: 'fieldConfigItems', seedFirst: async (f) => seed(f, 'projects', PROJECTS), outOfTimeAfter: 2, resumeCursor: '1:10100' },
 ];
 
 /** The first invocation checkpoints after one item; answers the context, its cursor and what it stored. */

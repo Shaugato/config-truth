@@ -3,7 +3,7 @@ import { numericFieldId, type FieldConfigItem, type FieldRec, type FieldSchemeRe
 import { linkFor } from './links';
 import { ruleTypeLabel } from './rule-words';
 import { hasLiveProject, isAvailable, requiredForWorkType, type SnapshotIndex } from './index';
-import { byNameClauseUse, emptyClauseUse, fieldsUnknownToJql, isListOnlyField, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
+import { byNameClauseUse, emptyClauseUse, fieldsMaybeUnknownToJql, fieldsUnknownToJql, idleUnseenDoubt, isListOnlyField, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
 import { andKeys, fit, keyList, named } from './summary';
 import {
   andList, automationRuleSubject, automationRules, boardFieldUseSubject, boardSubject, componentWords, configItemSubject, contextSubject,
@@ -14,8 +14,11 @@ import {
 import type { HiddenProject, JqlSource, Subject } from './dependents';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
+import { unknownWhy } from './change-screen';
+import { fullTextDeleteItems } from './full-text';
+import { UNSETTLED_IF_UNUSED, UNSETTLED_SUMMARY, unsettledJqlRow } from './unsettled-jql';
 import {
-  CONFIG_WORK_TYPES_NOT_KEPT, BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, DELETE_VALIDATOR_BESIDE_UNTESTED, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, trashedRuleNote, jqlUnknownFieldError,
+  CONFIG_WORK_TYPES_NOT_KEPT, BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, DELETE_VALIDATOR_BESIDE_UNTESTED, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, IDLE_UNSEEN_DOUBT, IDLE_UNSEEN_SUMMARY, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, trashedRuleNote, jqlUnknownFieldError,
   jqlUnknownSortError, ruleCaseOf, UNTESTED_RULE_CASES, type RuleCase, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
 } from './verdicts';
 
@@ -111,7 +114,25 @@ export const SCHEMES_UNREAD_WHERE = "the site's field schemes could not be read,
  */
 export const MODEL_UNKNOWN_WHERE = "the crawl could not tell whether the site runs field schemes or field configurations, so the projects named are those the field's contexts cover; on a site that runs field schemes, contexts do not decide where a field is available";
 
-export const HIDDEN_VALUES_ELSEWHERE = 'the projects named are those where the field is available; a project whose field scheme no longer holds it may still store values, hidden there (JQL still matches them), which the snapshot does not record';
+/**
+ * Said on the data row of a field that no field scheme a project uses holds, but that the crawl found Jira lists as
+ * available in some company-managed project ('listed'), or could not tell ('unsettled'): Jira makes some product fields
+ * available outside field schemes (docs/field-schemes.md 2.5), so the row names every company-managed project.
+ */
+export const UNPLACED_WHERE = (how: 'listed' | 'unsettled'): string => how === 'listed'
+  ? 'no field scheme a project uses holds the field, but Jira lists it as available in a company-managed project (Jira makes some product fields available outside field schemes), so the projects named are every company-managed project; which of them have it is not known'
+  : 'no field scheme a project uses holds the field, and the crawl could not tell whether Jira makes it available in a company-managed project anyway, so the projects named are every company-managed project; which of them have it, if any, is not known';
+
+/**
+ * Said on the data row of a field the crawl's outside-scheme warning lists in more projects than it names
+ * (SnapshotIndex.outsideUncounted): the row also names the company-managed projects whose field scheme leaves the field
+ * out and that the warning does not name (fieldMaybeProjectIds), as Jira may list it there.
+ */
+export const OUTSIDE_UNCOUNTED_WHERE = (keys: string): string =>
+  `Jira lists the field as available outside field schemes in more projects than the crawl named (see the crawl status), so the projects named include ${keys}, where it may be available; which of them have it is not known`;
+
+const HIDDEN_VALUES_REST = 'a project whose field scheme no longer holds it may still store values, hidden there (JQL still matches them), which the snapshot does not record';
+export const HIDDEN_VALUES_ELSEWHERE = `the projects named are those where the field is available; ${HIDDEN_VALUES_REST}`;
 
 /**
  * Said instead of HIDDEN_VALUES_ELSEWHERE when the field is available in no project the app can see, so the row names
@@ -314,6 +335,74 @@ export function ruleProjectsWithoutField(ix: SnapshotIndex, ref: WorkflowRuleRef
 }
 
 /**
+ * On a field-schemes site, the workflow's projects where the crawl could not tell whether the field is available
+ * (availabilityIn 'unknown': the field schemes were not read, a project on no recorded scheme or on several that
+ * disagree, or a field Jira may make available outside the field schemes). The 422 and the hidden transition were seen
+ * in a project whose field scheme held the field [E4]; where the field is not available, what a post function or
+ * condition does was not tested, and a required-field validator already skips it [E2, E3].
+ */
+export function ruleProjectsUnsure(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec): string[] {
+  if (!ix.schemesSite) return [];
+  return workflowProjectIds(ix, ref.workflowId).filter((p) => isAvailable(ix.availabilityIn(field.id, p)) === 'unknown');
+}
+
+/** What deleteRuleRow has worked out for a rule before it reaches the projects of unknown availability. */
+interface RuleRowParts {
+  subject: Subject;
+  ruleText: (t: string, used: string) => string;
+  summaryKind: RuleCase;
+  stop: DeleteStop;
+  besideOf: DeleteBeside;
+}
+
+/** The summary of a rule row whose every project the field may or may not be available in. */
+function unsureRuleSummary(kind: RuleCase, t: string, name: string, stop: DeleteStop): string {
+  const tail = '(availability not known)';
+  const which: RuleCase = kind === 'requiredValidator' && stop !== null ? (stop === 'fails' ? 'postFunction' : 'condition') : kind;
+  if (which === 'postFunction') return fit(...named(name, (f) => `${t} may fail while ${f} is in the trash ${tail}`), `The transition may fail while the field is in the trash ${tail}`);
+  if (which === 'condition') return fit(...named(name, (f) => `${t} may no longer be offered while ${f} is in the trash ${tail}`), `The transition may not be offered while the field is in the trash ${tail}`);
+  if (which === 'requiredValidator') return fit(...named(name, (f) => `${t} may stop requiring ${f} while it is in the trash ${tail}`), `The transition may stop requiring the field while it is in the trash ${tail}`);
+  // a rule whose trash behaviour was not tested: its own summary already says it may
+  return DELETE_RULE_VERDICTS[which].summary(t, name);
+}
+
+/**
+ * The delete row of a rule whose workflow runs in projects where the crawl could not tell whether the field is
+ * available (ruleProjectsUnsure). Where some project of the workflow is known to have the field, the rule's own verdict
+ * stands, with a clause on the others; where none is, what the rule does is said as holding if the field is available
+ * there, MAY_CHANGE, so the headline does not count a break the evidence does not show.
+ */
+function unsureRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, unsure: readonly string[], without: readonly string[], parts: RuleRowParts): ImpactItem {
+  const { subject, ruleText, summaryKind, stop, besideOf } = parts;
+  const name = field.name;
+  const kind = ruleCaseOf(ref);
+  const open = DELETE_RULE_VERDICTS[kind];
+  const t = q(ref.transitionName);
+  const all = workflowProjectIds(ix, ref.workflowId);
+  const sure = all.filter((p) => !unsure.includes(p) && !without.includes(p));
+  const UK = keyList(ix.projectKeys(unsure));
+  const why = unknownWhy(ix, unsure, field.id);
+  // what holds where the field is not available, for the rules whose sentence does not already say what was not tested
+  const elsewhere = kind === 'requiredValidator' ? 'the validator already lets the transition through without a value (seen when a field was outside the project\'s field scheme, whatever ignoreContext says)'
+    : kind === 'postFunction' ? 'whether the transition fails was not tested'
+      : kind === 'condition' ? 'whether the transition is still offered was not tested' : null;
+  const outNote = without.length === 0 || elsewhere === null ? '' : `; in ${keyList(ix.projectKeys(without))}, where the field is not available, ${elsewhere}`;
+  const used = `workflow ${q(ref.workflowName)} is used in ${keyList(ix.projectKeys(all))}`;
+  const keys = ix.projectKeys([...sure, ...unsure]);
+  if (sure.length > 0) {
+    const doubt = `whether the field is available in ${UK} is not known (${why})${elsewhere === null ? '' : `; where it is not, ${elsewhere}`}`;
+    const summary = kind === 'requiredValidator' && stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.summary(ref.transitionName, name, stop)
+      : DELETE_RULE_VERDICTS[summaryKind].summary(ref.transitionName, name);
+    return verdict('workflows', open.effect, open.rule, { ...subject, projectKeys: keys }, ruleText(t, `${used}; ${doubt}${outNote}`), summary);
+  }
+  const doubt = `whether the field is available there is not known (${why})${elsewhere === null ? '' : `; where it is not, ${elsewhere}`}`;
+  const text = UNTESTED_RULE_CASES.has(kind) && besideOf === null
+    ? ruleText(t, `${used}; whether the field is available in ${UK} is not known (${why})${outNote}`)
+    : `If the field is available in ${UK}, ${lowerFirst(ruleText(t, used))}; ${doubt}${outNote}`;
+  return verdict('workflows', 'MAY_CHANGE', open.rule, { ...subject, projectKeys: keys }, text, unsureRuleSummary(summaryKind, ref.transitionName, name, stop));
+}
+
+/**
  * The delete row of one workflow rule. A workflow no live project uses (it lists only deleted projects, or none: an
  * inactive workflow) runs nowhere: NONE; one whose projects the crawl could not read: MAY_CHANGE, said as holding if a
  * project uses it. On a field-schemes snapshot a required-field validator names only the workflow's projects where the
@@ -368,6 +457,8 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
   // the workflow also lists projects the app cannot see that may be live and may have the field (their field schemes
   // are not all known to lack it): a row that rests on the visible projects lacking the field holds only for those
   const unseen = without.length > 0 ? hiddenMayHaveField(ix, workflowHiddenProjects(ix, ref.workflowId), field) : [];
+  const unsure = ruleProjectsUnsure(ix, ref, field);
+  if (unsure.length > 0) return unsureRuleRow(ix, ref, field, unsure, without, { subject, ruleText, summaryKind, stop, besideOf });
   if (without.length === 0) {
     if (kind === 'requiredValidator' && (stop !== null || besideOf !== null)) {
       return verdict('workflows', open.effect, open.rule, subject, ruleText(t, `workflow ${W} is used in ${keyList(ix.projectKeys(workflowProjectIds(ix, ref.workflowId)))}`),
@@ -558,21 +649,36 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
 
   // on a field-schemes site the row names the projects where the field is available; values stored in a project whose
   // field scheme no longer holds the field are hidden there but still match JQL [E2], and the snapshot cannot see them
-  const where = ix.fieldProjectIds(field.id);
+  // a field Jira may make available outside the field schemes (availabilityUnplaced): the row names every
+  // company-managed project, and UNPLACED_WHERE says which of them have it is not known
+  const unplaced = ix.availabilityUnplaced(field.id);
+  const maybe = ix.fieldMaybeProjectIds(field.id);
+  const where = [...ix.fieldProjectIds(field.id), ...maybe];
   const elsewhere = ix.fieldModel === 'fieldSchemes' && ix.snapshot.projects.some((p) => !p.simplified && !where.includes(p.id));
+  // a field the outside-scheme warning lists in projects it does not name: the row names those it may be in, and says so
+  const uncounted = unplaced === null && maybe.length > 0
+    ? `${OUTSIDE_UNCOUNTED_WHERE(keyList(ix.projectKeys(maybe)))}${elsewhere ? `; ${HIDDEN_VALUES_REST}` : ''}`
+    : null;
   // with no project named, the note says why rather than "the projects named are ..."
   const whereNote = ix.schemesUnread ? SCHEMES_UNREAD_WHERE : ix.fieldModel === 'unknown' ? MODEL_UNKNOWN_WHERE : ix.fieldModel !== 'fieldSchemes' ? null
-    : where.length === 0 ? NO_PROJECT_NAMED(isListOnlyField(ix, field.id)) : elsewhere ? HIDDEN_VALUES_ELSEWHERE : null;
+    : unplaced !== null ? UNPLACED_WHERE(unplaced) : uncounted !== null ? uncounted : where.length === 0 ? NO_PROJECT_NAMED(isListOnlyField(ix, field.id)) : elsewhere ? HIDDEN_VALUES_ELSEWHERE : null;
   // a field no field scheme a live project uses holds is already unknown to JQL and its values already hidden [E3, E2d]:
   // nothing stops showing at once, and validation does not newly fail (fieldsUnknownToJql)
   const idle = fieldsUnknownToJql(ix)?.has(field.id) === true;
+  // a live project the app cannot see was not asked whether Jira makes the field available there (idleUnseenDoubt)
+  const idleDoubt = idle && idleUnseenDoubt(ix);
+  const doubted = (text: string): string => (idleDoubt ? `${text}; ${IDLE_UNSEEN_DOUBT}` : text);
+  // whether JQL knows the field now is not known (fieldsMaybeUnknownToJql): the JQL and board rows say both cases
+  const unsettled = !idle && fieldsMaybeUnknownToJql(ix)?.has(field.id) === true;
   items.push(idle
     ? verdict('data', DELETE_IDLE_DATA_VERDICT.effect, DELETE_IDLE_DATA_VERDICT.rule,
-      withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field), DELETE_IDLE_DATA_VERDICT.consequence, DELETE_IDLE_DATA_VERDICT.summary)
-    : verdict('data', 'BREAKS', 'F-11',
+      withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field), doubted(DELETE_IDLE_DATA_VERDICT.consequence),
+      idleDoubt ? IDLE_UNSEEN_SUMMARY.deleteData : DELETE_IDLE_DATA_VERDICT.summary)
+    // a field the crawl could not tell is available anywhere: its values stop showing only where it is
+    : verdict('data', unplaced === 'unsettled' ? 'MAY_CHANGE' : 'BREAKS', 'F-11',
       withValuesSearch(issuesSubject(ix, field, where, `Issues may hold values in ${q(name)}`), field),
-      `Values stop showing and editing at once (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good${whereNote === null ? '' : `; ${whereNote}`}`,
-      'Values stop showing at once, and can be restored from the trash for 60 days'));
+      `${unplaced === 'unsettled' ? 'Where the field is available, values' : 'Values'} stop showing and editing at once (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good${whereNote === null ? '' : `; ${whereNote}`}`,
+      unplaced === 'unsettled' ? 'Values may stop showing at once, and can be restored from the trash for 60 days' : 'Values stop showing at once, and can be restored from the trash for 60 days'));
 
   // one item per JQL text; how it names the field decides what search still returns, and Jira's error quotes that clause.
   // An ORDER BY on the field next to a where clause on it adds the sort error (P1: strict validation reports both);
@@ -581,7 +687,7 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   // a name another custom field also answers to is expected to stay known, meaning that field (splitSharedRefs): a text
   // that names the field only so is 'byNameShared'; elsewhere such a clause is one more clause on another field
   // (jql-scope.ts namesField leaves a shared name out), and the sentence adds a note on it
-  type Named = { form: DeleteJqlCase; gone: string; sortRef: JqlFieldRef | undefined; note: string; kept: string; idleGone?: string };
+  type Named = { form: DeleteJqlCase; gone: string; sortRef: JqlFieldRef | undefined; note: string; kept: string; idleGone?: string; unsettled?: boolean };
   const filtersNamingField = new Map<string, Named>();
   for (const source of jqlSources(ix.jqlRefsOf(field.id))) {
     const subject = jqlSourceSubject(ix, source, field);
@@ -611,14 +717,19 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
       if (source.sourceKind === 'filter') filtersNamingField.set(source.sourceId, { ...row, idleGone: gone });
       const open = DELETE_IDLE_JQL_VERDICT;
       const sub = source.sourceKind === 'board_sub_filter';
-      items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, subject, open.consequence(gone, sub), open.summary(sub))));
+      items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, subject, doubted(open.consequence(gone, sub)),
+        idleDoubt ? IDLE_UNSEEN_SUMMARY.deleteJql(sub) : open.summary(sub))));
       continue;
     }
-    if (source.sourceKind === 'filter') filtersNamingField.set(source.sourceId, row);
+    // the field may or may not be known to JQL now: the row says both cases (unsettled-jql.ts)
+    const hedge = unsettled && split.own.length > 0;
+    if (source.sourceKind === 'filter') filtersNamingField.set(source.sourceId, hedge ? { ...row, unsettled: true } : row);
     const open = DELETE_JQL_VERDICTS[source.sourceKind][row.form];
     const restore = row.sortRef && ORDER_MAY_CHANGE.has(row.form) ? `${row.note}${DELETE_JQL_ALSO_SORTS(jqlUnknownSortError(clauseAsJiraNamesIt(row.sortRef.asWritten)))}; ${RESTORE_REPAIRS}` : `${row.note}${RESTORE_REPAIRS}`;
+    const ordinary = verdict('jql', open.effect, open.rule, subject, open.consequence(row.gone, restore, row.kept), open.summary(name));
+    const sub = source.sourceKind === 'board_sub_filter';
     // a text whose project clause names only projects the app knows nothing of may already fail (onDeadProjects)
-    items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, subject, open.consequence(row.gone, restore, row.kept), open.summary(name))));
+    items.push(onDeadProjects(ix, hedge ? unsettledJqlRow(ordinary, UNSETTLED_IF_UNUSED.delete(sub), UNSETTLED_SUMMARY.delete(name, sub)) : ordinary));
   }
 
   for (const board of ix.snapshot.boards) {
@@ -640,17 +751,21 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
       const open = DELETE_IDLE_JQL_VERDICT;
       items.push(onDeadProjects(ix, verdict('boards', open.effect, open.rule,
         boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)}`, filter?.jql ?? null, field),
-        open.consequence(how.idleGone, true), open.summary(true))));
+        doubted(open.consequence(how.idleGone, true)), idleDoubt ? IDLE_UNSEEN_SUMMARY.deleteJql(true) : open.summary(true))));
     } else if (board.filterId !== null && how !== undefined) {
       const filter = ix.filtersById.get(board.filterId);
       const open = DELETE_BOARD_VERDICTS[how.form];
       // the filter's own restore clause, with "its filter's ORDER BY ..." in place of the sort sentence a filter row gets
       const restore = how.sortRef && ORDER_MAY_CHANGE.has(how.form) ? `${how.note}its filter's ORDER BY names the field too, so the issues may come back in another order; ${RESTORE_REPAIRS}` : `${how.note}${RESTORE_REPAIRS}`;
-      items.push(onDeadProjects(ix, verdict('boards', open.effect, open.rule,
+      const ordinary = verdict('boards', open.effect, open.rule,
         boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(name)}`, filter?.jql ?? null, field),
-        open.consequence(how.gone, restore, how.kept), open.summary(name))));
+        open.consequence(how.gone, restore, how.kept), open.summary(name));
+      items.push(onDeadProjects(ix, how.unsettled === true ? unsettledJqlRow(ordinary, UNSETTLED_IF_UNUSED.delete(true), UNSETTLED_SUMMARY.delete(name, true)) : ordinary));
     }
   }
+
+  // a full-text search (`text ~`) also searches a free-text custom field's values: those issues may drop out (full-text.ts)
+  items.push(...fullTextDeleteItems(ix, field));
 
   // a transition whose post function on the field fails (or whose condition hides it) does not complete: its required-
   // field validator's row says so instead of "Jira lets it complete without a value". Its post function and condition

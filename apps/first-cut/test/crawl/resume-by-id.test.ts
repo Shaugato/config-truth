@@ -251,8 +251,9 @@ describe('index cursors into a list re-read on every resume', () => {
     ];
     const f1 = fakeCtx(fakeJira(routes([cfg(10000), cfg(10100), cfg(10200), cfg(10300)])).fetch, { outOfTimeAfter: 2 });
     await seed(f1, 'projects', []);
-    expect(await fieldConfigsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:10100', count: 4 });
-    // configuration 10000 (read) is deleted: index 2 of the new list is 10300, so the old cursor skipped 10200
+    expect(await fieldConfigsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:list:10100', count: 4 });
+    // a cursor of the older form (`<seq>:<id>`, before the list was stored) lists again: configuration 10000 (read) is
+    // deleted, so index 2 of the new list is 10300, and an index cursor would have skipped 10200
     const f2 = fakeCtx(fakeJira(routes([cfg(10100), cfg(10200), cfg(10300)])).fetch, { store: f1.store, cursor: '1:10100' });
     expect(await fieldConfigsStage.run(f2.ctx)).toEqual({ done: true, count: 3 });
     expect((await f2.ctx.read('fieldConfigItems')).map((i) => i.configId)).toEqual(['10100', '10200', '10300']);
@@ -268,7 +269,8 @@ describe('index cursors into a list re-read on every resume', () => {
     ];
     const f1 = fakeCtx(fakeJira(routes([cfg(10000), cfg(10100), cfg(10200)])).fetch, { outOfTimeAfter: 2 });
     await seed(f1, 'projects', []);
-    expect(await fieldConfigsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:10100', count: 3 });
+    expect(await fieldConfigsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:list:10100', count: 3 });
+    // a cursor of the older form lists again
     const jira2 = fakeJira(routes([cfg(10000), cfg(10200)]));
     const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:10100' });
     expect(await fieldConfigsStage.run(f2.ctx)).toEqual({ done: true, count: 2 });

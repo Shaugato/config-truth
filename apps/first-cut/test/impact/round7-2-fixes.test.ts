@@ -43,7 +43,7 @@ describe('remove from a field scheme with W = every work type the field has ther
     // the sentence keeps naming W and says these are all the work types the field has there
     expect(row.consequence).toContain('these are all the work types the field has in "Quillbrook Apps field scheme", so it is left on none there');
     // the other rows already treat it as a whole removal
-    expect(items(r, 'data')[0]!.summary).toBe('Values in APPS stay stored but are not accessible until the field is added back');
+    expect(items(r, 'data')[0]!.summary).toBe('Values in APPS stay stored but no longer show or edit until the field is added back');
     fitsContract(r);
   });
 

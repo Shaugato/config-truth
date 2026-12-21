@@ -243,7 +243,12 @@ describe('fieldSchemes stage', () => {
     const jira = fakeJira(routes({ drop: [`${LIST}/3/fields`, `${LIST}/2/projects`] }));
     const f = fakeCtx(jira.fetch);
     await seeded(f);
-    expect(await fieldSchemesStage.run(f.ctx)).toEqual({ done: true, count: 3 });
+    // the last scheme is read and two were left out: the stage checkpoints before its closing check (which calls Jira),
+    // so the cursor, not the stored list, says a scheme was left out
+    expect(await fieldSchemesStage.run(f.ctx)).toEqual({ done: false, cursor: '3:gone=2', count: 3 });
+    const closing = fakeCtx(jira.fetch, { store: f.store, kvs: f.kvs, cursor: '3:gone=2' });
+    expect(await fieldSchemesStage.run(closing.ctx)).toEqual({ done: true, count: 3 });
+    expect(closing.warnings.filter((w) => /custom fields? (?:is|are) /.test(w))).toEqual([]);
     const schemes = await f.ctx.read('fieldSchemes');
     expect(schemes.map((s) => s.id)).toEqual(['1', '35', '36']);
     expect(schemes).toEqual(EXPECTED_SCHEMES.filter((s) => s.id !== '2' && s.id !== '3'));
@@ -292,11 +297,11 @@ describe('fieldSchemes stage', () => {
     const first = fakeCtx(jira.fetch, { outOfTimeAfter: 2 });
     await seeded(first);
     // schemes 1 and 2 read (2 gone); the stored list is 1, 3, 35, 36 and the next one, 3, is at index 1
-    // (`:gone` carries the 404 across the checkpoint; see the next test)
-    expect(await fieldSchemesStage.run(first.ctx)).toEqual({ done: false, cursor: '1:gone', count: 4 });
+    // (`:gone=1` carries the 404 across the checkpoint; see the next test)
+    expect(await fieldSchemesStage.run(first.ctx)).toEqual({ done: false, cursor: '1:gone=1', count: 4 });
     expect((await first.ctx.read('fieldSchemes')).map((s) => s.id)).toEqual(['1', '3', '35', '36']);
     const callsBefore = jira.calls.length;
-    const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:gone' });
+    const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:gone=1' });
     expect(await fieldSchemesStage.run(second.ctx)).toEqual({ done: true, count: 4 });
     expect(await second.ctx.read('fieldSchemes')).toEqual(EXPECTED_SCHEMES.filter((s) => s.id !== '2'));
     expect(await second.ctx.read('fieldSchemeItems')).toEqual(EXPECTED_ITEMS);
@@ -314,8 +319,11 @@ describe('fieldSchemes stage', () => {
     const oneShotJira = fakeJira(routes({ drop: [`${LIST}/2/projects`] }));
     const oneShot = fakeCtx(oneShotJira.fetch);
     await seeded(oneShot);
-    expect(await fieldSchemesStage.run(oneShot.ctx)).toEqual({ done: true, count: 4 });
-    expect(oneShot.warnings.filter((w) => /custom field/.test(w))).toEqual([]);
+    // it read the last scheme after leaving one out: it checkpoints, and the closing check runs from that cursor
+    expect(await fieldSchemesStage.run(oneShot.ctx)).toEqual({ done: false, cursor: '4:gone=1', count: 4 });
+    const oneShotClose = fakeCtx(oneShotJira.fetch, { store: oneShot.store, kvs: oneShot.kvs, cursor: '4:gone=1' });
+    expect(await fieldSchemesStage.run(oneShotClose.ctx)).toEqual({ done: true, count: 4 });
+    expect([...oneShot.warnings, ...oneShotClose.warnings].filter((w) => /custom field/.test(w))).toEqual([]);
 
     // the same site, one checkpoint after every scheme: the 404 falls in the first invocation, the count in the last
     let cursor: string | null = null;
@@ -332,7 +340,7 @@ describe('fieldSchemes stage', () => {
       cursors.push(cursor);
       f = fakeCtx(jira.fetch, { store: f.store, kvs: f.kvs, cursor, outOfTimeAfter: 1 });
     }
-    expect(cursors).toEqual(['1', '1:gone', '2:gone', '3:gone']);
+    expect(cursors).toEqual(['1', '1:gone=1', '2:gone=1', '3:gone=1']);
     expect(warnings.filter((w) => /custom field/.test(w))).toEqual([]);
     expect(await f.ctx.read('fieldSchemes')).toEqual(EXPECTED_SCHEMES.filter((s) => s.id !== '2'));
 

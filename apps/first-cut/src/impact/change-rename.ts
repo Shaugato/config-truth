@@ -9,14 +9,15 @@ import {
 } from './dependents';
 import type { PartVerdict } from './dependents';
 import { FIELD_DOES_NOT_EXIST, clauseAsJiraNamesIt, jqlErrorFor, sourceJql, splitSharedRefs } from './change-delete';
-import { answersTo, byNameClauseUse, fieldsAnswering, fieldsUnknownToJql, saysName, writtenName } from './jql-scope';
+import { answersTo, byNameClauseUse, fieldsAnswering, fieldsMaybeUnknownToJql, fieldsUnknownToJql, idleUnseenDoubt, saysName, writtenName } from './jql-scope';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
 import { isBuiltInRule } from './rule-words';
 import { fit } from './summary';
+import { UNSETTLED_IF_UNUSED, UNSETTLED_SUMMARY, unsettledJqlRow, unsettledPartText } from './unsettled-jql';
 import {
   BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, RENAME_ALSO_SORTS_LIKELY, RENAME_AUTOMATION_JQL_VERDICT, RENAME_BOARD_BY_NAME_SOME_VERDICT, RENAME_BOARD_BY_NAME_VERDICT, RENAME_JQL_BY_NAME_SOME_VERDICTS, RENAME_BOARD_ORDER_ONLY_VERDICT, RENAME_JQL_BY_NAME_VERDICT, RENAME_JQL_ORDER_ONLY_VERDICT, RENAME_THEN,
-  RENAME_IDLE_JQL_VERDICT, RENAME_JQL_SHARED_VERDICT, RENAME_NEW_NAME_CLASH, RENAME_ORDER_ONLY_SORT, RENAME_WHO, RULE_NOT_RUN, jqlUnknownSortError, sharedNameNote, sharedNameWords,
+  IDLE_UNSEEN_DOUBT, IDLE_UNSEEN_SUMMARY, RENAME_IDLE_JQL_VERDICT, RENAME_JQL_SHARED_VERDICT, RENAME_NEW_NAME_CLASH, RENAME_ORDER_ONLY_SORT, RENAME_WHO, RULE_NOT_RUN, jqlUnknownSortError, sharedNameNote, sharedNameWords,
 } from './verdicts';
 
 const BY_ID_UNAFFECTED = 'cf[N] is an id, unaffected by the rename';
@@ -163,7 +164,16 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
   // a field no field scheme a live project uses holds is already unknown to JQL [E3, E2d]: a JQL text that says its name
   // does not newly fail; it keeps the old name if the field comes back (RENAME_IDLE_JQL_VERDICT)
   const idle = fieldsUnknownToJql(ix)?.has(field.id) === true;
+  // a live project the app cannot see was not asked whether Jira makes the field available there (idleUnseenDoubt)
+  const idleDoubt = idle && idleUnseenDoubt(ix);
+  const doubted = (text: string): string => (idleDoubt ? `${text}; ${IDLE_UNSEEN_DOUBT}` : text);
+  const idleSummary = (): string => (idleDoubt ? IDLE_UNSEEN_SUMMARY.renameJql : RENAME_IDLE_JQL_VERDICT.summary());
   const lowerWho = (who: string): string => `${who.charAt(0).toLowerCase()}${who.slice(1)}`;
+  // whether JQL knows the field now is not known (fieldsMaybeUnknownToJql): a row that rests on JQL knowing it says both
+  // cases (unsettled-jql.ts)
+  const unsettled = !idle && fieldsMaybeUnknownToJql(ix)?.has(field.id) === true;
+  const hedged = (item: ImpactItem, who: string, board: boolean): ImpactItem => (unsettled
+    ? unsettledJqlRow(item, UNSETTLED_IF_UNUSED.rename(who), UNSETTLED_SUMMARY.rename(board)) : item);
   for (const source of jqlSources(ix.jqlRefsOf(field.id))) {
     const subject = jqlSourceSubject(ix, source, field);
     if (!subject) continue;
@@ -192,7 +202,7 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
     }
     if (idle) {
       const open = RENAME_IDLE_JQL_VERDICT;
-      pushJql(verdict('jql', open.effect, open.rule, subject, withNote(open.consequence(jqlErrorFor(byName), lowerWho(RENAME_WHO[source.sourceKind])), note), open.summary()));
+      pushJql(verdict('jql', open.effect, open.rule, subject, withNote(doubted(open.consequence(jqlErrorFor(byName), lowerWho(RENAME_WHO[source.sourceKind]))), note), idleSummary()));
       continue;
     }
     // an old name only in ORDER BY: the sort error, likely but not observed for an old name, and the same issues (P1,
@@ -204,19 +214,20 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
         continue;
       }
       const open = RENAME_JQL_ORDER_ONLY_VERDICT;
-      pushJql(verdict('jql', open.effect, open.rule, subject,
+      pushJql(hedged(verdict('jql', open.effect, open.rule, subject,
         withNote(open.consequence(sortError, RENAME_WHO[source.sourceKind], whereByIdOf(refs)), note),
-        open.summary(source.sourceKind === 'board_sub_filter')));
+        open.summary(source.sourceKind === 'board_sub_filter')), lowerWho(RENAME_WHO[source.sourceKind]), false));
       continue;
     }
     if (kept !== null) {
       const open = RENAME_JQL_BY_NAME_SOME_VERDICTS[source.sourceKind];
-      pushJql(verdict('jql', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName, refs), kept), note), open.summary()));
+      pushJql(hedged(verdict('jql', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName, refs), kept), note), open.summary()),
+        lowerWho(RENAME_WHO[source.sourceKind]), false));
       continue;
     }
-    pushJql(verdict('jql', RENAME_JQL_BY_NAME_VERDICT.effect, RENAME_JQL_BY_NAME_VERDICT.rule, subject,
+    pushJql(hedged(verdict('jql', RENAME_JQL_BY_NAME_VERDICT.effect, RENAME_JQL_BY_NAME_VERDICT.rule, subject,
       withNote(RENAME_JQL_BY_NAME_VERDICT.consequence(renameJqlErrors(byName, refs), RENAME_THEN[source.sourceKind], RENAME_WHO[source.sourceKind]), note),
-      RENAME_JQL_BY_NAME_VERDICT.summary(source.sourceKind)));
+      RENAME_JQL_BY_NAME_VERDICT.summary(source.sourceKind)), lowerWho(RENAME_WHO[source.sourceKind]), false));
   }
 
   for (const board of ix.snapshot.boards) {
@@ -236,21 +247,24 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       if (byName === undefined) pushJql(verdict('boards', 'NONE', 'F-02', subject, BY_ID_UNAFFECTED, "Not affected: the board's filter names the field by id"));
       else if (idle) {
         const open = RENAME_IDLE_JQL_VERDICT;
-        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(jqlErrorFor(byName.ref), "the board's filter"), byName.note), open.summary()));
+        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(doubted(open.consequence(jqlErrorFor(byName.ref), "the board's filter")), byName.note), idleSummary()));
       } else if (byName.orderOnly) {
         const sortError = jqlUnknownSortError(clauseAsJiraNamesIt(byName.ref.asWritten));
         if (clash.keys.has(`board|${board.id}`)) {
           pushJql(verdict('boards', 'MAY_CHANGE', 'F-01', subject, RENAME_ORDER_ONLY_SORT(sortError, "The board's filter"), RENAME_NEW_NAME_CLASH.summary('board')));
         } else {
           const open = RENAME_BOARD_ORDER_ONLY_VERDICT;
-          pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(sortError, whereByIdOf(byName.refs)), byName.note), open.summary()));
+          pushJql(hedged(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(sortError, whereByIdOf(byName.refs)), byName.note), open.summary()),
+            "the board's filter", true));
         }
       } else if (byName.kept !== null) {
         const open = RENAME_BOARD_BY_NAME_SOME_VERDICT;
-        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs), byName.kept), byName.note), open.summary()));
+        pushJql(hedged(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs), byName.kept), byName.note), open.summary()),
+          "the board's filter", true));
       } else {
         const open = RENAME_BOARD_BY_NAME_VERDICT;
-        pushJql(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs)), byName.note), open.summary()));
+        pushJql(hedged(verdict('boards', open.effect, open.rule, subject, withNote(open.consequence(renameJqlErrors(byName.ref, byName.refs)), byName.note), open.summary()),
+          "the board's filter", true));
       }
     }
     if (board.estimationFieldId === field.id) {
@@ -312,8 +326,16 @@ export function renameItems(ix: SnapshotIndex, field: FieldRec, newName: string)
       // JQL already does not know the field [E3]: the rename changes no validation now (RENAME_IDLE_JQL_VERDICT)
       const several = jqlNamed.length > 1;
       parts.push({ effect: 'MAY_CHANGE', rule: 'F-04',
-        text: `${andList(jqlNamed.map(componentWords))} ${several ? 'name' : 'names'} a field JQL already does not know (no field scheme a live project uses holds it): ${FIELD_DOES_NOT_EXIST(jqlNamed[0]!.asWritten)}; the rename changes nothing there now, but ${several ? 'they keep' : 'it keeps'} the old name, so if the field is added back to such a scheme, that name no longer names it`,
-        summary: 'Its JQL already fails validation, the old name stays broken if the field comes back' });
+        text: `${andList(jqlNamed.map(componentWords))} ${several ? 'name' : 'names'} a field JQL already does not know (no field scheme a live project uses holds it): ${FIELD_DOES_NOT_EXIST(jqlNamed[0]!.asWritten)}; the rename changes nothing there now, but ${several ? 'they keep' : 'it keeps'} the old name, so if the field is added back to such a scheme, that name no longer names it${idleDoubt ? `; ${IDLE_UNSEEN_DOUBT}` : ''}`,
+        summary: idleDoubt ? IDLE_UNSEEN_SUMMARY.renameAutomation : 'Its JQL already fails validation, the old name stays broken if the field comes back' });
+    } else if (jqlNamed.length > 0 && unsettled) {
+      // whether JQL knows the field now is not known (unsettled-jql.ts): both cases, no break claimed
+      const open = RENAME_AUTOMATION_JQL_VERDICT;
+      const several = jqlNamed.length > 1;
+      const gone = FIELD_DOES_NOT_EXIST(jqlNamed[0]!.asWritten);
+      parts.push({ effect: 'MAY_CHANGE', rule: open.rule,
+        text: unsettledPartText(open.consequence(andList(jqlNamed.map(componentWords)), several, gone), UNSETTLED_IF_UNUSED.rename(several ? 'they' : 'it')),
+        summary: UNSETTLED_SUMMARY.renameAutomation });
     } else if (jqlNamed.length > 0) {
       const open = RENAME_AUTOMATION_JQL_VERDICT;
       parts.push({ effect: open.effect, rule: open.rule, text: open.consequence(andList(jqlNamed.map(componentWords)), jqlNamed.length > 1, FIELD_DOES_NOT_EXIST(jqlNamed[0]!.asWritten)), summary: open.summary() });

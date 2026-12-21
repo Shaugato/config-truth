@@ -43,7 +43,8 @@ The app stores, in Forge storage (Atlassian's key-value storage for this app, on
 - where workflow rules name a custom field: the rule type and the path of the setting that names it. For a rule from
   another app, a settings key that is not a plain name is written as `*`. Setting values are not stored
 - the status and warnings of the latest crawl; while a crawl waits for Jira's hourly limit on the app's calls, the
-  stage and position it will go on from and when; and a short index of crawl runs (each run id, whether it still needs
+  stage and position it will go on from and when; the number of points of Jira's hourly limit this site's crawl has
+  used in the current hour; and a short index of crawl runs (each run id, whether it still needs
   cleaning, and how far that cleanup has got), used to remove older runs
 - the automation references you imported, if any
 - your site's base URL, used to build links into Jira

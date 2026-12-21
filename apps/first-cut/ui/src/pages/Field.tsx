@@ -56,7 +56,7 @@ import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_CONTEXT_REFUSAL, LOCKED_FIELD_REFUS
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
   EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
-  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, schemesUnreadReachLabel, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
+  idleSchemesPhrase, idleSchemeUseNote, keptLine, ownSchemeWords, unplacedFieldNote, UNPLACED_MORE_NOTE, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, schemesUnreadReachLabel, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
   rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
@@ -117,8 +117,9 @@ export function onlyUnlistedReason(n: number): string {
 function normaliseOptions(
   v: FieldOptions | null,
 ): (FieldOptions &
-  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme' | 'liveDescription'>> &
-  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds' | 'idleSchemes' | 'schemesUnread'>) | null {
+  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme' | 'liveDescription' | 'availabilityUnplaced'>> &
+  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds' | 'idleSchemes' | 'schemesUnread'> &
+  { outsideSchemeProjectKeys: string[] }) | null {
   if (!v) return null;
   const o = v as FieldOptions & Partial<FieldOptionsAnswer>;
   return {
@@ -138,6 +139,7 @@ function normaliseOptions(
     unreachedConfigIds: o.unreachedConfigIds ?? null,
     idleSchemes: o.idleSchemes ?? [],
     schemesUnread: o.schemesUnread ?? false,
+    outsideSchemeProjectKeys: o.outsideSchemeProjectKeys ?? [],
   };
 }
 
@@ -434,8 +436,19 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const fieldLink = siteUrl(baseUrl, fieldPath);
 
   const holding = schemes.filter((s) => s.holdsField);
-  // the engine's model-aware project list: on a field-schemes site the projects whose scheme holds the field for a work type they use
-  const availableKeys = projects.map((p) => p.key).sort();
+  /**
+   * the projects where Jira lists the field although their field scheme does not hold it (some product fields): the
+   * engine's project list includes them, but no field scheme grants them, so the lede names them apart
+   */
+  const outsideKeys = [...(opts?.outsideSchemeProjectKeys ?? [])].sort();
+  const outsideSet = new Set(outsideKeys);
+  /** a field in no field scheme a project uses whose availability outside the field schemes is open: where it is available is not known */
+  const unplaced = opts?.availabilityUnplaced ?? null;
+  /** what is known of such a field: with projects the crawl named outside their scheme (it names 5 per field), that Jira lists more */
+  const unplacedNoteOf = (state: NonNullable<typeof unplaced>): string => (outsideKeys.length > 0 ? UNPLACED_MORE_NOTE : unplacedFieldNote(state));
+  // the engine's model-aware project list: on a field-schemes site the projects whose scheme holds the field for a work
+  // type they use (and those where Jira lists it outside their scheme, said apart: outsideKeys)
+  const availableKeys = projects.map((p) => p.key).filter((k) => !outsideSet.has(k)).sort();
   /**
    * the holding schemes that make the field available somewhere: those with a project in that list. A scheme can hold the
    * field only for work types its projects do not use (Epic Name in a service desk's scheme), and then grants nothing.
@@ -447,7 +460,10 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   /** every scheme holding the field makes it available somewhere: the lede says "available in X through N field schemes" */
   const grantsThroughAll = granting.length === holding.length && idleSchemes.length === 0;
   /** the projects the field is available in, shortened: "all projects" when the engine's reach says every project (as the Fields page) */
-  const availableText = projectKeysText(availableKeys, (summary?.projectReach ?? 0) < 0 && availableKeys.length > 1);
+  const availableText = projectKeysText(availableKeys, (summary?.projectReach ?? 0) < 0 && outsideKeys.length === 0 && availableKeys.length > 1);
+  const outsideText = projectKeysText(outsideKeys);
+  /** the lede's words for the projects where Jira lists the field outside their field scheme */
+  const outsidePhrase = `${outsideText.text} outside ${ownSchemeWords(outsideKeys.length)} (Jira makes some product fields available outside field schemes)`;
   const liveProjectCount = opts?.liveProjectCount ?? null;
   /** a scheme's projects, shortened the same way ("all projects" when every live project uses it) */
   const schemeKeysText = (s: SchemeOption) => projectKeysText(s.projectKeys, schemeCoversEveryProject(s, liveProjectCount));
@@ -524,7 +540,26 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
             {summary.field.isLocked ? ' · locked by Jira' : ''}
             {' · '}
             {model === 'fieldSchemes' ? (
-              holding.length === 0
+              holding.length === 0 && unplaced !== null && outsideKeys.length > 0
+                ? // Jira lists it outside field schemes in more projects than the crawl named: the named ones, then the rest is open
+                  (
+                    <>
+                      {'in no field scheme a project uses; available in '}
+                      <span title={outsideText.full ?? undefined}>{outsidePhrase}</span>
+                      {`; ${UNPLACED_MORE_NOTE}`}
+                    </>
+                  )
+                : holding.length === 0 && unplaced !== null
+                ? // no field scheme a project uses holds it, and whether Jira makes it available anyway is open
+                  `in no field scheme a project uses; ${unplacedFieldNote(unplaced)}`
+                : holding.length === 0 && outsideKeys.length > 0
+                ? (
+                  <>
+                    {'in no field scheme a project uses; available in '}
+                    <span title={outsideText.full ?? undefined}>{outsidePhrase}</span>
+                  </>
+                )
+                : holding.length === 0
                 ? // a scheme no listed project uses can still hold it (one only a project the app cannot see uses, or none)
                   (idleSchemesPhrase(idleSchemes) ?? 'in no field scheme, so available in no project')
                 : (
@@ -532,8 +567,16 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                   // no listed project granting it, a scheme a project the app cannot see uses makes it "no project the app can see"
                   <>
                     {grantsThroughAll ? 'available in ' : `held by ${plural(holding.length + idleSchemes.length, 'field scheme')}; available in `}
-                    <span title={availableText.full ?? undefined}>{availableText.text || noProjectText(idleSchemes)}</span>
-                    {grantsThroughAll ? ` through ${plural(holding.length, 'field scheme')}` : ''}
+                    {availableText.text === '' && outsideKeys.length > 0 ? null : (
+                      <span title={availableText.full ?? undefined}>{availableText.text || noProjectText(idleSchemes)}</span>
+                    )}
+                    {grantsThroughAll && availableText.text !== '' ? ` through ${plural(holding.length, 'field scheme')}` : ''}
+                    {outsideKeys.length > 0 ? (
+                      <>
+                        {availableText.text === '' ? 'only ' : ', and in '}
+                        <span title={outsideText.full ?? undefined}>{outsidePhrase}</span>
+                      </>
+                    ) : null}
                   </>
                 )
             ) : schemesUnread ? (
@@ -611,7 +654,10 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                   <dd>
                     {/* the schemes a listed project uses, then those none uses (idleSchemes): "none holds it" only when both are empty */}
                     {holding.length === 0 && (opts?.idleSchemes ?? []).length === 0 ? (
-                      <span className="muted">none holds it</span>
+                      <span className="muted">
+                        none holds it
+                        {unplaced !== null ? `; ${unplacedNoteOf(unplaced)}` : ''}
+                      </span>
                     ) : (
                       <ul className="plain-list">
                         {holding.map((s) => (
@@ -628,8 +674,14 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                             {s.name} <span className="muted">({idleSchemeUseNote(s.use)})</span>
                           </li>
                         ))}
+                        {holding.length === 0 && unplaced !== null ? <li className="muted">No field scheme a project uses holds it; {unplacedNoteOf(unplaced)}</li> : null}
                       </ul>
                     )}
+                    {outsideKeys.length > 0 ? (
+                      <div className="muted small" title={outsideText.full ?? undefined}>
+                        Jira lists it in {outsideText.text} although {ownSchemeWords(outsideKeys.length)} {outsideKeys.length === 1 ? 'does' : 'do'} not hold it (some product fields are available outside field schemes)
+                      </div>
+                    ) : null}
                   </dd>
                 </>
               ) : null}

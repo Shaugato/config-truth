@@ -17,11 +17,18 @@
 // Writes `fieldConfigs`, `fieldConfigItems`, `fieldConfigSchemes`.
 // Projects with no scheme use the default configuration: they are recorded under a synthetic scheme with id
 // DEFAULT_SCHEME_ID so the reach of the default configuration is in the snapshot.
-// Cursor: `<seq>:<id of the last configuration read>`. A resume lists the configurations again and goes on after that
-// configuration, found by id (never by its old index: a configuration deleted since the checkpoint would shift the
-// next one under it); when it is gone, every configuration whose items are not stored yet is read (a configuration
-// with no hidden or required custom field stores none, so it is read again). Items of configurations no longer listed
-// are dropped. A cursor naming the last configuration means only the scheme calls remain.
+// Cursor: `<seq>:list:<id of the last configuration read>`. `fieldConfigs` holds the whole list from the first
+// invocation on, and a resume goes on after that configuration in the stored list, found by id, without listing the
+// configurations again: the list costs 1 point per page plus 1 per configuration of Jira's hourly app quota, which on
+// every resume would add up (and would count toward the 10,000-point checkpoint, src/crawl/long-wait.ts). A
+// configuration deleted since the list was read answers 404 on its fields and gets the usual warning; one made since
+// is not read (as for one made after the list was read in one invocation). A cursor of the older form `<seq>:<id>` (a
+// run checkpointed by an earlier version), or one whose configuration the stored list does not hold, lists the
+// configurations again (those points do not count toward the checkpoint) and goes on after that configuration, found by
+// id (never by its old index: a configuration deleted since the checkpoint would shift the next one under it); when it
+// is gone, every configuration whose items are not stored yet is read (a configuration with no hidden or required
+// custom field stores none, so it is read again), and items of configurations no longer listed are dropped. A cursor
+// naming the last configuration means only the scheme calls remain.
 import { JiraHttpError, JiraLongWaitError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import { fieldModelOf } from '../impact/field-model';
 import { FIELD_SCHEMES_UNUSED_PREFIX } from './field-schemes';
@@ -30,6 +37,8 @@ import type { StageContext, StageRunner } from './stage';
 import { EXPERIMENTAL_API, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isCustomFieldId, mergeByKey, seqCursor, str } from './shared';
 
 const PAGE = 50;
+/** The cursor tail of a checkpoint whose configuration list is stored (`fieldConfigs`): `list:<id>`. */
+const LIST_TAIL = 'list:';
 /**
  * Page size of a configuration's items: Jira's own cap there (a read-only probe on the test site, 22 Dec 2026: maxResults
  * 1000 answered maxResults 200). Every configuration lists nearly every field, and the endpoint takes no filter
@@ -166,34 +175,57 @@ export const fieldConfigsStage: StageRunner = {
       ctx.warn(NOT_USED_WARNING);
       return { done: true, count: 0 };
     }
-    const rawConfigs = await collectFirstCall<unknown>(
-      ctx,
-      'fieldConfigs',
-      pageOffset<unknown>(ctx.fetch, '/rest/api/3/fieldconfiguration', PAGE, fetchOpts(ctx)),
-      'the app may not read field configurations on this site',
-    );
-    if (rawConfigs === null) {
-      for (const key of ['fieldConfigs', 'fieldConfigItems', 'fieldConfigSchemes'] as const) await ctx.write(key, []);
-      return { done: true, count: 0 };
+    const tail = cursorParts(ctx.cursor).tail;
+    const fromList = tail !== null && tail.startsWith(LIST_TAIL) ? tail.slice(LIST_TAIL.length) : null;
+    let configs: FieldConfigRec[] | null = null;
+    let items: FieldConfigItem[] = [];
+    let todo: FieldConfigRec[] = [];
+    if (fromList !== null) {
+      // a resume from the list stored at the first invocation: nothing is listed again
+      const storedList = await ctx.read('fieldConfigs');
+      const at = storedList.findIndex((c) => c.id === fromList);
+      if (at >= 0) {
+        configs = storedList;
+        items = await ctx.read('fieldConfigItems');
+        todo = storedList.slice(at + 1);
+        ctx.log(`fieldConfigs: going on from the configuration list stored at the first invocation: ${todo.length} of ${storedList.length} configurations left`);
+      } else {
+        ctx.log(`fieldConfigs: the stored configuration list does not hold the checkpoint's configuration ${fromList}; listing the configurations again`);
+      }
     }
-    const configs = rawConfigs.flatMap((r) => {
-      const c = parseConfig(r);
-      return c ? [c] : [];
-    });
-    await ctx.write('fieldConfigs', configs);
+    if (configs === null) {
+      const rawConfigs = await collectFirstCall<unknown>(
+        ctx,
+        'fieldConfigs',
+        pageOffset<unknown>(ctx.fetch, '/rest/api/3/fieldconfiguration', PAGE, fetchOpts(ctx)),
+        'the app may not read field configurations on this site',
+      );
+      if (rawConfigs === null) {
+        for (const key of ['fieldConfigs', 'fieldConfigItems', 'fieldConfigSchemes'] as const) await ctx.write(key, []);
+        return { done: true, count: 0 };
+      }
+      const listedConfigs = rawConfigs.flatMap((r) => {
+        const c = parseConfig(r);
+        return c ? [c] : [];
+      });
+      configs = listedConfigs;
+      await ctx.write('fieldConfigs', listedConfigs);
+      // the list is read: only the configurations' own reads count toward the points checkpoint
+      ctx.startPointsCount?.();
 
-    const listed = new Set(configs.map((c) => c.id));
-    const stored: FieldConfigItem[] = ctx.cursor === null ? [] : await ctx.read('fieldConfigItems');
-    let items = stored.filter((it) => listed.has(it.configId));
-    let todo: FieldConfigRec[] = configs;
-    if (ctx.cursor !== null) {
-      const lastId = cursorParts(ctx.cursor).tail;
-      const at = configs.findIndex((c) => c.id === lastId);
-      if (at >= 0) todo = configs.slice(at + 1);
-      else {
-        const read = new Set(items.map((it) => it.configId));
-        todo = configs.filter((c) => !read.has(c.id));
-        ctx.log(`fieldConfigs: the checkpoint's configuration ${lastId ?? '(none)'} is not listed now; reading every configuration with no stored items`);
+      const listed = new Set(listedConfigs.map((c) => c.id));
+      const stored: FieldConfigItem[] = ctx.cursor === null ? [] : await ctx.read('fieldConfigItems');
+      items = stored.filter((it) => listed.has(it.configId));
+      todo = listedConfigs;
+      if (ctx.cursor !== null) {
+        const lastId = fromList ?? tail;
+        const at = listedConfigs.findIndex((c) => c.id === lastId);
+        if (at >= 0) todo = listedConfigs.slice(at + 1);
+        else {
+          const read = new Set(items.map((it) => it.configId));
+          todo = listedConfigs.filter((c) => !read.has(c.id));
+          ctx.log(`fieldConfigs: the checkpoint's configuration ${lastId ?? '(none)'} is not listed now; reading every configuration with no stored items`);
+        }
       }
     }
     const added: FieldConfigItem[] = [];
@@ -203,7 +235,7 @@ export const fieldConfigsStage: StageRunner = {
       if (ctx.outOfTime()) {
         items = mergeByKey(items, added, itemKey);
         await ctx.write('fieldConfigItems', items);
-        return { done: false, cursor: seqCursor(ctx.cursor, config.id), count: configs.length };
+        return { done: false, cursor: seqCursor(ctx.cursor, `${LIST_TAIL}${config.id}`), count: configs.length };
       }
     }
     items = mergeByKey(items, added, itemKey);

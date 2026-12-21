@@ -51,8 +51,12 @@ function schemeSite(projectIds: readonly string[], projects: Record<string, unkn
 const VISIBLE = FS_PROJECTS.filter((p) => p.id !== '10036' && p.id !== '10039').map((p) => p.id);
 const APPS_UNSEEN = 'fieldSchemes: no project APPS (10036) is visible to the app, but it uses field scheme 36 (Quillbrook Apps field scheme), so the app does not read that project\'s screen scheme, workflow scheme or issues, and a report names it only where a filter, board, automation rule or workflow lists it (the app may lack Browse permission there, or the project is archived or was created during the crawl)';
 const ITS_UNSEEN = 'fieldSchemes: no project ITS (10039) is visible to the app, but it uses field scheme 35 (Jira Service Management Field Configuration Scheme for Space ITS), so the app does not read that project\'s screen scheme, workflow scheme or issues, and a report names it only where a filter, board, automation rule or workflow lists it (the app may lack Browse permission there, or the project is archived or was created during the crawl)';
-/** Design (customfield_10040) is in no scheme at all: the one field truly available nowhere */
-const DESIGN_ONLY = 'fieldSchemes: 1 custom field is in no field scheme and is available in no company-managed project: Design (customfield_10040)';
+/**
+ * Design (customfield_10040) is in no scheme at all: the one field available in no project the app asked. A live
+ * project the app cannot see uses a field scheme, and Jira can make a product field available there outside its scheme,
+ * so the claim covers only the projects the app can see.
+ */
+const DESIGN_ONLY = 'fieldSchemes: 1 custom field is in no field scheme and is available in no company-managed project the app can see: Design (customfield_10040)';
 
 function meta(warnings: string[]): StageMeta {
   return { stage: 'fieldSchemes', status: 'done', cursor: null, count: 0, startedAt: null, finishedAt: null, error: null, warnings } as unknown as StageMeta;
@@ -122,12 +126,13 @@ describe('a live project on a field scheme that the app cannot see', () => {
   });
 
   it('parses and writes the cursor flags, old cursors included', () => {
-    expect(parseSchemesCursor('3')).toEqual({ index: 3, goneEarlier: false, unseenEarlier: [] });
-    expect(parseSchemesCursor('3:gone')).toEqual({ index: 3, goneEarlier: true, unseenEarlier: [] });
-    expect(parseSchemesCursor('3:gone:unseen=35,36')).toEqual({ index: 3, goneEarlier: true, unseenEarlier: ['35', '36'] });
-    expect(schemesCursor(3, false, ['35'])).toBe('3:unseen=35');
-    expect(schemesCursor(3, true, ['35', '36'])).toBe('3:gone:unseen=35,36');
-    expect(parseSchemesCursor(schemesCursor(2, false, ['a:b', 'c,d']))).toEqual({ index: 2, goneEarlier: false, unseenEarlier: ['a:b', 'c,d'] });
+    expect(parseSchemesCursor('3')).toEqual({ index: 3, goneEarlier: false, goneCount: 0, unseenEarlier: [] });
+    // a cursor written before the count reads as one scheme left out
+    expect(parseSchemesCursor('3:gone')).toEqual({ index: 3, goneEarlier: true, goneCount: 1, unseenEarlier: [] });
+    expect(parseSchemesCursor('3:gone=2:unseen=35,36')).toEqual({ index: 3, goneEarlier: true, goneCount: 2, unseenEarlier: ['35', '36'] });
+    expect(schemesCursor(3, 0, ['35'])).toBe('3:unseen=35');
+    expect(schemesCursor(3, 2, ['35', '36'])).toBe('3:gone=2:unseen=35,36');
+    expect(parseSchemesCursor(schemesCursor(2, 0, ['a:b', 'c,d']))).toEqual({ index: 2, goneEarlier: false, goneCount: 0, unseenEarlier: ['a:b', 'c,d'] });
   });
 });
 

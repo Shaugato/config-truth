@@ -1,6 +1,6 @@
 // Pure helpers for the page: labels, times, sorting, the crawl trace and the "not covered" list. No React, no DOM,
 // so test/ui/format.test.ts runs them in plain vitest.
-import type { AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse } from '../../src/api';
+import type { AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse, OutsideSchemeReach, UnplacedState } from '../../src/api';
 import type { ChangeSpec, Effect, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { FieldModel } from '../../src/impact/field-model';
 import { fieldModelOf } from '../../src/impact/field-model';
@@ -178,6 +178,62 @@ export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfi
 }
 
 /**
+ * The Reach cell of a field that no field scheme a project uses holds and whose availability outside the field schemes is
+ * open (the fields.list answer's unplacedAvailability): Jira lists it as available in a company-managed project without
+ * the crawl recording which ('listed'), or the crawl could not tell whether Jira does ('unsettled'). Its reach is then
+ * not known, so the cell names no count.
+ */
+export function unplacedReachLabel(state: UnplacedState): string {
+  return state === 'listed'
+    ? 'Not known: in no field scheme, but Jira lists it as available in a company-managed project (which one was not recorded)'
+    : 'Not known: in no field scheme, and the crawl could not tell whether Jira makes it available outside field schemes';
+}
+
+/**
+ * The Field page's words, after "in no field scheme a project uses", for such a field (unplacedReachLabel): what is
+ * known of where it is available.
+ */
+export function unplacedFieldNote(state: UnplacedState): string {
+  return state === 'listed'
+    ? 'Jira lists it as available in a company-managed project anyway (which one was not recorded)'
+    : 'the crawl could not tell whether Jira makes it available outside field schemes, so where it is available is not known';
+}
+
+/**
+ * The words, after "in no field scheme a project uses", for such a field when Jira also lists it outside field schemes in
+ * more projects than the crawl named (the crawl names 5 per field, then ", and N more"): the named projects are said
+ * apart, and this says the rest is not known.
+ */
+export const UNPLACED_MORE_NOTE = 'Jira lists it as available outside field schemes in more projects than the crawl named (see the crawl status), so where else it is available is not known';
+
+/**
+ * The Reach cell of a field in no field scheme a project uses that Jira lists outside field schemes in more projects than
+ * the crawl named (both unplacedAvailability and outsideSchemeReach): the projects it knows, then that the rest is not known.
+ */
+export function unplacedOutsideReachLabel(projectReach: number, split: OutsideSchemeReach): string {
+  if (projectReach < 0) return outsideReachLabel(projectReach, split);
+  return `At least ${outsideReachLabel(projectReach, split)}; Jira lists it in more projects than the crawl named`;
+}
+
+/** "its field scheme" for one project, "their field schemes" for several. */
+export function ownSchemeWords(projects: number): string {
+  return projects === 1 ? 'its field scheme' : 'their field schemes';
+}
+
+/**
+ * The Reach cell of a field Jira lists in some project outside that project's field scheme (the fields.list answer's
+ * outsideSchemeReach): the count, then how it splits, so the field schemes are not credited with those projects.
+ */
+export function outsideReachLabel(projectReach: number, split: OutsideSchemeReach): string {
+  const parts = [
+    ...(split.schemes > 0 ? [`${split.schemes} through field schemes`] : []),
+    `${split.outside} outside ${ownSchemeWords(split.outside)}`,
+    ...(split.other > 0 ? [`${split.other} on no field scheme the crawl recorded`] : []),
+  ];
+  return `${projectReach < 0 ? 'All projects' : plural(projectReach, 'project')}: ${parts.join(', ')}`;
+}
+
+/**
  * The reach of a field on a field-schemes site whose field schemes the crawl could not read (schemesUnreadOnSchemesSite):
  * the engine then counts the company-managed projects, where the field may be available (-1 when that is every project);
  * the contexts tell nothing there.
@@ -186,6 +242,24 @@ export function schemesUnreadReachLabel(projectReach: number): string {
   if (projectReach < 0) return 'May be available in every project (field schemes not read)';
   if (projectReach === 0) return 'No company-managed projects (field schemes not read)';
   return `May be available in ${plural(projectReach, 'company-managed project')} (field schemes not read)`;
+}
+
+/** A snapshot read over more than this before its "as of" says so on the Overview (readSpanOf). */
+export const READ_SPAN_NOTE_MS = 60 * 60 * 1000;
+
+/**
+ * When reading the snapshot began (the earliest start of its stages) and how many whole hours before its "as of", when
+ * that is more than READ_SPAN_NOTE_MS: a crawl that waited for Jira's hourly limit, or for this site's share of it, can
+ * take many hours, and the "as of" is when it finished, so what its first stages read is older than that. Null otherwise.
+ */
+export function readSpanOf(coverage: Pick<AnswerOf<'snapshot.coverage'>, 'asOf' | 'stages'> | null): { from: string; hours: number } | null {
+  if (!coverage) return null;
+  const end = Date.parse(coverage.asOf);
+  const starts = coverage.stages.map((s) => (s.startedAt === null ? NaN : Date.parse(s.startedAt))).filter((t) => Number.isFinite(t));
+  if (!Number.isFinite(end) || starts.length === 0) return null;
+  const first = Math.min(...starts);
+  if (end - first <= READ_SPAN_NOTE_MS) return null;
+  return { from: new Date(first).toISOString(), hours: Math.floor((end - first) / READ_SPAN_NOTE_MS) };
 }
 
 /** Whether the coverage answer is of a field-schemes site whose field schemes were not read (null coverage: no). */

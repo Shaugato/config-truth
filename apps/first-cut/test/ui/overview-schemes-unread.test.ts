@@ -3,11 +3,8 @@
 // and the activity trace must not say the previous stage read the field schemes, and the Field model row says what the
 // Fields and Field pages say: field schemes, not read.
 //
-// jsdom is loaded by path from the workspace's qa/integration package, as in pages.test.ts; the page tests are skipped
-// where that package is not installed.
-import { existsSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, MethodName } from '../../src/api';
 import { NOT_USED_WARNING } from '../../src/crawl/field-configs';
@@ -15,8 +12,6 @@ import type { CrawlStatus, Snapshot } from '../../src/model/types';
 import type { Transport } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../../../qa/integration/node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -25,8 +20,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   const globals: Record<string, unknown> = { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true };
@@ -100,7 +94,7 @@ function modelRow(el: HTMLElement): string {
   return dt?.nextElementSibling?.textContent ?? '';
 }
 
-describe.skipIf(!HAS_JSDOM)('Overview: field schemes not read on a field-schemes site', () => {
+describe('Overview: field schemes not read on a field-schemes site', () => {
   it('the Field configurations row and the trace say the field schemes were not read, and the Field model row says field schemes, not read', async () => {
     const el = await mountOverview(schemesUnread);
     await waitFor(() => modelRow(el) !== '', 'the Field model row');

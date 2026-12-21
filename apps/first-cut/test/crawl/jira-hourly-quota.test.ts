@@ -131,7 +131,8 @@ describe('a crawl that runs into Jira\'s hourly app quota', () => {
     expect(st?.state).toBe('running');
     expect(st?.stages.contexts.status).toBe('running');
     expect(st?.stages.contexts.error).toBeNull();
-    expect(st?.stages.contexts.warnings).toEqual(['contexts: waiting: Jira’s hourly limit on this app’s calls is used up; the crawl goes on from this stage\'s last checkpoint after 00:41 UTC']);
+    // the first context read got the answer: the stage has no checkpoint, so it starts again after the wait
+    expect(st?.stages.contexts.warnings).toEqual(['contexts: waiting: Jira’s hourly limit on this app’s calls is used up; the crawl starts this stage again after 00:41 UTC']);
     for (const s of AFTER_CONTEXTS) expect(st?.stages[s].status).toBe('pending');
     expect((await h.store.getLatest())?.runId).toBe('r-old');
   });

@@ -163,15 +163,20 @@ describe('fieldConfigs stage', () => {
     const jira = fakeJira(routes);
     const first = fakeCtx(jira.fetch, { outOfTimeAfter: 1 });
     await seed(first, 'projects', PROJECTS);
-    expect(await fieldConfigsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:10000', count: 2 });
+    expect(await fieldConfigsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:list:10000', count: 2 });
     expect(await first.ctx.read('fieldConfigSchemes')).toEqual([]);
-    const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:10000' });
+    const listing = (c: string) => /^\/rest\/api\/3\/fieldconfiguration\?/.test(c);
+    const listedFirst = jira.calls.filter(listing).length;
+    const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:list:10000' });
     expect(await fieldConfigsStage.run(second.ctx)).toEqual({ done: true, count: 2 });
     // the probe runs on the fresh call only
     expect(jira.calls.filter((c) => c.startsWith('/rest/api/3/config/fieldschemes'))).toHaveLength(1);
     expect(await second.ctx.read('fieldConfigItems')).toHaveLength(2);
     expect(await second.ctx.read('fieldConfigSchemes')).toHaveLength(3);
     expect(jira.calls.filter((c) => c.includes('/10000/fields'))).toHaveLength(3);
+    // the resume goes on from the list stored at the first invocation: the configurations are listed once
+    expect(listedFirst).toBe(2); // two pages of one
+    expect(jira.calls.filter(listing)).toHaveLength(listedFirst);
   });
 
   it('skips the stage on a 403 first call', async () => {

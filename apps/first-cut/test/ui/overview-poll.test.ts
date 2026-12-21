@@ -3,11 +3,8 @@
 // that installs the app shares. So the page backs off while the stage table says the same, starts again from the short
 // wait when it changes, and does not read at all while its tab is hidden. The fixture keeps its fixed 3 s demo pace.
 //
-// jsdom is loaded by path from the workspace's qa/integration package, as in pages.test.ts; the page tests are skipped
-// where that package is not installed.
-import { existsSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, MethodName } from '../../src/api';
 import type { CrawlStatus } from '../../src/model/types';
@@ -16,8 +13,6 @@ import { createFixtureTransport } from '../../ui/src/transport-fixture';
 import { POLL_TIMING, nextPollMs } from '../../ui/src/pages/Overview';
 import type { PollTiming } from '../../ui/src/pages/Overview';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../../../qa/integration/node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -26,8 +21,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   const globals: Record<string, unknown> = { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true };
@@ -40,7 +34,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const unmounts: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const u of unmounts.splice(0)) await u();
-  if (HAS_JSDOM) setHidden(false);
+  setHidden(false);
 });
 
 async function act(fn: () => unknown | Promise<unknown>): Promise<void> {
@@ -125,7 +119,7 @@ describe('the Overview reads crawl.status less often while nothing changes', () 
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Overview page: the crawl.status poll backs off, resets on a change, and stops while the tab is hidden', () => {
+describe('Overview page: the crawl.status poll backs off, resets on a change, and stops while the tab is hidden', () => {
   const timing: PollTiming = { firstMs: 60, maxMs: 240, fixtureMs: 60 };
 
   it('in Jira: while the status says the same, each wait is twice the one before, up to the cap', async () => {

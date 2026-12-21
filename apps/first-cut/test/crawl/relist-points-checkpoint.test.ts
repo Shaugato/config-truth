@@ -72,6 +72,9 @@ async function boardsRun(store: SnapshotStore, runId: string): Promise<void> {
   await store.setCurrent(status);
 }
 
+/** These runs test the points checkpoint alone; the hourly share (test/crawl/hourly-share.test.ts) would make them wait. */
+const NO_SHARE = Number.POSITIVE_INFINITY;
+
 /** Runs the chain to its end (at most `max` invocations); answers the invocations made. */
 async function drain(first: CrawlEvent, deps: Omit<ConsumerDeps, 'enqueue'>, max: number): Promise<number> {
   const queue: CrawlEvent[] = [];
@@ -94,7 +97,7 @@ describe('boards: a list that alone costs the points checkpoint', () => {
     await boardsRun(store, runId);
     const site = boardSite(n);
     let t = Date.parse('2026-12-22T00:00:00.000Z');
-    const invocations = await drain({ runId, stage: 'boards' }, { store, fetch: site.fetch, runners: [boardsStage], now: () => new Date((t += 10)) }, 200);
+    const invocations = await drain({ runId, stage: 'boards' }, { store, fetch: site.fetch, runners: [boardsStage], hourlySharePoints: NO_SHARE, now: () => new Date((t += 10)) }, 200);
     const st = await store.getCurrent();
     expect(st?.stages.boards.status).toBe('done');
     expect(st?.stages.boards.count).toBe(n);
@@ -140,7 +143,7 @@ describe('the consumer: points spent before startPointsCount do not count toward
       },
     });
     let t = Date.parse('2026-12-22T00:00:00.000Z');
-    await drain({ runId, stage: 'boards' }, { store, fetch, runners: [lister(true)], now: () => new Date((t += 1)) }, 50);
+    await drain({ runId, stage: 'boards' }, { store, fetch, runners: [lister(true)], hourlySharePoints: NO_SHARE, now: () => new Date((t += 1)) }, 50);
     // 1,000 items of 2 points each: one invocation
     expect(perInvocation).toEqual([1000]);
 
@@ -150,7 +153,7 @@ describe('the consumer: points spent before startPointsCount do not count toward
     st!.state = 'running';
     st!.stages.boards = emptySnapshot(runId, '').stages.boards;
     await store.setCurrent(st!);
-    await drain({ runId, stage: 'boards' }, { store, fetch, runners: [lister(false)], now: () => new Date((t += 1)) }, 3);
+    await drain({ runId, stage: 'boards' }, { store, fetch, runners: [lister(false)], hourlySharePoints: NO_SHARE, now: () => new Date((t += 1)) }, 3);
     expect(perInvocation).toEqual([1, 1, 1]);
   });
 });

@@ -35,6 +35,8 @@ export async function wholeFieldsList(transport: Pick<Transport, 'invoke'>): Pro
     const fields = [...first.value.fields];
     const idleSchemeUse = { ...(first.value.idleSchemeUse ?? {}) };
     const usedToo = { ...(first.value.unseenSchemeUseOfUsedFields ?? {}) };
+    const unplaced = { ...(first.value.unplacedAvailability ?? {}) };
+    const outsideReach = { ...(first.value.outsideSchemeReach ?? {}) };
     let offset = 0;
     let next = first.value.nextOffset;
     let changed = false;
@@ -52,9 +54,13 @@ export async function wholeFieldsList(transport: Pick<Transport, 'invoke'>): Pro
       fields.push(...page.value.fields);
       Object.assign(idleSchemeUse, page.value.idleSchemeUse ?? {});
       Object.assign(usedToo, page.value.unseenSchemeUseOfUsedFields ?? {});
+      Object.assign(unplaced, page.value.unplacedAvailability ?? {});
+      Object.assign(outsideReach, page.value.outsideSchemeReach ?? {});
       next = page.value.nextOffset;
     }
-    if (!changed) return { ok: true, value: { asOf, fields, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, total: fields.length } };
+    if (!changed) {
+      return { ok: true, value: { asOf, fields, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, unplacedAvailability: unplaced, outsideSchemeReach: outsideReach, total: fields.length } };
+    }
   }
   return { ok: false, error: toAnswerError(new Error('SNAPSHOT_CHANGED')) };
 }

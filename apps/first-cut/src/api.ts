@@ -69,6 +69,26 @@ export interface FieldOptions {
 export type IdleSchemeUse = 'none' | 'unseen' | 'maybeUnseen';
 
 /**
+ * How a custom field that no field scheme a project uses holds may still be available (src/impact/index.ts
+ * SnapshotIndex.availabilityUnplaced): 'listed' when the crawl found that Jira lists it as available in some
+ * company-managed project without recording which, 'unsettled' when the crawl could not tell whether Jira makes it
+ * available outside the field schemes.
+ */
+export type UnplacedState = 'listed' | 'unsettled';
+
+/**
+ * How a field's reach splits on a field-schemes site where Jira lists the field in a project outside that project's
+ * field scheme (src/impact/outside-schemes.ts outsideAvailability): `schemes` projects get it through a field scheme that
+ * holds it, `outside` only outside their field scheme, and `other` are company-managed projects on no field scheme the
+ * crawl recorded (availability there not known).
+ */
+export interface OutsideSchemeReach {
+  schemes: number;
+  outside: number;
+  other: number;
+}
+
+/**
  * Which part of one export an automation.import call carries, when the page sends the export in several calls. The
  * page picks importId once per file; index counts from 0. The resolver treats the parts as one import, so the stored
  * import time moves forward when the whole file replaces every stored rule (see mergeAutomationImport).
@@ -84,10 +104,37 @@ export interface Methods {
   'crawl.status': {
     payload: Record<string, never>;
     /** live: the current run is running AND has shown an event in the last 20 minutes (a dead run can be restarted) */
-    answer: { current: CrawlStatus | null; live: boolean; latestRunId: string | null; latestAsOf: string | null };
+    answer: {
+      current: CrawlStatus | null;
+      live: boolean;
+      latestRunId: string | null;
+      latestAsOf: string | null;
+      /**
+       * True when Start crawl without `fresh` goes on with the current run instead of starting a new one: the run was
+       * waiting out a long wait from Jira, its chain of wait events stopped (not live), the record of its wait is kept, and
+       * it has been silent for less than RESUME_WAITING_RUN_MS. Absent or false otherwise.
+       */
+      resumable?: boolean;
+      /**
+       * True when Start a new crawl (crawl.start `fresh`) replaces the current run although it is live: it only waits for
+       * the next UTC hour because this site's crawl spent its hourly share of Jira's limit (src/resolver.ts
+       * shareWaitReplaceable). Absent or false otherwise.
+       */
+      replaceable?: boolean;
+      /**
+       * With `replaceable` true: the last moment (ISO time) Start a new crawl replaces the run, the end of its wait less
+       * the margin the resolver keeps before the run goes on by itself (src/resolver.ts SHARE_REPLACE_MARGIN_MS). The page
+       * stops offering it then, as it may not read the status again before.
+       */
+      replaceableUntil?: string;
+    };
   };
-  /** Starts a crawl. Refused with CRAWL_RUNNING while one runs. */
-  'crawl.start': { payload: Record<string, never>; answer: { runId: string } };
+  /**
+   * Starts a crawl. Refused with CRAWL_RUNNING while one runs, except that `fresh` replaces a run that only waits for the
+   * next hour on this site's hourly share (crawl.status `replaceable`). A stalled waiting run (crawl.status `resumable`)
+   * goes on from its last checkpoint and keeps its run id, unless `fresh` is true: then a new run reads everything again.
+   */
+  'crawl.start': { payload: { fresh?: boolean }; answer: { runId: string } };
   /** The snapshot's coverage: per stage, what was read, when, and what could not be. */
   'snapshot.coverage': {
     payload: Record<string, never>;
@@ -127,6 +174,17 @@ export interface Methods {
        * app cannot see, so its Reach cell must not blame work types alone.
        */
       unseenSchemeUseOfUsedFields?: Record<string, Exclude<IdleSchemeUse, 'none'>>;
+      /**
+       * Field-schemes sites: the custom fields in no field scheme a project uses whose availability outside the field
+       * schemes is open (UnplacedState). Their projectReach counts only the projects a field scheme gives them (and those
+       * on no recorded field scheme), not the company-managed projects where Jira may make them available.
+       */
+      unplacedAvailability?: Record<string, UnplacedState>;
+      /**
+       * Field-schemes sites: the fields Jira lists in some project outside that project's field scheme, with how their
+       * projectReach splits (OutsideSchemeReach).
+       */
+      outsideSchemeReach?: Record<string, OutsideSchemeReach>;
       /** how many custom fields the snapshot holds (every page) */
       total?: number;
       /** the offset of the next page; absent on the last page */
@@ -150,6 +208,12 @@ export interface Methods {
   /** The site's base URL and the current user's admin status, for links and the page header. */
   'site.info': { payload: Record<string, never>; answer: { baseUrl: string | null; appVersion: string | null; environment: string | null } };
 }
+
+/**
+ * How long a waiting run whose chain of wait events stopped may stay silent and still be continued by Start crawl. Past
+ * it the stages the run finished are too old to publish with a new "as of", so Start crawl starts a new run.
+ */
+export const RESUME_WAITING_RUN_MS = 24 * 60 * 60 * 1000;
 
 export type MethodName = keyof Methods;
 export type PayloadOf<M extends MethodName> = Methods[M]['payload'];

@@ -3,11 +3,8 @@
 // so the page must not say "No crawl has run yet" or "Nothing read yet", must not offer Start crawl, and must not list
 // the never-read Not covered lines under a coverage error as if they were the whole answer.
 //
-// jsdom is loaded by path from the workspace's qa/integration package, as in pages.test.ts; the page tests are skipped
-// where that package is not installed.
-import { existsSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, MethodName } from '../../src/api';
 import type { Transport } from '../../ui/src/transport';
@@ -15,8 +12,6 @@ import { createFixtureTransport } from '../../ui/src/transport-fixture';
 import { NEVER_READ } from '../../ui/src/format';
 import { STATUS_UNREAD_ACTIVITY, STATUS_UNREAD_STAGES, STATUS_UNREAD_START } from '../../ui/src/pages/Overview';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../../../qa/integration/node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -25,8 +20,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   const globals: Record<string, unknown> = { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true };
@@ -79,7 +73,7 @@ async function mountOverview(fail: (method: MethodName) => { code: string; messa
 
 const startButton = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => /crawl/i.test(b.textContent ?? ''));
 
-describe.skipIf(!HAS_JSDOM)('Overview when the crawl status cannot be read', () => {
+describe('Overview when the crawl status cannot be read', () => {
   it('says the status could not be read, not that no crawl has run; Start crawl is disabled with the reason; no never-read lines under the coverage error', async () => {
     const el = await mountOverview(() => QUOTA);
     const text = el.textContent ?? '';

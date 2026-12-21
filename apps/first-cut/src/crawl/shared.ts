@@ -309,6 +309,29 @@ const FOLDED_KINDS: readonly FoldedKind[] = [
 /** The stage prefix (`contexts: `) of a warning, or ''. */
 const stagePrefix = (w: string) => /^\w+: /.exec(w)?.[0] ?? '';
 
+/**
+ * Warnings the impact engine reads back as data, kept whatever the cap: each is written at most once per stage run (a
+ * summary line, not one per item), so keeping them costs at most a few lines. The fieldSchemes stage writes them in its
+ * closing check (src/crawl/field-schemes.ts outsideSchemeWarnings and checkConsistency), after one warning per live
+ * project the app cannot see, so on a site with dozens of archived projects they would otherwise be the ones dropped:
+ * - where Jira lists a custom field as available outside the project's field scheme (src/impact/outside-schemes.ts
+ *   outsideAvailability; without it a JSM product field reads as unavailable in the service project that has it);
+ * - the company-managed projects that were not asked that (src/impact/text.ts reads it for a Not covered line);
+ * - the custom fields in no field scheme a project uses, listed or not by Jira (outside-schemes.ts unplacedAvailability).
+ * Matched by text, not imported, as field-schemes.ts imports this file; test/crawl/warning-cap-data-lines.test.ts
+ * runs every one of those texts through it.
+ */
+const KEPT_PAST_CAP: readonly RegExp[] = [
+  /^fieldSchemes: Jira lists \d+ custom fields? as available in a project whose field scheme does not hold (?:it|them) /,
+  /^fieldSchemes: \d+ company-managed projects? (?:was|were) not asked which product fields Jira makes available there /,
+  /^fieldSchemes: \d+ custom fields? (?:is|are) (?:in no field scheme|only in field schemes no project uses)/,
+];
+
+/** Whether `w` is a warning addWarning keeps past the cap (KEPT_PAST_CAP). */
+export function keptPastCap(w: string): boolean {
+  return w.startsWith('fieldSchemes: ') && KEPT_PAST_CAP.some((re) => re.test(w));
+}
+
 
 /**
  * What addWarning knows of a folded line it built, so adding a field costs the same at 10 fields as at 10,000 (no
@@ -351,7 +374,8 @@ function remember(warnings: string[], kind: FoldedKind, state: FoldState): void 
 /**
  * Adds a warning once, within the cap; past the cap the last line counts what was dropped. A field whose contexts or
  * whose screens could not be read is never dropped: past the cap its id goes into one line per kind listing every such
- * field (FOLDED_KINDS). Line order: the kept warnings, then the folded lines, then the counting line.
+ * field (FOLDED_KINDS). A warning the engine reads as data (KEPT_PAST_CAP) is never dropped and does not count toward
+ * the cap. Line order: the kept warnings, then the folded lines, then the counting line.
  */
 export function addWarning(warnings: string[], message: string): void {
   if (warnings.includes(message)) return;
@@ -361,8 +385,9 @@ export function addWarning(warnings: string[], message: string): void {
   const isFolded = warnings.map((w) => foldedKindOf(warnings, w));
   const firstFolded = isFolded.findIndex((k) => k !== null);
   const foldedCount = isFolded.filter((k) => k !== null).length;
-  const kept = warnings.length - (overflow ? 1 : 0) - foldedCount;
-  if (kept < MAX_WARNINGS) {
+  const dataCount = warnings.filter((w, i) => isFolded[i] === null && keptPastCap(w)).length;
+  const kept = warnings.length - (overflow ? 1 : 0) - foldedCount - dataCount;
+  if (kept < MAX_WARNINGS || keptPastCap(message)) {
     const at = firstFolded >= 0 ? firstFolded : overflow ? warnings.length - 1 : warnings.length;
     warnings.splice(at, 0, message);
     return;

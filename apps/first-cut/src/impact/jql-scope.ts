@@ -4,7 +4,7 @@ import { outsideAvailability } from './outside-schemes';
 import { FILTER_CLAUSES, displayNameClauses, tokeniseJql } from '../crawl/jql-refs';
 import { unseenProjectSchemeIds } from '../crawl/field-schemes';
 import type { FieldRec } from '../model/types';
-import { hasLiveProject, type SnapshotIndex } from './index';
+import { hasLiveProject, listOnlyFieldIdsOf, type SnapshotIndex } from './index';
 
 /** The JQL names of a snapshot's custom fields, read once (jqlNamesOf), and the reverse lookups the clause matchers use. */
 interface JqlNameIndex {
@@ -26,9 +26,35 @@ const SCHEME_LEFT_OUT_RE = /^fieldSchemes: \d+ on .*; scheme .* was not found, s
  * all its warnings), the custom fields that no field scheme a live project uses holds (hasLiveProject, which counts a
  * project the app cannot see). Jira does not know such a field in JQL, by name or by cf[N]: strict validation answers
  * "Field 'Design' does not exist ..." [E3, E2d]. A team-managed project's own field, which no field scheme holds but JQL
- * knows, is left out (listOnlyFieldIds). Null when that cannot be told.
+ * knows, is left out (listOnlyFieldIds), as is a field the crawl found Jira lists as available in a company-managed
+ * project anyway, or could not tell (the fieldSchemes stage's warnings; outside-schemes.ts unplacedAvailability). Null
+ * when that cannot be told.
  */
 export function fieldsUnknownToJql(ix: SnapshotIndex): Set<string> | null {
+  return unusedFields(ix)?.unknown ?? null;
+}
+
+/**
+ * The fields fieldsUnknownToJql would give but that the crawl could not settle (SnapshotIndex.availabilityUnplaced
+ * 'unsettled': its availability reads hit their cap or were refused, or a warning that only counts them left them
+ * unnamed): no field scheme a live project uses holds them, and whether Jira makes them available in a company-managed
+ * project anyway, as it does for some product fields, is not known. So whether JQL knows them now is not known either:
+ * their JQL rows say both cases and claim no break (unsettled-jql.ts). Null when fieldsUnknownToJql is.
+ */
+export function fieldsMaybeUnknownToJql(ix: SnapshotIndex): Set<string> | null {
+  return unusedFields(ix)?.maybe ?? null;
+}
+
+const unusedCache = new WeakMap<SnapshotIndex, { unknown: Set<string>; maybe: Set<string> } | null>();
+
+function unusedFields(ix: SnapshotIndex): { unknown: Set<string>; maybe: Set<string> } | null {
+  if (unusedCache.has(ix)) return unusedCache.get(ix) ?? null;
+  const out = readUnusedFields(ix);
+  unusedCache.set(ix, out);
+  return out;
+}
+
+function readUnusedFields(ix: SnapshotIndex): { unknown: Set<string>; maybe: Set<string> } | null {
   if (ix.fieldModel !== 'fieldSchemes') return null;
   const warnings = ix.snapshot.stages.fieldSchemes?.warnings ?? [];
   if (warnings.some((w) => SCHEME_LEFT_OUT_RE.test(w)) || unseenProjectSchemeIds(warnings).maybeMore) return null;
@@ -36,26 +62,31 @@ export function fieldsUnknownToJql(ix: SnapshotIndex): Set<string> | null {
   const listOnly = listOnlyFieldIds(ix);
   // a product field Jira lists as available in a project outside its field scheme (outside-schemes.ts) is in use there
   const listed = outsideAvailability(ix.snapshot).byField;
-  return new Set(ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id) && !listOnly.has(id) && (listed.get(id)?.size ?? 0) === 0));
+  const unused = ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id) && !listOnly.has(id) && (listed.get(id)?.size ?? 0) === 0);
+  // and one that Jira lists as available in some company-managed project is in use; one the crawl could not settle is
+  // not known to be unused (SnapshotIndex.availabilityUnplaced)
+  return {
+    unknown: new Set(unused.filter((id) => ix.availabilityUnplaced(id) === null)),
+    maybe: new Set(unused.filter((id) => ix.availabilityUnplaced(id) === 'unsettled')),
+  };
 }
 
-/** src/crawl/fields.ts: the warning for custom fields GET /rest/api/3/field lists but field/search does not return. */
-const LIST_ONLY_RE = /^fields: \d+ custom fields? (?:is|are) listed by GET \/rest\/api\/3\/field but not returned by field\/search/;
-
 /**
- * The custom fields the fields stage recorded from GET /rest/api/3/field's list alone (src/crawl/fields.ts
- * fieldFromListOnly: no searcher, lock state, screen, context or last-used facts, but clause names), when the snapshot
- * says such fields may exist: the fields stage warned about them, or a team-managed project is recorded. A team-managed
- * project keeps its own fields outside field schemes; GET /field lists them, while field/search, which lists the fields
- * of company-managed projects, does not. GET /field lists only fields used in a project the app can browse (a read-only
- * probe on the test site, 21 Dec 2026; README, filters stage), so a field it alone lists is in use somewhere, and no
- * field scheme holding it does not make it unknown to JQL.
+ * Whether the idle rows of a field fieldsUnknownToJql gives must say they hold only for the projects the app can see:
+ * a live project the app cannot see uses a field scheme (the fieldSchemes stage's warning, unseenProjectSchemeIds), and
+ * the crawl could not ask it whether Jira makes a custom field available there outside its field scheme, as Jira does
+ * for some product fields (src/crawl/field-schemes.ts checkConsistency then says "available in no company-managed
+ * project the app can see"). The schemes such a project uses already count as used; only that outside-scheme
+ * availability is not known.
  */
+export function idleUnseenDoubt(ix: SnapshotIndex): boolean {
+  if (ix.fieldModel !== 'fieldSchemes') return false;
+  return unseenProjectSchemeIds(ix.snapshot.stages.fieldSchemes?.warnings ?? []).schemeIds.size > 0;
+}
+
+/** The custom fields recorded from GET /rest/api/3/field's list alone, such as a team-managed project's own fields (index.ts listOnlyFieldIdsOf). */
 function listOnlyFieldIds(ix: SnapshotIndex): Set<string> {
-  const warned = (ix.snapshot.stages.fields?.warnings ?? []).some((w) => LIST_ONLY_RE.test(w));
-  if (!warned && !ix.snapshot.projects.some((p) => p.simplified)) return new Set();
-  return new Set(ix.snapshot.fields.filter((f) => f.clauseNames.length > 0 && f.searcherKey === null && f.screensCount === null
-    && f.contextsCount === null && f.lastUsedType === null).map((f) => f.id));
+  return listOnlyFieldIdsOf(ix.snapshot);
 }
 
 /** Whether the field is one listOnlyFieldIds gives: recorded from GET /field's list alone, such as a team-managed project's own field. */
@@ -868,7 +899,10 @@ export function jqlCoverIds(ix: SnapshotIndex, jql: string, field: FieldRec, and
   // where the field is available names no project (no field scheme of a project the app can see holds it, or it is a
   // team-managed project's own field, which no field scheme holds): that bounds nothing, since search still returned the
   // values of a field in no field scheme [E3] and a team-managed project's field lives in a project no scheme lists
-  const available = narrows ? ix.fieldProjectIds(field.id) : [];
+  // a field Jira may make available in a company-managed project outside the field schemes (availabilityUnplaced): where
+  // it is available is not known, so nothing narrows either. A field the outside-scheme warning lists in projects it
+  // does not name (outsideUncounted) narrows to where it is available and to where it may be (fieldMaybeProjectIds)
+  const available = narrows && ix.availabilityUnplaced(field.id) === null ? [...ix.fieldProjectIds(field.id), ...ix.fieldMaybeProjectIds(field.id)] : [];
   return (available.length > 0 ? available : ix.snapshot.projects.map((p) => p.id)).filter((id) => !excluded.has(id));
 }
 

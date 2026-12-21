@@ -177,7 +177,7 @@ describe('the stored values count once in the headline, whatever work types each
     expect(data).toHaveLength(1);
     expect(`${data[0]!.effect} ${data[0]!.rule} ${data[0]!.projectKeys.join(',')}`).toBe('BREAKS F-11 PAPI,PDASH');
     expect(data[0]!.what).toBe('"Task" and "Story" issues in PAPI and "Task" issues in PDASH may hold values in "Target release date"');
-    expect(data[0]!.consequence).toBe('Values on "Task" and "Story" issues in PAPI and on "Task" issues in PDASH stay stored but are not accessible until the field is added back to "Default Field Scheme"; adding it back brings every value back');
+    expect(data[0]!.consequence).toBe('Values on "Task" and "Story" issues in PAPI and on "Task" issues in PDASH stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Default Field Scheme"; adding it back brings every value back');
     expect(data[0]!.link).toContain(encodeURIComponent('((project in (PAPI) AND issuetype in (10012, 10014)) OR (project in (PDASH) AND issuetype in (10012))) AND cf[10118] is not EMPTY'));
     expect(summaryFits(data[0]!.summary)).toBe(true);
     expect(r.headline).toContain('breaks 1 thing (any values stored in 2 projects)');

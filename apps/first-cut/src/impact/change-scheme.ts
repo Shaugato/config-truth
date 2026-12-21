@@ -648,13 +648,14 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const subject = issuesSubject(ix, field, reach.map((r) => r.projectId), `${whose.charAt(0).toUpperCase()}${whose.slice(1)} may hold values in ${q(field.name)}`);
     items.push(verdict('data', 'BREAKS', 'F-11',
       held === null ? subject : { ...subject, link: linkFor({ kind: 'issues', jql: held }) },
-      `Values ${valuesIn} stay stored but are not accessible until the field is added back to ${S}; adding it back brings every value back`,
-      // every shorter form keeps the outcome (the values are not accessible) and drops "stay stored" instead
-      fit(`Values ${valuesIn} stay stored but are not accessible until the field is added back`,
-        `Values ${valuesIn} are not accessible until the field is added back`,
+      // [E2] issue reads, edit and create leave the field out, while JQL still matches the stored values
+      `Values ${valuesIn} stay stored but no longer show or edit there (JQL still matches them) until the field is added back to ${S}; adding it back brings every value back`,
+      // every shorter form keeps the outcome (the values no longer show or edit) and drops "stay stored" instead
+      fit(`Values ${valuesIn} stay stored but no longer show or edit until the field is added back`,
+        `Values ${valuesIn} no longer show or edit until the field is added back`,
         ...(typed
-          ? [`Values on some work types in ${where} are not accessible until the field is added back`, 'Values on some work types are not accessible until the field is added back']
-          : ['Values stay stored but are not accessible until the field is added back']))));
+          ? [`Values on some work types in ${where} no longer show or edit until the field is added back`, 'Values on some work types no longer show or edit until the field is added back']
+          : ['Values stay stored but no longer show or edit until the field is added back']))));
   }
 
   for (const r of reach) {
@@ -811,9 +812,9 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
         : keepers.length > 0 && unsure.length === 0
           ? `and the field stays in ${kk}, the only ${keepers.length === 1 ? 'project' : 'projects'} it shows that ${keepers.length === 1 ? 'has' : 'have'} it`
           : keepers.length > 0
-            ? `and the field stays in ${kk}; whether it is available in ${uk}, whose issues the board also shows, is unknown (${unknownWhy(ix, unsure)})`
+            ? `and the field stays in ${kk}; whether it is available in ${uk}, whose issues the board also shows, is unknown (${unknownWhy(ix, unsure, field.id)})`
             : unsure.length > 0
-              ? `and whether the field is available in ${uk}, whose issues it shows, is unknown (${unknownWhy(ix, unsure)}); no other project it shows has it`
+              ? `and whether the field is available in ${uk}, whose issues it shows, is unknown (${unknownWhy(ix, unsure, field.id)}); no other project it shows has it`
               : 'and none of the projects whose issues it shows has the field';
       for (const [use, id] of [['estimates with', board.estimationFieldId], ['ranks issues with', board.rankFieldId]] as const) {
         if (id !== field.id) continue;
@@ -872,7 +873,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
         const keys = (ids: readonly string[]): string => keyList(ix.projectKeys(ids));
         const why = [
           ...(keptSure.length > 0 ? [`the field stays in ${keys(keptSure)}, whose issues the board can also show`] : []),
-          ...(keptUnknown.length > 0 ? [`whether the field is available in ${keys(keptUnknown)}, whose issues the board can also show, is unknown (${unknownWhy(ix, keptUnknown)})`] : []),
+          ...(keptUnknown.length > 0 ? [`whether the field is available in ${keys(keptUnknown)}, whose issues the board can also show, is unknown (${unknownWhy(ix, keptUnknown, field.id)})`] : []),
           ...(keptUnsure.length > 0 ? [`${keys(keptUnsure)} may use another field scheme that holds the field, and then keeps it`] : []),
         ];
         items.push(verdict('boards', 'MAY_CHANGE', 'F-13', subject,
@@ -1568,6 +1569,9 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       if (!rt.requiredFieldIds.includes(field.id)) continue;
       const types = stopping(rt.projectId);
       if (types !== 'all' && (types.length === 0 || (rt.issueTypeId !== null && !types.includes(rt.issueTypeId)))) continue;
+      // its work type is recorded and already optional in the scheme, also where the project's work types were not read
+      // (stopping gives every work type then): the scheme does not set the form's flag, so the change leaves it alone
+      if (rt.issueTypeId !== null && !requiredForWorkType(scope.item, rt.issueTypeId)) continue;
       const open = SET_OPTIONAL_REQUIRED_ON_FORM_VERDICT;
       items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), open.consequence(q(rt.name), onPortal(rt) ? 'portal form' : 'request form', q(field.name)), open.summary()));
     }
@@ -1808,6 +1812,9 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
   for (const rt of ix.snapshot.requestTypes) {
     const r = newlyOf.get(rt.projectId);
     if (!r) continue;
+    // a request type whose work type is recorded and already required by the scheme asks nothing new, also where the
+    // project's work types were not read (its reach is then every work type): the scheme row says it stays as it is
+    if (rt.issueTypeId !== null && requiredForWorkType(scope.item, rt.issueTypeId)) continue;
     // a form that already requires the field, or supplies it as a hidden preset, asks nothing new
     if (rt.requiredFieldIds.includes(field.id) || rt.hiddenFieldIds.includes(field.id)) continue;
     const portal = onPortal(rt);

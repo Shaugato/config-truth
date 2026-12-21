@@ -144,18 +144,29 @@ const OUTSIDE_SCHEME_UNASKED_RE = /^fieldSchemes: \d+ company-managed projects? 
  * The Not covered line for the product fields the crawl found available outside their project's field scheme
  * (outside-schemes.ts), or null. The reports include every field and project the crawl's warning names
  * (SnapshotIndex.fieldProjectIds), so a line is needed only when the warning counted some it did not name: their
- * reports leave those projects out.
+ * reports take availability as not known in each company-managed project whose field scheme leaves such a field out and
+ * that the warning does not name (SnapshotIndex.outsideUncounted).
  */
 export function outsideSchemeLine(snapshot: Pick<Snapshot, 'stages' | 'projects'>): string | null {
   const found = outsideAvailability(snapshot);
   if (!found.found || found.complete) return null;
-  return "Product fields Jira makes available in a project whose field scheme does not hold them: the crawl found more than it names (see the crawl status), so the reports of those fields leave out the projects it only counted";
+  return "Product fields Jira makes available in a project whose field scheme does not hold them: the crawl found more than it names (see the crawl status), so the reports of those fields take their availability as not known in each company-managed project whose field scheme leaves them out and that the crawl did not name";
 }
 
 export const REST_INTEGRATIONS_LINE =
   "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)";
 export const WORKFLOW_WORK_TYPES_LINE =
   "Which work type uses which workflow (a workflow scheme's work type mapping): not read; workflows are followed to projects, not to work types";
+/** Not covered, on the delete of a free-text custom field (full-text.ts fullTextDeleteItems). */
+export const FULL_TEXT_INCLUDED_LINE =
+  'Full-text searches (text ~) that a filter takes from another saved filter through a filter = clause: not followed, so the filters that include such a search are not listed (the searches a filter, quick filter or sub-filter writes itself are)';
+/**
+ * Not covered, on the delete of a free-text custom field when an automation export is imported: the import keeps the
+ * fields a rule's parts name, not its JQL, so a JQL condition, trigger or lookup that searches with `text ~` (which also
+ * searches the field's values, full-text.ts) leaves nothing to list.
+ */
+export const FULL_TEXT_AUTOMATION_LINE =
+  'Full-text searches (text ~) in automation rule JQL (JQL conditions, scheduled triggers, lookups): not read, so rules that find issues through this field\'s values are not listed';
 export const CREATE_ACTIONS_LINE =
   'Automation Create issue actions that do not mention the field (they fail once it is required): not read';
 export const CONFIG_WORK_TYPES_LINE =
@@ -268,7 +279,7 @@ function makesRequired(items: readonly ImpactItem[] | undefined): boolean {
  * The "Not covered" lines. With the report's items, the lines about a change's consequences (unread Create issue
  * actions, unrecorded transition screens) are left out when the change does nothing (a report that stops at once).
  */
-export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: readonly ImpactItem[], opts: { wholeScheme?: boolean; someWorkTypes?: boolean } = {}): string[] {
+export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: readonly ImpactItem[], opts: { wholeScheme?: boolean; someWorkTypes?: boolean; freeText?: boolean; freeTextField?: boolean } = {}): string[] {
   const lines: string[] = [];
   const model = fieldModelOf(snapshot);
   for (const meta of Object.values(snapshot.stages)) {
@@ -328,6 +339,12 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
     && snapshot.fieldConfigSchemes.some((s) => s.configIds.includes(change.configId) && s.projectIds.length > 0 && new Set(s.configIds).size > 1)) {
     lines.push(CONFIG_WORK_TYPES_LINE);
   }
+  // delete of a free-text field: the full-text searches its report lists are those a JQL text writes itself
+  // (full-text.ts); one a filter takes from another through a saved-filter clause is not followed (opts.freeText: the
+  // field is a free-text field, a filter writes `text ~`, and some JQL has a saved-filter clause)
+  if (change?.kind === 'delete' && opts.freeText === true) lines.push(FULL_TEXT_INCLUDED_LINE);
+  // delete of a free-text field with an automation export imported: what rule JQL searches with is not kept
+  if (change?.kind === 'delete' && opts.freeTextField === true && auto !== null) lines.push(FULL_TEXT_AUTOMATION_LINE);
   if (change?.kind === 'setRequiredInFieldScheme' && change.required && makesRequired(items)) {
     const createActions = (auto as { createActions?: unknown } | null)?.createActions;
     if (!Array.isArray(createActions)) lines.push(CREATE_ACTIONS_LINE);

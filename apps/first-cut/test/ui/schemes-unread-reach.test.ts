@@ -3,11 +3,8 @@
 // is available (every field has a global context there), and the engine counts the company-managed projects, where the
 // field may be available. The Fields page and the Field page say so, never "All projects (global context)".
 //
-// jsdom is not a dependency of this app; the workspace's qa/integration package has it. It is loaded by path at run time,
-// and the suite is skipped where that package is not installed.
-import { existsSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { MethodName } from '../../src/api';
 import type { Snapshot } from '../../src/model/types';
@@ -19,8 +16,6 @@ import type { Transport } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
 import type { FixtureBackend } from '../../ui/src/transport-fixture';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../../../qa/integration/node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -29,8 +24,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   const globals: Record<string, unknown> = { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true };
@@ -134,7 +128,7 @@ describe('schemesUnreadReachLabel', () => {
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('field schemes not read on a field-schemes site: the reach the pages show', () => {
+describe('field schemes not read on a field-schemes site: the reach the pages show', () => {
   it('Fields page: every Reach cell says the field schemes were not read, none names a context', async () => {
     const m = await mount('fields', schemesUnread);
     const reach = () => [...m.el.querySelectorAll('tbody tr')].map((tr) => tr.querySelectorAll('td')[3]?.textContent ?? '');

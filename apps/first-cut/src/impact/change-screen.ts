@@ -195,18 +195,28 @@ function notAvailableWhy(ix: SnapshotIndex, field: FieldRec, projectId: string, 
 
 /**
  * Why the crawl cannot tell whether the field is available in these projects, by field model: on a field-schemes site a
- * project on no recorded scheme, or one listed on several schemes that do not agree about the field.
+ * project on no recorded scheme, one listed on several schemes that do not agree about the field, or one whose scheme
+ * leaves out a field that Jira may make available outside the field schemes (SnapshotIndex.availabilityUnplaced), or a
+ * field that the crawl's outside-scheme warning lists in more projects than it names (SnapshotIndex.outsideUncounted).
  */
-export function unknownWhy(ix: SnapshotIndex, projectIds: readonly string[]): string {
+export function unknownWhy(ix: SnapshotIndex, projectIds: readonly string[], fieldId: string): string {
   const keys = (ids: readonly string[]): string => keyList(ix.projectKeys(ids));
   // a field-schemes site whose field schemes were not read: the contexts do not decide there, so they are not the reason
   if (ix.schemesUnread) return "the crawl could not read the site's field schemes";
   if (ix.fieldModel !== 'fieldSchemes') return `the field's contexts were not all read, and none read covers ${keys(projectIds)}`;
   const several = projectIds.filter((p) => ix.unsureScheme(p));
-  const none = projectIds.filter((p) => !ix.unsureScheme(p));
+  const none = projectIds.filter((p) => !ix.unsureScheme(p) && ix.schemeOfProject(p) === null);
+  // a project on one recorded scheme that leaves the field out: the field is in no field scheme a project uses, but
+  // Jira may make it available outside them (SnapshotIndex.availabilityUnplaced), or Jira lists it outside field schemes
+  // in more projects than the crawl's warning names (SnapshotIndex.outsideUncounted)
+  const outside = projectIds.filter((p) => !ix.unsureScheme(p) && ix.schemeOfProject(p) !== null);
+  const outsideWords = ix.availabilityUnplaced(fieldId) === null && ix.outsideUncounted(fieldId)
+    ? `Jira lists the field as available outside field schemes in more projects than the crawl named (see the crawl status), and ${keys(outside)} may be among them`
+    : `no field scheme a project uses holds the field, and the crawl could not tell whether Jira makes it available in ${keys(outside)} anyway`;
   return [
     ...(none.length > 0 ? [`the crawl found no field scheme for ${keys(none)}`] : []),
     ...(several.length > 0 ? [unsureSchemeWords(ix, several)] : []),
+    ...(outside.length > 0 ? [outsideWords] : []),
   ].join(', and ');
 }
 
@@ -292,7 +302,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     if (requirement === null) {
       items.push(doubtful
         ? verdict('screens', 'MAY_CHANGE', 'F-10', projectSubject(project, reaches, own),
-          `Whether users in ${project.key} see the field is unknown: ${unknownWhy(ix, [projectId])}; if they do, they no longer see it ${whenShown(ops)}`,
+          `Whether users in ${project.key} see the field is unknown: ${unknownWhy(ix, [projectId], field.id)}; if they do, they no longer see it ${whenShown(ops)}`,
           fit(`Users in ${project.key} may no longer see the field on this screen`, 'Users there may no longer see the field on this screen'))
         : verdict('screens', 'COSMETIC', 'F-10', projectSubject(project, reaches, own), `U${unseen.slice(1)}`,
           fit(`Users in ${project.key} no longer see the field on this screen`, 'Users there no longer see the field on this screen')));
@@ -318,7 +328,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       const notes = [
         ...unread,
         ...(onlyIf !== null ? [`${unsureSchemeWords(ix, [projectId])}, so this holds there only if it uses ${orList(onlyIf)}`]
-          : doubtful ? [`whether the field applies in ${project.key} is unknown (${unknownWhy(ix, [projectId])})`] : []),
+          : doubtful ? [`whether the field applies in ${project.key} is unknown (${unknownWhy(ix, [projectId], field.id)})`] : []),
       ];
       items.push(verdict('screens', 'MAY_CHANGE', 'F-26', subject,
         `${createRefused(who, project.key, field.name)}; if they are created on ${S}, which no longer shows the field, ${UI_CREATE_FAILS('creating them')}; ${notes.join('; ')}; ${unseen}`,
@@ -404,7 +414,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     if (wf && why === null && where.length === 0 && hidden.length === 0) return null;
     const inKeys = where.length > 0 ? ` ${inWords(where)}` : '';
     const doubt = where.filter((p) => holdsIn(p) === 'unknown');
-    const doubtNote = doubt.length === 0 ? '' : `; whether the field is available in ${keyList(ix.projectKeys(doubt))} is unknown (${unknownWhy(ix, doubt)})`;
+    const doubtNote = doubt.length === 0 ? '' : `; whether the field is available in ${keyList(ix.projectKeys(doubt))} is unknown (${unknownWhy(ix, doubt, field.id)})`;
     const subject = wf ? { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(where) } : ruleRefSubject(ix, ref, field);
     let row: ImpactItem;
     let outcomes: string[];
@@ -487,13 +497,13 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       }
       if (wf && sure.length === 0) {
         items.push(verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys([...doubt, ...keeping]) },
-          `Issues without a value in ${q(field.name)} may no longer complete transition ${t} from Jira's screens in ${doubtKeys}: the field it requires is no longer on the transition's screen, and no other edit screen there holds it, but whether the field is available there is unknown (${unknownWhy(ix, doubt)})${rest}${keepNote}`,
+          `Issues without a value in ${q(field.name)} may no longer complete transition ${t} from Jira's screens in ${doubtKeys}: the field it requires is no longer on the transition's screen, and no other edit screen there holds it, but whether the field is available there is unknown (${unknownWhy(ix, doubt, field.id)})${rest}${keepNote}`,
           blockSummary(ref.transitionName, field.name, true)));
         continue;
       }
       const subject = wf ? { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(sure) } : ruleRefSubject(ix, ref, field);
       const inKeys = wf ? ` ${inWords(sure)}` : '';
-      const doubtNote = doubt.length === 0 ? '' : `; in ${doubtKeys} it may block too, but whether the field is available there is unknown (${unknownWhy(ix, doubt)})`;
+      const doubtNote = doubt.length === 0 ? '' : `; in ${doubtKeys} it may block too, but whether the field is available there is unknown (${unknownWhy(ix, doubt, field.id)})`;
       items.push(verdict('workflows', 'BREAKS', 'F-30', subject,
         `Issues without a value in ${q(field.name)} can no longer complete transition ${t} from Jira's screens${inKeys}: the field it requires is no longer on the transition's screen${wf ? ', and no other edit screen there holds it' : ''}${rest}${doubtNote}${keepNote}`,
         blockSummary(ref.transitionName, field.name, false, wf && namesSomeTypes(sure))));
@@ -532,7 +542,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     if (ownKnown && sure.length > 0) {
       const doubt = lacking.filter((p) => holdsIn(p) === 'unknown');
       const doubtKeys = keyList(ix.projectKeys(doubt));
-      const doubtNote = doubt.length === 0 ? '' : `; in ${doubtKeys} it may block too, but whether the field is available there is unknown (${unknownWhy(ix, doubt)})`;
+      const doubtNote = doubt.length === 0 ? '' : `; in ${doubtKeys} it may block too, but whether the field is available there is unknown (${unknownWhy(ix, doubt, field.id)})`;
       const rest = restEdit ? REST_EDIT_FIRST : '';
       add(verdict('workflows', 'BREAKS', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(sure) },
         `Issues without a value in ${q(field.name)} can no longer complete transition ${t} from Jira's screens ${inWords(sure)}: ${itsScreen}, and no edit screen there holds the field any more${rest}${doubtNote}${keepNote}`,
@@ -544,8 +554,8 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     const lackDoubt = lacking.filter((p) => holdsIn(p) === 'unknown');
     const allDoubt = lacking.length > 0 && lackDoubt.length === lacking.length;
     const lackDoubtNote = lackDoubt.length === 0 ? ''
-      : allDoubt ? `; whether the field is available there is unknown (${unknownWhy(ix, lackDoubt)})`
-        : `; whether the field is available in ${keyList(ix.projectKeys(lackDoubt))} is unknown (${unknownWhy(ix, lackDoubt)})`;
+      : allDoubt ? `; whether the field is available there is unknown (${unknownWhy(ix, lackDoubt, field.id)})`
+        : `; whether the field is available in ${keyList(ix.projectKeys(lackDoubt))} is unknown (${unknownWhy(ix, lackDoubt, field.id)})`;
     add(verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) }, lacking.length > 0
       ? `Issues without a value in ${q(field.name)} ${allDoubt ? 'may no longer be able to get one' : 'can no longer get one'} on the edit screen ${inWords(lacking)}, so transition ${t} may block for them (${itsScreen}${restNote})${lackDoubtNote}${keepNote}`
       : `${ownScreen !== null ? `Transition ${t}'s own screen ${ownScreen} does not hold the field` : unrecorded ? `Transition ${t} shows a screen the crawl did not record` : `Transition ${t} has no screen of its own`}, and this screen no longer offers ${q(field.name)} for edit${keepNote}`,
@@ -605,7 +615,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     }
     const sure = where.filter((p) => holdsIn(p) === true);
     const doubt = where.filter((p) => holdsIn(p) === 'unknown');
-    const doubtNote = doubt.length === 0 ? '' : `whether the field is available in ${keyList(ix.projectKeys(doubt))} is unknown (${unknownWhy(ix, doubt)})`;
+    const doubtNote = doubt.length === 0 ? '' : `whether the field is available in ${keyList(ix.projectKeys(doubt))} is unknown (${unknownWhy(ix, doubt, field.id)})`;
     if (sure.length === 0) {
       items.push(verdict('workflows', 'MAY_CHANGE', 'F-32', { ...base, projectKeys: ix.projectKeys(doubt) },
         `Users completing transition ${t} ${inWords(doubt)} may no longer see or set ${F} on its screen: ${doubtNote}`,

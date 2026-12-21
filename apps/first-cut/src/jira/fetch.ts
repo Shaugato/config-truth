@@ -120,21 +120,37 @@ export interface CallCounter {
 }
 
 /**
+ * Reads whose objects Jira counts as identity or permission objects, 2 points each (callPoints): users, groups, roles and
+ * permissions. The crawl makes one such read, GET /rest/api/3/mypermissions (request types); the others are listed so a
+ * read added later is counted the same way.
+ */
+const TWO_POINT_OBJECT_PATH = /^\/rest\/api\/[23]\/(?:mypermissions|permissions|permissionscheme|user|users|group|groups|groupuserpicker|role|project\/[^/?]+\/role)(?:[/?]|$)/;
+
+/**
  * The points one read costs from Jira's hourly app quota, estimated from its answer. Jira's rule
  * (developer.atlassian.com/cloud/jira/platform/rate-limiting/, read 22 Dec 2026): each request costs 1 point, and a
  * read 1 more per object it returns (2 for users, groups, roles and permissions). The objects are counted as the
- * records of the answer: the elements of a top-level array, or of its `values` or `issues` list; any other body counts
- * as one object, and an empty one as none. Users are counted as 1, so it can be under Jira's count for user lists.
+ * records of the answer: the elements of a top-level array, or of its `values` or `issues` list; the entries of a
+ * `permissions` map of a permission read (GET /mypermissions); any other body counts as one object, and an empty one as none. With `path`, a
+ * read of users, groups, roles or permissions (TWO_POINT_OBJECT_PATH) counts 2 per object; without it every object counts 1.
  */
-export function callPoints(body: unknown): number {
+export function callPoints(body: unknown, path?: string): number {
+  const per = path !== undefined && TWO_POINT_OBJECT_PATH.test(path) ? 2 : 1;
   if (body === null || body === undefined) return 1;
-  if (Array.isArray(body)) return 1 + body.length;
+  if (Array.isArray(body)) return 1 + per * body.length;
   if (typeof body === 'object') {
     const o = body as Record<string, unknown>;
-    const list = Array.isArray(o['values']) ? o['values'] : Array.isArray(o['issues']) ? o['issues'] : null;
-    return 1 + (list === null ? 1 : list.length);
+    const perms = o['permissions'];
+    const list = Array.isArray(o['values'])
+      ? o['values']
+      : Array.isArray(o['issues'])
+        ? o['issues']
+        : per === 2 && perms !== null && typeof perms === 'object' && !Array.isArray(perms)
+          ? Object.keys(perms)
+          : null;
+    return 1 + per * (list === null ? 1 : list.length);
   }
-  return 2;
+  return 1 + per;
 }
 
 export interface JiraClientOptions {
@@ -230,7 +246,7 @@ export async function jiraJson<T>(fetch: JiraFetch, path: string, init: JiraInit
     }
     if (okText !== null) {
       const body = (okText.length === 0 ? null : JSON.parse(okText)) as T;
-      if (o.counter?.points !== undefined) o.counter.points += callPoints(body);
+      if (o.counter?.points !== undefined) o.counter.points += callPoints(body, path);
       return body;
     }
     // a refused call still costs its base point

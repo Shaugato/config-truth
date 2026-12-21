@@ -13,8 +13,9 @@ export interface StageContext {
   warn(message: string): void;
   log(line: string): void;
   /**
-   * true when the invocation's time budget is nearly spent, or the stage has spent CHECKPOINT_POINTS points of Jira's
-   * hourly app quota in this invocation (src/crawl/long-wait.ts); the stage should checkpoint and return a cursor
+   * true when the invocation's time budget is nearly spent, the stage has spent CHECKPOINT_POINTS points of Jira's
+   * hourly app quota in this invocation, or the crawl has spent this installation's share of the hour's pool
+   * (HOURLY_SHARE_POINTS; src/crawl/long-wait.ts); the stage should checkpoint and return a cursor
    */
   outOfTime(): boolean;
   /**

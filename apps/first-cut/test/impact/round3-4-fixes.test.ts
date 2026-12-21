@@ -73,7 +73,7 @@ describe('a work-type list that covers every work type is worded as a whole remo
     const data = items(r, 'data');
     expect(data).toHaveLength(1);
     expect(data[0]?.what).toBe('Issues in APPS may hold values in "Severity"');
-    expect(data[0]?.consequence).toBe('Values in APPS stay stored but are not accessible until the field is added back to "Quillbrook Apps field scheme"; adding it back brings every value back');
+    expect(data[0]?.consequence).toBe('Values in APPS stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Quillbrook Apps field scheme"; adding it back brings every value back');
     expect(data[0]?.link).not.toContain('issuetype');
     expect(r.notCovered).not.toContain(WORKFLOW_WORK_TYPES_LINE);
     // the headline repeats what was asked

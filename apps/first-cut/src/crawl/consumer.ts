@@ -10,7 +10,11 @@
 // still has the reserve (plus Forge's 300 s past the budget) before the hard kill.
 // A stage also checkpoints once it has spent CHECKPOINT_POINTS of Jira's hourly app quota in the invocation, and a long
 // wait from Jira (its hourly app quota) makes the run wait and go on from the stage's last checkpoint, rather than end
-// (src/crawl/long-wait.ts).
+// (src/crawl/long-wait.ts). Jira's default pool is shared by every installation of the app, so the crawl also keeps to
+// this installation's hourly share (HOURLY_SHARE_POINTS, counted in ct:crawl:points): once the UTC hour's share is spent
+// the stage checkpoints, or the next stage is not started, and the run waits until the next hour through the same
+// chain of delayed events (waitForShare). A stage that hands back the checkpoint it started from fails at once
+// (noProgressError) rather than being handed over to make the same calls again without end.
 import type { CallCounter, JiraFetch } from '../jira/fetch';
 import { JiraLongWaitError, longWaitCause, longWaitTime } from '../jira/fetch';
 import type { CrawlStatus, JqlFieldRef, Snapshot, Stage, StageMeta } from '../model/types';
@@ -18,7 +22,8 @@ import { STAGES, STAGE_OUTPUTS } from '../model/types';
 import type { SnapshotStore } from '../store/snapshot-store';
 import { SKIP_MARKER, SKIP_MODEL_MARKER, addWarning } from './shared';
 import {
-  CHECKPOINT_POINTS, MAX_SAME_CURSOR_WAITS, checkpointWaitsOf, dropWaitLines, nextCrawlWait, nextDelaySeconds, parseWaitCursor, showWaited, showWaiting, stoppedAfterWaitsError, waitCursor, waitingWarning, waitsSpent,
+  CHECKPOINT_POINTS, HOURLY_SHARE_POINTS, MAX_SAME_CURSOR_WAITS, checkpointWaitsOf, dropWaitLines, nextCrawlWait, nextDelaySeconds, nextShareWait, parseWaitCursor, shareResumeTime,
+  shareWaitingWarning, showWaited, showWaiting, stoppedAfterWaitsError, utcHourOf, waitCursor, waitingWarning, waitsSpent,
 } from './long-wait';
 import type { CrawlWait } from '../store/snapshot-store';
 import type { ArrayKey, StageContext, StageRunner } from './stage';
@@ -40,6 +45,11 @@ export interface ConsumerDeps {
   now: () => Date;
   /** points of Jira's hourly app quota a stage may spend in one invocation before it checkpoints (default CHECKPOINT_POINTS) */
   checkpointPoints?: number;
+  /**
+   * points of Jira's hourly app pool the crawl of this installation spends at most in one UTC hour, across invocations
+   * and runs (default HOURLY_SHARE_POINTS; src/crawl/long-wait.ts)
+   */
+  hourlySharePoints?: number;
   /** how long one invocation may work before it hands over to the next event (Forge allows 900 s) */
   budgetMs?: number;
   /** a new stage is not started when less than this much of the budget is left */
@@ -57,6 +67,19 @@ export interface ConsumerDeps {
   keepFailedRun?: boolean;
   /** bytes one invocation's slice of the search for runs earlier versions stored may read (default LEGACY_LISTING_SLICE_BYTES) */
   legacySliceBytes?: number;
+}
+
+/**
+ * The start of the error of a stage stopped because it handed back the checkpoint it started from: the next invocation
+ * would make the same calls and reach the same checkpoint, without end, and each hop keeps the run live (so a new
+ * crawl is refused) while it spends this site's hourly share of Jira's app pool. Every stage's cursor moves on with each
+ * checkpoint (a sequence number, an index past what it read, or a count of what it left out), so this only happens to a
+ * stage that cannot get past something.
+ */
+export const NO_PROGRESS_ERROR_START = 'the stage stopped at the checkpoint it started from';
+
+export function noProgressError(cursor: string): Error {
+  return new Error(`${NO_PROGRESS_ERROR_START} (${cursor}), so it was not run again: it would repeat the same Jira calls without end`);
 }
 
 export const DEFAULT_BUDGET_MS = 600_000;
@@ -255,7 +278,7 @@ async function waitForJira(deps: ConsumerDeps, status: CrawlStatus, stage: Stage
   meta.warnings = warningsBefore;
   // a line that holds until the stage finishes (StageContext.stopLine) stays: the stage has not finished
   keepStopLines(meta, stopLines);
-  showWaiting(meta, waitingWarning(stage, e.wait, until, now));
+  showWaiting(meta, waitingWarning(stage, e.wait, until, now, cursor !== null));
   status.lastEventAt = now.toISOString();
   await save(deps, status);
   await deps.store.setCrawlWait(w);
@@ -264,21 +287,81 @@ async function waitForJira(deps: ConsumerDeps, status: CrawlStatus, stage: Stage
   log(`${stage}: ${longWaitCause(e.wait)}; waiting until ${w.until} (wait ${w.waits} of the run), then going on from ${cursor === null ? 'the start of the stage' : `checkpoint ${cursor}`}`);
 }
 
+/**
+ * Makes the run wait because this installation spent its hourly share of Jira's pool (src/crawl/long-wait.ts
+ * HOURLY_SHARE_POINTS): `stage` goes on from `cursor` (a checkpoint it returned; null: it has not started) after the next
+ * UTC hour starts. Nothing read is dropped, so the stage's warnings stay; it gets the share's waiting line; ct:crawl:wait
+ * records the wait (not counted toward MAX_WAITS or MAX_SAME_CURSOR_WAITS); the first wait event is recorded and pushed,
+ * delayed.
+ */
+async function waitForShare(deps: ConsumerDeps, status: CrawlStatus, stage: Stage, cursor: string | null, share: number, spent: number, log: (l: string) => void): Promise<void> {
+  const meta = status.stages[stage];
+  const now = deps.now();
+  const until = shareResumeTime(now);
+  const w = nextShareWait(await deps.store.getCrawlWait(), status.runId, stage, cursor, until);
+  showWaiting(meta, shareWaitingWarning(stage, share, until, now, cursor !== null));
+  status.lastEventAt = now.toISOString();
+  await save(deps, status);
+  await deps.store.setCrawlWait(w);
+  const delayInSeconds = nextDelaySeconds(until, now);
+  await handOver(deps, { runId: status.runId, stage, cursor: waitCursor(0, cursor) }, { delayInSeconds });
+  log(`${stage}: this site's crawl spent about ${spent} points of Jira's hourly app pool in the hour from ${utcHourOf(now)}:00 UTC (its share is ${share}); waiting until ${w.until}, then going on from ${cursor === null ? 'the start of the stage' : `checkpoint ${cursor}`}`);
+}
+
 export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Promise<{ ran: Stage[]; handedOver: boolean }> {
   const log = deps.log ?? (() => undefined);
   const budgetMs = deps.budgetMs ?? DEFAULT_BUDGET_MS;
   const reserveMs = deps.reserveMs ?? STAGE_START_RESERVE_MS;
   const invocationStart = deps.now().getTime();
+  // the last time the invocation read the clock: the hourly share follows it, so the share adds no clock reads
+  let seenAt = invocationStart;
+  const clock = (): Date => {
+    const d = deps.now();
+    seenAt = d.getTime();
+    return d;
+  };
   const checkpointPoints = deps.checkpointPoints ?? CHECKPOINT_POINTS;
   // the counter of the stage running now: it checkpoints once it has spent checkpointPoints in this invocation, so a
   // stop for Jira's hourly app quota loses at most about that much reading
   let stageCounter: CallCounter = { calls: 0, points: 0 };
   // the points the stage had spent when it called startPointsCount (its list read again on a resume): not counted
   let stagePointsBase = 0;
-  const outOfTime = () => deps.now().getTime() - invocationStart > budgetMs || (stageCounter.points ?? 0) - stagePointsBase >= checkpointPoints;
-  const noTimeForAnotherStage = () => deps.now().getTime() - invocationStart > budgetMs - reserveMs;
+  // this installation's hourly share of Jira's pool (src/crawl/long-wait.ts): the points of the UTC hour `hour` stored
+  // before this invocation (hourBase) plus what this invocation spent since that hour began (from invocationAtHour)
+  const share = deps.hourlySharePoints ?? HOURLY_SHARE_POINTS;
+  let spentBefore = 0; // points of the stages this invocation ran before the current one
+  const invocationPoints = () => spentBefore + (stageCounter.points ?? 0);
+  let hour = utcHourOf(new Date(invocationStart));
+  let hourBase = 0;
+  let invocationAtHour = 0;
+  let recorded: { hour: string; points: number } | null = null;
+  const hourPoints = (): number => {
+    const h = utcHourOf(new Date(seenAt));
+    if (h !== hour) {
+      // a new UTC hour began during the invocation: Jira's pool starts again, and so does the share
+      hour = h;
+      hourBase = 0;
+      invocationAtHour = invocationPoints();
+    }
+    return hourBase + invocationPoints() - invocationAtHour;
+  };
+  const shareSpent = () => hourPoints() >= share;
+  // stores the hour's points (ct:crawl:points) when they changed; a KVS error is logged, not thrown: the crawl goes on,
+  // and the next invocation counts from what was stored before
+  const recordPoints = async (): Promise<void> => {
+    const points = hourPoints();
+    if (recorded !== null && recorded.hour === hour && recorded.points === points) return;
+    try {
+      await deps.store.setHourPoints({ hour, points });
+      recorded = { hour, points };
+    } catch (e) {
+      log(`the points the crawl spent this hour could not be stored now (${errorLine(e)}); the next invocation counts from the points stored before`);
+    }
+  };
+  const outOfTime = () => clock().getTime() - invocationStart > budgetMs || (stageCounter.points ?? 0) - stagePointsBase >= checkpointPoints || shareSpent();
+  const noTimeForAnotherStage = () => clock().getTime() - invocationStart > budgetMs - reserveMs;
   const hardLimitMs = deps.hardLimitMs ?? FORGE_INVOCATION_LIMIT_MS;
-  const msLeft = () => hardLimitMs - (deps.now().getTime() - invocationStart);
+  const msLeft = () => hardLimitMs - (clock().getTime() - invocationStart);
   const ran: Stage[] = [];
 
   const status = await deps.store.getCurrent();
@@ -306,6 +389,10 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
   }
   // until the runs earlier versions stored are all in the run index: one bounded slice of that search per invocation
   await indexLegacyRuns(deps, log);
+  const stored = await deps.store.getHourPoints();
+  hour = utcHourOf(new Date(seenAt));
+  hourBase = stored !== null && stored.hour === hour ? stored.points : 0;
+  recorded = stored;
 
   while (stage !== null) {
     const meta: StageMeta = status.stages[stage];
@@ -313,7 +400,7 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
     const failedNeed = runner?.needs.find((n) => status.stages[n].status === 'failed');
     if (!runner || failedNeed) {
       meta.status = 'skipped';
-      meta.finishedAt = deps.now().toISOString();
+      meta.finishedAt = clock().toISOString();
       meta.warnings.push(!runner ? `${stage}: not read (no stage runner)` : `${stage}: not read because the ${failedNeed} stage failed`);
       await save(deps, status);
       stage = nextStage(status, stage);
@@ -321,13 +408,21 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
       continue;
     }
 
+    // this installation's hourly share is spent (by earlier invocations, an earlier run, or the stage before): the
+    // stage starts, or goes on from its checkpoint, in the next UTC hour
+    if (shareSpent()) {
+      await waitForShare(deps, status, stage, cursor, share, hourPoints(), log);
+      return { ran, handedOver: true };
+    }
+
     meta.status = 'running';
-    meta.startedAt ??= deps.now().toISOString();
-    status.lastEventAt = deps.now().toISOString();
+    meta.startedAt ??= clock().toISOString();
+    status.lastEventAt = clock().toISOString();
     await save(deps, status);
     ran.push(stage);
 
     const counter: CallCounter = { calls: 0, points: 0 };
+    spentBefore += stageCounter.points ?? 0;
     stageCounter = counter;
     stagePointsBase = 0;
     // the stage's warnings as it starts here: a wait for Jira puts them back, since the stage runs again from `cursor`
@@ -346,7 +441,7 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
       startPointsCount: () => {
         stagePointsBase = counter.points ?? 0;
       },
-      now: () => deps.now().getTime(),
+      now: () => clock().getTime(),
       msLeft,
       read: <K extends ArrayKey>(key: K): Promise<Snapshot[K]> => deps.store.readArray(status.runId, key),
       write: async <K extends ArrayKey>(key: K, records: Snapshot[K]) => {
@@ -366,6 +461,9 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
     let checkpoint: string | null = null;
     try {
       const result = await runner.run(ctx);
+      // no progress: failed here (the catch below records the points and calls once), never handed over
+      if (!result.done && result.cursor === cursor) throw noProgressError(result.cursor);
+      await recordPoints();
       meta.calls += counter.calls;
       meta.count = result.count;
       if (!result.done) {
@@ -374,10 +472,11 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
         // the stage finished: what its stop lines said no longer holds
         meta.warnings = meta.warnings.filter((w) => !stopLines.includes(w));
         meta.status = wasSkipped(stage, meta) ? 'skipped' : 'done';
-        meta.finishedAt = deps.now().toISOString();
+        meta.finishedAt = clock().toISOString();
         log(`${stage}: ${meta.status}, ${result.count} records in ${counter.calls} calls (about ${counter.points ?? 0} points of Jira's hourly app quota)`);
       }
     } catch (e) {
+      await recordPoints();
       meta.calls += counter.calls;
       let stopError: string | null = null;
       if (e instanceof JiraLongWaitError) {
@@ -391,7 +490,7 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
         stopError = stoppedAfterWaitsError(e.wait, e.at, { waits: sameCursor ? w.sameCursorWaits - 1 : w.waits - 1, sameCursor, atStart: cursor === null });
       }
       meta.status = 'failed';
-      meta.finishedAt = deps.now().toISOString();
+      meta.finishedAt = clock().toISOString();
       // the failed stage's records are removed below, so a line about reading across a wait (or waiting) goes too
       dropWaitLines(meta);
       // the stage did not finish, so its stop lines hold (they survive dropFailedStageRecords and stopForLongWait)
@@ -404,9 +503,14 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
         return { ran, handedOver: false };
       }
     }
-    status.lastEventAt = deps.now().toISOString();
+    status.lastEventAt = clock().toISOString();
     await save(deps, status);
     if (checkpoint !== null) {
+      if (shareSpent()) {
+        log(`${stage}: checkpoint at ${checkpoint} after ${counter.calls} calls`);
+        await waitForShare(deps, status, stage, checkpoint, share, hourPoints(), log);
+        return { ran, handedOver: true };
+      }
       log(`${stage}: checkpoint at ${checkpoint} after ${counter.calls} calls; handing over`);
       await handOver(deps, { runId: status.runId, stage, cursor: checkpoint });
       return { ran, handedOver: true };
@@ -414,7 +518,8 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
 
     stage = nextStage(status, stage);
     cursor = null;
-    if (stage !== null && noTimeForAnotherStage()) {
+    // with the share spent, the loop's first step makes the run wait for the next hour at that stage
+    if (stage !== null && !shareSpent() && noTimeForAnotherStage()) {
       log(`budget spent; handing over at ${stage}`);
       await handOver(deps, { runId: status.runId, stage });
       return { ran, handedOver: true };

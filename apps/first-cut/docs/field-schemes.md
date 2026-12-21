@@ -209,6 +209,12 @@ GET /config/fieldschemes/36/fields?maxResults=1
   too. Yet `GET /config/fieldschemes/35/fields?fieldId=customfield_10043&fieldId=customfield_10044` → `total: 0`. **For
   some product-managed fields, availability has a source outside the project's field scheme. [U] what that source is.**
   The app records this as a coverage line, not as a modelled fact (section 4.6).
+- [I] The crawl now asks `field/search` per company-managed project about such fields, and names them in its warnings
+  (README, fieldSchemes stage). The engine reads those warnings back (`src/impact/outside-schemes.ts`). A field named
+  with its projects is available there on every work type. A field in no field scheme a project uses that Jira lists
+  as available in some company-managed project, or one the warnings leave unsettled, has unknown availability in every
+  company-managed project whose scheme leaves it out, and stays known to JQL (`SnapshotIndex.availabilityUnplaced`).
+  Only a field the crawl says is available in no company-managed project gets the idle delete and rename verdicts.
 - Cost: one row per project × work type × field, so it is not a crawl source (section 2.6). It is a good one-field live
   check.
 
@@ -322,6 +328,15 @@ The field-schemes model does not change these. The existing rows in the README v
   required-field validator, the Update field post function and the field-value condition): a delete gives another
   app's post function, condition or validator, and a built-in post function or condition of any other type (such as
   "Copy value from other field"), a MAY_CHANGE row that says what it does was not tested.
+- [O] Jira's full-text clause `text ~` also searches every custom field with the free-text searcher (a read-only probe,
+  22 Dec 2026: `text ~ "\"Accounts\""` returned two issues whose only match was their Affected service value). [U] What
+  `text ~` does with a field in the trash was not tested. A delete of a free-text field gives each filter, quick filter
+  and sub-filter whose own JQL writes `text ~` or `textFields ~`, and each board on such a filter, a MAY_CHANGE F-06 row
+  (`src/impact/full-text.ts`); rename and scheme removal give none. [O] The same probe: `project = PAPI AND text ~ ...`
+  returned none in a project whose field scheme does not hold Affected service, so the row names only the projects it
+  can return issues from where the field is, or may be, available, and a text that reaches none of them gets no row.
+  [U] Automation rule JQL is not kept by the export import, so a rule whose JQL searches with `text ~` is not found;
+  the delete report says so under Not covered.
 - [O] After a field is trashed, `field/search?type=custom` no longer lists it, but the scheme lists still do. The crawl
   must therefore drop scheme items whose `fieldId` the `fields` stage did not record (section 4.2).
 
@@ -450,6 +465,8 @@ Calls, in order:
      was not found, so it is left out (it was probably deleted during the crawl)`, and the scheme and its items are left
      out of the snapshot; it is never recorded with empty lists. Any other error there (400, 401, 403, 5xx after retries)
      fails the stage, so `fieldModelOf` gives `'unknown'` rather than a scheme that seems to hold nothing.
+     The exception: a 404 on the default scheme (read first; Jira refuses to delete it, and its API answers 404 there
+     when the per-scheme reads are switched off), or on every listed scheme, fails the stage the same way.
      (Implemented; the text above it was the first design.)
    - After each scheme, if `ctx.outOfTime()`, merge with `mergeByKey` (keys `id` and `schemeId|fieldId`) and return
      `{ done: false, cursor: String(i + 1) }`.
@@ -488,7 +505,12 @@ Add:
 - `schemeItem(schemeId, fieldId): FieldSchemeItem | null`.
 - `fieldWorkTypesIn(fieldId, projectId): string[] | 'all'`.
 - `fieldProjectIds(fieldId)`. On `fieldSchemes` it returns the union of `projectIds` of `fieldSchemesOf(fieldId)`, and
-  **ignores contexts**. On `fieldConfigurations` it keeps the current context rule.
+  **ignores contexts**. On `fieldConfigurations` it keeps the current context rule. A custom field in no field scheme a
+  project uses that Jira may make available in a company-managed project anyway (`availabilityUnplaced`: the crawl
+  found Jira lists it somewhere without recording where, or could not tell) adds no project there: which one has it is
+  not known. `fieldMaybeProjectIds(fieldId)` gives the company-managed projects where it may be, and only the delete
+  data row names them, saying why. A field recorded from `GET /field` alone (a team-managed project's own field) is
+  never such a field.
 
 ### 4.4 The existing `fieldConfigs` stage on a field-schemes site
 
@@ -565,7 +587,7 @@ FS-01 and FS-02, which have no row there yet.
 | Change | Area | Dependent | Effect | Rule | Consequence sentence | Basis |
 |---|---|---|---|---|---|---|
 | removeFromFieldScheme | fieldSchemes | the scheme row. NONE when F is not in S (or not on W); NONE when `canRemove` is false | COSMETIC | F-10 (reused) | "The field leaves `<S>`; it is no longer available in `<project keys>`"; when W covers every work type F has in every live project of S, every row treats the change as removing F from S, and this row adds "these are all the work types the field has in `<S>`, so it is left on none there, and the report treats the change as removing the field from the scheme (in Jira's field scheme API an empty work-type list means every work type)", and its summary says the whole removal: "The field is no longer available in `<project keys>`"; when R is empty: "...; no live project uses the scheme, so nothing else changes" or "...; none of the projects using `<S>` (`<keys>`) has the affected work types, so nothing else changes" / NONE: "Jira does not allow removing this field from the scheme" | [D] SUP-EDIT, [O] allowedOperations |
-| removeFromFieldScheme | data | the values in each project of R (one row, whatever work types each project loses) | BREAKS | F-11 (reused) | "Values in `<KEY>` stay stored but are not accessible until the field is added back to `<S>`; adding it back brings every value back" | [D] SUP-OPT, [E2] |
+| removeFromFieldScheme | data | the values in each project of R (one row, whatever work types each project loses) | BREAKS | F-11 (reused) | "Values in `<KEY>` stay stored but no longer show or edit there (JQL still matches them) until the field is added back to `<S>`; adding it back brings every value back" | [D] SUP-OPT, [E2] |
 | removeFromFieldScheme | screens | each project of R that reaches a screen holding F | COSMETIC | F-10 (reused) | "Users in `<KEY>` no longer see the field on `<screen>`, although the screen still lists it" | [D] SUP-EDIT/SUP-WHAT, [O] editmeta |
 | removeFromFieldScheme | workflows | transition whose screen holds F (the workflow record's `transitionScreens`), in a workflow used by a project of R that does not reach that screen through its screen schemes | COSMETIC | F-10 (reused) | "Users completing transition `<t>` in `<keys>` (on `<W>` issues) no longer see or set `<F>` on its screen `<screen>`, although the screen still lists it"; evidence: `transition "<t>" shows screen "<screen>" (<id>), read from the workflow's transitions; workflow scheme "<scheme>"` | [D] (the same hiding as the screens row) |
 | removeFromFieldScheme | jql | every JQL text naming F, while another scheme with a live project holds F | NONE | F-29 | "The JQL stays valid and still matches any values stored in `<keys>`, although the field is hidden (on `<W>` issues) there", where `<keys>` are the projects of R the JQL covers (its project clause, or, when it names no project, where F is available if the JQL can match only issues holding a value in F, else every project: `F is EMPTY`, `F = EMPTY`, `F in (EMPTY, ...)` and an OR with another clause match issues anywhere; read-only counts on the test site: `Severity is EMPTY AND project in (PAPI, PDASH)` 3, `Severity != "S1 Critical"` or `is not EMPTY` there 0); "The JQL stays valid and covers only `<keys>`, not `<R keys>`, so what it returns does not change" when its clause names none of R; "... in `<R keys>`, as far as its project clause covers it (them) ..." when the clause cannot be resolved. The sentence follows how the JQL uses F (`jqlFieldUse` in `src/impact/change-screen.ts`, as for hide): a where clause that matches only issues holding a value keeps "still matches any values stored"; any other clause on F (`F is EMPTY`, a clause OR-ed with others) says "The JQL stays valid, and its clauses on the field match the same issues as before in `<keys>`, although the field is hidden there (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)"; a text that names F only in ORDER BY says "The JQL stays valid and its where clause does not name the field, so the same issues come back; whether search still sorts them by the values hidden in `<keys>` was not tested" (E2 counted issues and did not check their order), summary "Not affected: the same issues come back (sorting in `<keys>` not tested)"; a where clause on F with an ORDER BY on F too adds "; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested", summary "Not affected: still matches any stored values (sorting in `<keys>` not tested)" | [E2] |
@@ -616,7 +638,9 @@ FS-01 and FS-02, which have no row there yet.
   available in projects whose field scheme does not hold them; in the projects not asked (see Field schemes), the
   reports take availability from field schemes only". The fields and projects the stage found and named are in the
   reports (reach, data rows, JQL keys: `src/impact/outside-schemes.ts`), so they need no line; when its warning only
-  counts some, a line says the reports of those fields leave out the projects it only counted.
+  counts some, the reports of those fields take their availability as not known in each company-managed project whose
+  field scheme leaves them out and that the warning does not name (`SnapshotIndex.outsideUncounted`), and a line says
+  so.
 - "Integrations that create or edit issues through the REST API (they are refused for fields not in the project's field
   scheme, or missing a required one)."
 

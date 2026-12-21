@@ -386,6 +386,26 @@ describe('wholeFieldList: the runner joins every fields.list page', () => {
     expect(answer.value.unseenSchemeUseOfUsedFields).toEqual({ customfield_5: 'maybeUnseen' });
   });
 
+  it('joins the unplaced-availability and outside-scheme reach maps across pages too', async () => {
+    const withReach = {
+      ...maps,
+      unplaced: { customfield_1: 'unsettled' as const, customfield_4: 'listed' as const },
+      outsideReach: { customfield_5: { schemes: 3, outside: 1, other: 0 } },
+    };
+    const asked: number[] = [];
+    const method = async (payload: { offset?: number }) => {
+      const offset = payload.offset ?? 0;
+      asked.push(offset);
+      return { ok: true as const, value: fieldsListPage('2026-12-22T00:00:00.000Z', all, withReach, offset, budget) };
+    };
+    const answer = await wholeFieldList({ 'fields.list': method } as unknown as Pick<ResolverMethods, 'fields.list'>);
+    expect(asked.length).toBeGreaterThan(1);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.value.unplacedAvailability).toEqual({ customfield_1: 'unsettled', customfield_4: 'listed' });
+    expect(answer.value.outsideSchemeReach).toEqual({ customfield_5: { schemes: 3, outside: 1, other: 0 } });
+  });
+
   it('a page from another snapshot is SNAPSHOT_CHANGED, not a list mixed from two snapshots', async () => {
     const { methods } = pagedMethods((offset) => (offset === 0 ? '2026-12-22T00:00:00.000Z' : '2026-12-22T01:00:00.000Z'));
     const answer = await wholeFieldList(methods);

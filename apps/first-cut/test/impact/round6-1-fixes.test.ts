@@ -161,25 +161,25 @@ describe('the make-required data row never says REST is the only way to set a va
   });
 });
 
-describe('the removeFromFieldScheme data row summary keeps "not accessible" when shortened', () => {
-  it('Severity out of 36 for Bug: "Values on Bug issues in APPS are not accessible until the field is added back"', () => {
+describe('the removeFromFieldScheme data row summary keeps "no longer show or edit" when shortened', () => {
+  it('Severity out of 36 for Bug: "Values on Bug issues in APPS no longer show or edit until the field is added back"', () => {
     const data = items(impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps, workTypeIds: [WT.bug] }), 'data')[0];
-    expect(data).toMatchObject({ effect: 'BREAKS', rule: 'F-11', summary: 'Values on "Bug" issues in APPS are not accessible until the field is added back' });
+    expect(data).toMatchObject({ effect: 'BREAKS', rule: 'F-11', summary: 'Values on "Bug" issues in APPS no longer show or edit until the field is added back' });
   });
 
   it('Severity out of 35 for Submit a request or incident: the work-type fallback keeps the outcome', () => {
     const data = items(impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: [WT.submitRequest] }), 'data')[0];
-    expect(data?.summary).toMatch(/^Values on (Submit a request or incident issues|some work types) in ITS are not accessible until the field is added back$/);
+    expect(data?.summary).toMatch(/^Values on (Submit a request or incident issues|some work types) in ITS no longer show or edit until the field is added back$/);
   });
 
-  it('sweep: every F-11 data row of removeFromFieldScheme says "not accessible", never "stay stored until"', () => {
+  it('sweep: every F-11 data row of removeFromFieldScheme says "no longer show or edit", never "stay stored until"', () => {
     let checked = 0;
     for (const [fieldId, change] of schemeChanges(fs())) {
       if (change.kind !== 'removeFromFieldScheme') continue;
       for (const i of items(impactOf(fs(), fieldId, change), 'data')) {
         if (i.rule !== 'F-11') continue;
         checked++;
-        expect(i.summary).toContain('not accessible');
+        expect(i.summary).toContain('no longer show or edit');
         expect(i.summary).not.toMatch(/stay stored until/);
       }
     }
@@ -216,7 +216,7 @@ describe('with a project on two field schemes, the summary keeps the row\'s effe
     const s = alsoOn(fs(), QP.ITS, 'ITS', QS.apps);
     const data = items(impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its }), 'data')[0];
     expect(data?.effect).toBe('MAY_CHANGE');
-    expect(data?.summary).toMatch(/not accessible/);
+    expect(data?.summary).toMatch(/no longer show or edit/);
     expect(data?.summary).not.toContain('holds only if');
   });
 
@@ -232,8 +232,8 @@ describe('with a project on two field schemes, the summary keeps the row\'s effe
       .toBe('Creates of Bug issues in APPS are refused without the field, if APPS uses this scheme');
     expect(unsureSummary('Requests raised through its portal form are expected to be refused, which nothing shows', 'BREAKS', 'MAY_CHANGE', 'ITS', 'uses', 'Severity'))
       .toBe('May change: requests raised through its portal form are expected to be refused');
-    expect(unsureSummary('Values on "Ask a question" issues in ITS are not accessible until the field is added back', 'BREAKS', 'MAY_CHANGE', 'ITS', 'uses', 'Severity'))
-      .toBe('May change: values on some work types are not accessible until the field is added back');
+    expect(unsureSummary('Values on "Ask a question" issues in ITS no longer show or edit until the field is added back', 'BREAKS', 'MAY_CHANGE', 'ITS', 'uses', 'Severity'))
+      .toBe('May change: values on some work types no longer show or edit until the field is added back');
   });
 
   for (const [label, make] of [

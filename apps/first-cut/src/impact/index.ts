@@ -8,7 +8,7 @@ import type {
 import { unseenProjectsByScheme } from '../crawl/field-schemes';
 import { fieldModelOf, type FieldModel } from './field-model';
 import { schemesUnreadOnSchemesSite } from './schemes-site';
-import { outsideAvailability } from './outside-schemes';
+import { outsideAvailability, unplacedAvailability } from './outside-schemes';
 
 /** One path from a screen to a project: screen -> screen scheme -> issue type screen scheme -> project. */
 export interface ScreenChain {
@@ -137,10 +137,37 @@ export interface SnapshotIndex {
   availabilityIn(fieldId: string, projectId: string): Availability;
   /**
    * Project ids where the field is, or may be, available. On field-schemes snapshots: the projects of the schemes that
-   * hold it (contexts no longer limit projects there), plus the company-managed projects on no recorded field scheme
-   * (availability unknown). Otherwise: every project when a context is global, else the contexts' union.
+   * hold it (contexts no longer limit projects there), the projects where Jira lists it outside their scheme, plus the
+   * company-managed projects on no recorded field scheme (availability unknown). Otherwise: every project when a context
+   * is global, else the contexts' union. A field in no field scheme a project uses that Jira may make available in some
+   * company-managed project anyway (availabilityUnplaced) adds no project here: which project has it is not known, so a
+   * row that names those projects takes them from fieldMaybeProjectIds and says why.
    */
   fieldProjectIds(fieldId: string): string[];
+  /**
+   * The company-managed projects outside fieldProjectIds where a field availabilityUnplaced gives may be available (Jira
+   * makes some product fields available outside field schemes, and the crawl did not record where, or could not tell),
+   * and those where a field outsideUncounted gives has 'unknown' availability. Empty for any other field. Only a row that
+   * says this doubt names them (the delete data row, UNPLACED_WHERE or OUTSIDE_UNCOUNTED_WHERE; jqlCoverIds).
+   */
+  fieldMaybeProjectIds(fieldId: string): string[];
+  /**
+   * For a custom field that no field scheme a project uses holds (field-schemes snapshots): 'listed' when the crawl
+   * found that Jira lists it as available in some company-managed project anyway, without recording which;
+   * 'unsettled' when the crawl could not tell whether Jira does (outside-schemes.ts unplacedAvailability). Such a field
+   * has 'unknown' availability in every company-managed project whose scheme does not hold it, and JQL may know it.
+   * Null otherwise, and for a field recorded from GET /field's list alone (listOnlyFieldIdsOf: such as a team-managed
+   * project's own field, which field/search, the read the crawl's check makes, never lists).
+   */
+  availabilityUnplaced(fieldId: string): 'listed' | 'unsettled' | null;
+  /**
+   * Whether Jira may list the field as available outside field schemes in projects the crawl's outside-scheme warning
+   * does not name (outside-schemes.ts): the warning cut the field's project list (', and N more'), or cut the field list
+   * ('; and N more') and does not name this field, which some field scheme holds as one it will not remove. Such a field
+   * has 'unknown' availability in each company-managed project whose field scheme leaves it out and that the warning
+   * does not name (availabilityIn), and fieldMaybeProjectIds lists those projects.
+   */
+  outsideUncounted(fieldId: string): boolean;
   /** where the field is required in the project: by its field scheme (honouring work types) or a field configuration */
   requirementIn(fieldId: string, projectId: string): Requirement | null;
   /**
@@ -233,6 +260,25 @@ export function intersectWorkTypes(a: string[] | 'all', b: string[] | 'all'): st
 
 /** src/crawl/field-schemes.ts unseenProjectWarning, when it names the project's key: 'no project ITS (10039) is visible to the app'. */
 const UNSEEN_KEY_RE = /^fieldSchemes: no project (\S+) \((\d+)\) is visible to the app, but it uses field scheme /;
+
+/** src/crawl/fields.ts: the warning for custom fields GET /rest/api/3/field lists but field/search does not return. */
+const LIST_ONLY_RE = /^fields: \d+ custom fields? (?:is|are) listed by GET \/rest\/api\/3\/field but not returned by field\/search/;
+
+/**
+ * The custom fields the fields stage recorded from GET /rest/api/3/field's list alone (src/crawl/fields.ts
+ * fieldFromListOnly: no searcher, lock state, screen, context or last-used facts, but clause names), when the snapshot
+ * says such fields may exist: the fields stage warned about them, or a team-managed project is recorded. A team-managed
+ * project keeps its own fields outside field schemes; GET /field lists them, while field/search, which lists the fields
+ * of company-managed projects, does not. GET /field lists only fields used in a project the app can browse (a read-only
+ * probe on the test site, 21 Dec 2026; README, filters stage), so a field it alone lists is in use somewhere, and no
+ * field scheme holding it does not make it unknown to JQL.
+ */
+export function listOnlyFieldIdsOf(snapshot: Pick<Snapshot, 'stages' | 'projects' | 'fields'>): Set<string> {
+  const warned = (snapshot.stages?.fields?.warnings ?? []).some((w) => LIST_ONLY_RE.test(w));
+  if (!warned && !snapshot.projects.some((p) => p.simplified)) return new Set();
+  return new Set(snapshot.fields.filter((f) => f.clauseNames.length > 0 && f.searcherKey === null && f.screensCount === null
+    && f.contextsCount === null && f.lastUsedType === null).map((f) => f.id));
+}
 
 export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   const fieldModel = fieldModelOf(snapshot);
@@ -361,8 +407,38 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
 
   // product fields Jira lists as available in a project whose field scheme does not hold them (outside-schemes.ts): there
   // the field is available although the scheme leaves it out; which work types it is on was not read, so every one
-  const outside = fieldModel === 'fieldSchemes' ? outsideAvailability(snapshot).byField : new Map<string, Set<string>>();
+  const outsideRead = fieldModel === 'fieldSchemes' ? outsideAvailability(snapshot) : null;
+  const outside = outsideRead?.byField ?? new Map<string, Set<string>>();
   const outsideIn = (fieldId: string, projectId: string): boolean => outside.get(fieldId)?.has(projectId) === true;
+  // what the warning only counts: a field whose project list it cut, or, when it cut the field list, a field it does not
+  // name that some scheme holds as one it will not remove (the crawl asks about no other field)
+  let managedFieldIds: Set<string> | null = null;
+  const outsideUncounted = (fieldId: string): boolean => {
+    if (outsideRead === null || schemesUnread) return false;
+    if (outsideRead.cut.has(fieldId)) return true;
+    if (!outsideRead.fieldsCut || outside.has(fieldId)) return false;
+    return (managedFieldIds ??= new Set(fieldSchemeItems.filter((i) => !i.canRemove).map((i) => i.fieldId))).has(fieldId);
+  };
+
+  // custom fields in no field scheme a project uses that Jira may make available in a company-managed project anyway
+  // (outside-schemes.ts unplacedAvailability): which projects have them is not known
+  const unplaced = fieldModel === 'fieldSchemes' ? unplacedAvailability(snapshot) : null;
+  let listOnly: Set<string> | null = null;
+  const availabilityUnplaced = (fieldId: string): 'listed' | 'unsettled' | null => {
+    if (unplaced === null) return null;
+    // a field GET /field alone lists (a team-managed project's own field): field/search never lists it, so the check
+    // could not settle it either way; the reports keep saying it may be a team-managed project's own field
+    if ((listOnly ??= listOnlyFieldIdsOf(snapshot)).has(fieldId)) return null;
+    // the projects where Jira lists it outside their scheme were read (the outside-scheme warning): those decide, unless
+    // the warning only counted some of them (outsideUncounted): then the lines on fields in no scheme still say the rest
+    if ((outside.get(fieldId)?.size ?? 0) > 0 && !outsideUncounted(fieldId)) return null;
+    if (unplaced.listed.has(fieldId)) return 'listed';
+    if (unplaced.unsettled.has(fieldId)) return 'unsettled';
+    if (!unplaced.unnamedMayBe || unplaced.nowhere.has(fieldId)) return null;
+    // a list that only counts some: a field no list names may be one of them when no scheme a project uses holds it
+    const inUse = (schemesByField.get(fieldId) ?? []).some((s) => s.projectIds.length > 0 || unseenSchemeUse(s.id).use !== 'none');
+    return inUse ? null : 'unsettled';
+  };
 
   const fieldWorkTypesIn = (fieldId: string, projectId: string): string[] | 'all' => {
     if (schemesUnread) return [];
@@ -414,7 +490,13 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     if (schemesUnread) return projectsById.get(projectId)?.simplified === true ? [] : 'unknown';
     if (fieldModel === 'fieldSchemes') {
       if (noSchemeRecorded(projectId)) return 'unknown';
-      return unsureScheme(projectId) ? sameOnEvery(fieldId, projectId) : fieldWorkTypesIn(fieldId, projectId);
+      const a = unsureScheme(projectId) ? sameOnEvery(fieldId, projectId) : fieldWorkTypesIn(fieldId, projectId);
+      // the scheme leaves it out, but Jira may make it available here anyway (a team-managed project keeps its own fields):
+      // the field is in no scheme a project uses and the crawl did not place it, or the outside-scheme warning lists it
+      // in projects it does not name (fieldWorkTypesIn already gives 'all' in those it names)
+      const outsideMaybe = a !== 'unknown' && a !== 'all' && a.length === 0 && projectsById.get(projectId)?.simplified !== true
+        && (availabilityUnplaced(fieldId) !== null || outsideUncounted(fieldId));
+      return outsideMaybe ? 'unknown' : a;
     }
     const types = fieldWorkTypesIn(fieldId, projectId);
     return types !== 'all' && types.length === 0 && !contextsReadFor(fieldId) ? 'unknown' : types;
@@ -438,7 +520,19 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
       });
     // and the projects where Jira lists it although their field scheme does not hold it (outside-schemes.ts)
     const listed = [...(outside.get(fieldId) ?? [])].filter((id) => live.has(id) && !unsureScheme(id));
+    // a field Jira may make available in a company-managed project although no scheme a project uses holds it adds none:
+    // which one is not known (fieldMaybeProjectIds)
     return distinct([...held, ...listed, ...(unschemedProjectIds ??= snapshot.projects.map((p) => p.id).filter(noSchemeRecorded))]);
+  };
+  const fieldMaybeProjectIds = (fieldId: string): string[] => {
+    if (schemesUnread || fieldModel !== 'fieldSchemes') return [];
+    const unplacedField = availabilityUnplaced(fieldId) !== null;
+    if (!unplacedField && !outsideUncounted(fieldId)) return [];
+    const known = new Set(fieldProjectIds(fieldId));
+    const rest = snapshot.projects.filter((p) => !p.simplified && !known.has(p.id));
+    // a field the warning only counted in some projects: those where availabilityIn gives 'unknown' (a project on
+    // several schemes that agree the field is not there is not one of them)
+    return (unplacedField ? rest : rest.filter((p) => availabilityIn(fieldId, p.id) === 'unknown')).map((p) => p.id);
   };
 
   /** Where the scheme makes the field required in the project, honouring the work types it gives the field there. */
@@ -522,6 +616,9 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     fieldWorkTypesUnder: (scheme, fieldId, projectId) => workTypesBy(scheme, fieldId, projectId),
     availabilityIn,
     fieldProjectIds,
+    fieldMaybeProjectIds,
+    availabilityUnplaced,
+    outsideUncounted,
     requirementIn,
     requirementUnder,
     contextsOf: (fieldId) => contextsByField.get(fieldId) ?? [],

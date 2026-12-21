@@ -192,12 +192,12 @@ describe('the make-required data row says what may change', () => {
 });
 
 describe('the removeFromFieldScheme data summary says "the field", not "it"', () => {
-  it('scheme 36: "Values in APPS stay stored but are not accessible until the field is added back"; with a work type it keeps ITS and the limit', () => {
+  it('scheme 36: "Values in APPS stay stored but no longer show or edit until the field is added back"; with a work type it keeps ITS and the limit', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps });
-    expect(items(r, 'data')[0]?.summary).toBe('Values in APPS stay stored but are not accessible until the field is added back');
+    expect(items(r, 'data')[0]?.summary).toBe('Values in APPS stay stored but no longer show or edit until the field is added back');
     const typed = impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: ['10049'] });
     const data = items(typed, 'data')[0];
-    expect(data?.summary).toMatch(/^Values (on "Submit a request or incident" issues|on some work types) in ITS (stay stored but )?are not accessible/);
+    expect(data?.summary).toMatch(/^Values (on "Submit a request or incident" issues|on some work types) in ITS (stay stored but )?no longer show or edit/);
     expect(data?.summary).not.toMatch(/until it is added back/);
   });
 });
@@ -268,7 +268,7 @@ describe('project keys are listed in key order, not in the order Jira lists a sc
     scheme.projectIds = [QP.PDASH, QP.PAPI, ...scheme.projectIds.filter((p) => p !== QP.PDASH && p !== QP.PAPI)];
     const r = impactOf(s, QF.targetRelease, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     const data = items(r, 'data')[0]!;
-    expect(data.summary).toBe('Values in PAPI, PDASH stay stored but are not accessible until the field is added back');
+    expect(data.summary).toBe('Values in PAPI, PDASH stay stored but no longer show or edit until the field is added back');
     expect(data.evidence === null || !data.evidence.includes('PDASH, PAPI')).toBe(true);
     expect(decodeURIComponent(data.link ?? '')).toContain('project in (PAPI, PDASH)');
     expect(data.projectKeys).toEqual(['PAPI', 'PDASH']);

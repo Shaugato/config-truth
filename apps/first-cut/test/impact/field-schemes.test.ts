@@ -210,7 +210,7 @@ describe('removeFromFieldScheme', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps });
     expect(areaCounts(r)).toEqual({ data: 1, jql: 2, boards: 1, workflows: 2, automation: 1, screens: 1, fieldSchemes: 1 });
     expect(items(r, 'fieldSchemes')[0]).toMatchObject({ effect: 'COSMETIC', rule: 'F-10', objectId: QS.apps, consequence: 'The field leaves "Quillbrook Apps field scheme"; it is no longer available in APPS' });
-    expect(items(r, 'data')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-11', projectKeys: ['APPS'], consequence: 'Values in APPS stay stored but are not accessible until the field is added back to "Quillbrook Apps field scheme"; adding it back brings every value back' });
+    expect(items(r, 'data')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-11', projectKeys: ['APPS'], consequence: 'Values in APPS stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Quillbrook Apps field scheme"; adding it back brings every value back' });
     expect(items(r, 'screens')[0]).toMatchObject({ effect: 'COSMETIC', rule: 'F-10', objectKind: 'project', objectId: QP.APPS, consequence: 'Users in APPS no longer see the field on "Quillbrook incident screen", although the screen still lists it' });
     expect(items(r, 'workflows').map(label)).toEqual([`MAY_CHANGE F-09 ${WORKFLOW}/21 APPS`, `MAY_CHANGE F-09 ${WORKFLOW}/41 APPS`]);
     // E2/E3: the required-field validator stops checking a field outside the project's scheme, whatever ignoreContext says
@@ -235,7 +235,7 @@ describe('removeFromFieldScheme', () => {
   it('gives one data item for a scheme used by several projects (live: Target release date out of the default scheme)', () => {
     const r = impactOf(fs(), QF.targetRelease, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     expect(items(r, 'data').map(label)).toEqual([`BREAKS F-11 ${QF.targetRelease} PAPI,PDASH`]);
-    expect(items(r, 'data')[0]?.consequence).toBe('Values in PAPI, PDASH stay stored but are not accessible until the field is added back to "Default Field Scheme"; adding it back brings every value back');
+    expect(items(r, 'data')[0]?.consequence).toBe('Values in PAPI, PDASH stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Default Field Scheme"; adding it back brings every value back');
     expect(r.headline).toMatch(/breaks 1 thing \(any values stored in 2 projects\)/);
   });
 
@@ -285,7 +285,7 @@ describe('removeFromFieldScheme', () => {
   it('work types: only projects offering them, values on those issues; a board estimating with the field may change where it stays on other work types (F-13)', () => {
     const r = impactOf(fs(), QF.storyPoints, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme, workTypeIds: [WT.story] });
     expect(items(r, 'fieldSchemes')[0]?.consequence).toBe('The field leaves "Default Field Scheme" for "Story" issues; it is no longer available on "Story" issues in PAPI');
-    expect(items(r, 'data').map((i) => `${label(i)} ${i.consequence}`)).toEqual(['BREAKS F-11 customfield_10067 PAPI Values on "Story" issues in PAPI stay stored but are not accessible until the field is added back to "Default Field Scheme"; adding it back brings every value back']);
+    expect(items(r, 'data').map((i) => `${label(i)} ${i.consequence}`)).toEqual(['BREAKS F-11 customfield_10067 PAPI Values on "Story" issues in PAPI stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Default Field Scheme"; adding it back brings every value back']);
     // scheme 1 keeps Story Points on Epic in PAPI, so the boards still estimate Epic issues
     expect(items(r, 'boards').map(label)).toEqual([`MAY_CHANGE F-13 ${QBOARD.papi} PAPI`, `MAY_CHANGE F-13 ${QBOARD.platform} PAPI`]);
     expect(items(r, 'boards')[0]?.consequence).toBe('"Story Points" leaves "Story" issues in PAPI but stays on "Epic" issues there, so the board\'s estimates of "Story" issues may stop (which work types the board shows was not read)');

@@ -8,6 +8,9 @@
 //   ct:crawl:wait                    CrawlWait: the run that is waiting out a long wait Jira asked for (its hourly app
 //                                    quota), the stage and cursor it goes on from, until when, and how often it waited
 //                                    (src/crawl/long-wait.ts); no personal data
+//   ct:crawl:points                  HourPoints { hour, points }: the points of Jira's hourly app pool the crawl spent in
+//                                    that UTC hour, across invocations and runs (src/crawl/long-wait.ts
+//                                    HOURLY_SHARE_POINTS); one small value, replaced each hour; no personal data
 //   ct:snap:latest                   { runId, asOf } of the last completed run
 //   ct:snap:<runId>:status           the CrawlStatus a run finished with, written before ct:snap:latest names it, so the
 //                                    latest snapshot keeps its stage metas (and so its field model) while another run is
@@ -68,11 +71,13 @@ import type { AutomationImport, AutomationRef, CrawlStatus, Snapshot, Stage, Sta
 import { STAGES, STAGE_OUTPUTS, emptySnapshot } from '../model/types';
 import { hasAccountIdOrEmail, redactJqlUsers } from '../crawl/jql-redact';
 import type { KvsLike } from './kvs';
+import type { HourPoints } from '../crawl/long-wait';
 
 export const CHUNK_BYTES = 150_000;
 const KEY_CURRENT = 'ct:crawl:current';
 const KEY_NEXT_EVENT = 'ct:crawl:next';
 const KEY_WAIT = 'ct:crawl:wait';
+const KEY_HOUR_POINTS = 'ct:crawl:points';
 
 /**
  * A run that stopped calling Jira because Jira asked for a long wait (src/crawl/long-wait.ts): it goes on from `stage`
@@ -101,6 +106,12 @@ export interface CrawlWait {
    * (src/crawl/long-wait.ts checkpointWaitsOf).
    */
   checkpointWaits?: number;
+  /**
+   * The wait is the app's own: this installation spent its hourly share of Jira's pool (src/crawl/long-wait.ts
+   * nextShareWait), not a wait Jira asked for. Absent (false) in a wait Jira asked for and in a record an earlier
+   * version wrote.
+   */
+  share?: boolean;
 }
 
 /** The queue event the crawl chain expects next (see ct:crawl:next above). */
@@ -656,6 +667,17 @@ export class SnapshotStore {
 
   async clearCrawlWait(): Promise<void> {
     await this.kvs.delete(KEY_WAIT);
+  }
+
+  /** The points the crawl spent in the UTC hour the record names (ct:crawl:points); null when none is stored or it is unreadable. */
+  async getHourPoints(): Promise<HourPoints | null> {
+    const v = await this.kvs.get<HourPoints>(KEY_HOUR_POINTS);
+    if (!v || typeof v.hour !== 'string' || typeof v.points !== 'number' || !Number.isFinite(v.points)) return null;
+    return { hour: v.hour, points: v.points };
+  }
+
+  async setHourPoints(record: HourPoints): Promise<void> {
+    await this.kvs.set(KEY_HOUR_POINTS, { hour: record.hour, points: record.points });
   }
 
   async getLatest(): Promise<{ runId: string; asOf: string } | null> {

@@ -3,9 +3,8 @@
 // for a field on no screen, the reach wording waits for the field model, the rename box is debounced and refuses the
 // current name, the report stays (dimmed) while the next one loads, and Not covered dates are readable.
 //
-// jsdom is a devDependency of this app. It is loaded by path at run time (so typecheck does not need its types), and the
-// suite is skipped where it is not installed.
-import { existsSync, readFileSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -26,8 +25,6 @@ import type { FixtureBackend, FixtureOptions } from '../../ui/src/transport-fixt
 import { FIELD_NOT_IN_SNAPSHOT } from '../../ui/src/pages/Field';
 import { JIRA_QUOTA_NOTE } from '../../ui/src/pages/Overview';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -36,8 +33,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   // Node has its own navigator (a getter), so every global is defined, not assigned
@@ -159,7 +155,7 @@ async function typeInto(input: HTMLInputElement, text: string) {
   });
 }
 
-describe.skipIf(!HAS_JSDOM)('Field page (jsdom, fixture transport)', () => {
+describe('Field page (jsdom, fixture transport)', () => {
   it('a locked field (Rank) never opens on Delete: no delete call, no report, one notice when no change applies', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.rank });
     await waitFor(() => /field scheme/.test(lede(m)), 'the field options');
@@ -340,7 +336,7 @@ describe.skipIf(!HAS_JSDOM)('Field page (jsdom, fixture transport)', () => {
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Fields page (jsdom, fixture transport)', () => {
+describe('Fields page (jsdom, fixture transport)', () => {
   it('Reach says nothing about contexts until snapshot.coverage names the field model', async () => {
     const m = await mountPage('fields', { delays: { 'snapshot.coverage': 300 } });
     await settle(50);
@@ -358,7 +354,7 @@ describe.skipIf(!HAS_JSDOM)('Fields page (jsdom, fixture transport)', () => {
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Automation page (jsdom, fixture transport)', () => {
+describe('Automation page (jsdom, fixture transport)', () => {
   it('tells the admin that each file adds to the current import, not that a second file is simply fine', async () => {
     const m = await mountPage('automation');
     await settle();
@@ -393,7 +389,7 @@ const storyPointsFlags = (epic: boolean, story: boolean) => (b: FixtureBackend) 
   }
 };
 
-describe.skipIf(!HAS_JSDOM)('Field page, field schemes', () => {
+describe('Field page, field schemes', () => {
   it('Make required shows the live count of issues without a value in the data row (Severity, ITS scheme: 1)', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.severity });
     await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report');
@@ -485,7 +481,7 @@ describe.skipIf(!HAS_JSDOM)('Field page, field schemes', () => {
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Automation page matches references only against a known field list', () => {
+describe('Automation page matches references only against a known field list', () => {
   const EXPORT = readFileSync(fileURLToPath(new URL('../../scripts/out/automation-rule.json', import.meta.url)), 'utf8');
   async function chooseFile(m: Mounted, text: string) {
     const input = m.el.querySelector<HTMLInputElement>('input[type=file]');
@@ -530,7 +526,7 @@ describe.skipIf(!HAS_JSDOM)('Automation page matches references only against a k
 
 
 
-describe.skipIf(!HAS_JSDOM)('pages', () => {
+describe('pages', () => {
   it('Overview Not covered shows the reports\' lines (no stage name twice, no info line) and says reports add change-specific lines', async () => {
     const m = await mountPage('overview');
     await waitFor(() => m.el.querySelectorAll('.not-covered li').length > 0, 'the Not covered list');
@@ -622,7 +618,7 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
 
 
 
-describe.skipIf(!HAS_JSDOM)('pages', () => {
+describe('pages', () => {
   const pressed = (m: Mounted) => chips(m.el).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
 
   it('a locked field (Rank) whose field.options is slow opens with no change active and "Reading the field…", never Delete', async () => {
@@ -834,7 +830,7 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
   }, 30000);
 });
 
-describe.skipIf(!HAS_JSDOM)('page checks (jsdom, fixture transport)', () => {
+describe('page checks (jsdom, fixture transport)', () => {
   const crawlBtn = (m: Mounted) => [...m.el.querySelectorAll<HTMLButtonElement>('button')].find((b) => /crawl/i.test(b.textContent ?? ''));
   const statusCalls = (m: Mounted) => m.calls.filter((c) => c.method === 'crawl.status').length;
 
@@ -926,7 +922,7 @@ describe.skipIf(!HAS_JSDOM)('page checks (jsdom, fixture transport)', () => {
   }, 45000);
 });
 
-describe.skipIf(!HAS_JSDOM)('more page checks (jsdom, fixture transport)', () => {
+describe('more page checks (jsdom, fixture transport)', () => {
   const crawlBtn = (m: Mounted) => [...m.el.querySelectorAll<HTMLButtonElement>('button')].find((b) => /crawl/i.test(b.textContent ?? ''));
   const traceText = (m: Mounted) => [...m.el.querySelectorAll('.trace__text')].map((n) => n.textContent ?? '');
   const FAILED_RUN = '20261220T090000Z-ab12';
@@ -1001,7 +997,7 @@ describe.skipIf(!HAS_JSDOM)('more page checks (jsdom, fixture transport)', () =>
 
 
 
-describe.skipIf(!HAS_JSDOM)('pages', () => {
+describe('pages', () => {
   const title = (m: Mounted) => m.el.querySelector('h1.page-title')?.textContent ?? '';
 
   it('the Field page title is the field name from the route while field.options is still reading, never the raw id', async () => {
@@ -1041,7 +1037,7 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
 
 // The Projects column of an impact report wraps its keys inside a capped box (styles.css
 // .cell-keys__list); a table cell ignores max-width, so the keys must sit in that inner box, not straight in the cell.
-describe.skipIf(!HAS_JSDOM)('report Projects column', () => {
+describe('report Projects column', () => {
   it('report Projects cells put the project keys in a .cell-keys__list box (Target release date, Delete)', async () => {
     const m = await mountPage('field', { fieldId: FX_FIELD.targetReleaseDate });
     await waitFor(() => (m.el.textContent ?? '').includes('Evaluating: Delete the field') && m.el.querySelectorAll('td.cell-keys').length > 0, 'the Delete report rows');
@@ -1062,7 +1058,7 @@ describe.skipIf(!HAS_JSDOM)('report Projects column', () => {
 
 // Impact rows show the short summary first and keep the full consequence and the evidence behind
 // one Details toggle; request type evidence names its work type; backticked operators never show as literal backticks.
-describe.skipIf(!HAS_JSDOM)('impact rows', () => {
+describe('impact rows', () => {
   type Report = import('../../src/impact/types').ImpactReport;
   /** The Field page over the fixture, with every field.impact answer passed through `edit` (a copy of the engine's report). */
   async function mountFieldWith(fieldId: string, edit: (r: Report) => void): Promise<Mounted> {
@@ -1272,7 +1268,7 @@ describe.skipIf(!HAS_JSDOM)('impact rows', () => {
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('report tiles and the dimmed report while the next loads', () => {
+describe('report tiles and the dimmed report while the next loads', () => {
   const tiles = (m: Mounted) =>
     Object.fromEntries([...m.el.querySelectorAll('.total')].map((t) => [t.querySelectorAll('span')[1]?.textContent ?? '', Number(t.querySelector('.total__n')?.textContent ?? 'NaN')]));
   const tileNote = (m: Mounted) => m.el.querySelector('.total--may .total__note')?.textContent ?? null;
@@ -1319,7 +1315,7 @@ describe.skipIf(!HAS_JSDOM)('report tiles and the dimmed report while the next l
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Field page reports, retries and report columns', () => {
+describe('Field page reports, retries and report columns', () => {
   const evaluating = (m: Mounted) => [...m.el.querySelectorAll('p')].map((p) => p.textContent ?? '').find((t) => t.startsWith('Evaluating:')) ?? '';
   const renameBox = (m: Mounted) => {
     const input = m.el.querySelector<HTMLInputElement>('input[type=text]');
@@ -1462,7 +1458,7 @@ describe.skipIf(!HAS_JSDOM)('Field page reports, retries and report columns', ()
 
 // Every answer that says "Try again" has a way to ask again, and the report's Projects column is
 // as wide as the report's longest project list (shared by every group).
-describe.skipIf(!HAS_JSDOM)('retries everywhere, Projects column width, quoted work types', () => {
+describe('retries everywhere, Projects column width, quoted work types', () => {
   const tryAgainButtons = (el: Element | null | undefined) => [...(el?.querySelectorAll<HTMLButtonElement>('button') ?? [])].filter((b) => b.textContent === 'Try again');
   const snapshotChanged = { ok: false, error: { code: 'SNAPSHOT_CHANGED', message: 'A crawl replaced the snapshot while it was being read. Try again in a moment.' } } as Answer<never>;
   const rateLimited = (jql: string) => ({ ok: true, value: { count: null, approximate: true, jql, note: 'Jira rate-limited the count (429). Try again in a moment.' } }) as unknown as Answer<never>;
@@ -1633,7 +1629,7 @@ describe.skipIf(!HAS_JSDOM)('retries everywhere, Projects column width, quoted w
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('the site URL, a running import and the field list survive what they did not before', () => {
+describe('the site URL, a running import and the field list survive what they did not before', () => {
   const tryAgainButtons = (el: Element | null | undefined) => [...(el?.querySelectorAll<HTMLButtonElement>('button') ?? [])].filter((b) => b.textContent === 'Try again');
   const snapshotChanged = { ok: false, error: { code: 'SNAPSHOT_CHANGED', message: 'A crawl replaced the snapshot while it was being read. Try again in a moment.' } } as Answer<never>;
   const adminCheckFailed = { ok: false, error: { code: 'ADMIN_CHECK_FAILED', message: 'Config Truth could not check that you are a Jira admin. Try again in a moment.' } } as Answer<never>;
@@ -1809,7 +1805,7 @@ describe.skipIf(!HAS_JSDOM)('the site URL, a running import and the field list s
 });
 
 
-describe.skipIf(!HAS_JSDOM)('field scheme picker, a locked field without options, long project lists', () => {
+describe('field scheme picker, a locked field without options, long project lists', () => {
   const picker = (m: Mounted) => m.el.querySelector('.scheme-picker p')?.textContent ?? '';
   const schemeSelect = (m: Mounted) => m.el.querySelector<HTMLSelectElement>('.scheme-picker select');
   const fresh = (m: Mounted) => !m.el.querySelector('.report--stale') && headline(m) !== '';
@@ -1979,7 +1975,7 @@ describe.skipIf(!HAS_JSDOM)('field scheme picker, a locked field without options
   }, 30000);
 });
 
-describe.skipIf(!HAS_JSDOM)('report Projects cell shortened, a locked field says it is reading what applies', () => {
+describe('report Projects cell shortened, a locked field says it is reading what applies', () => {
   /** n extra projects on the Default Field Scheme (as on a site where most projects use it). */
   const manyProjects = (n: number) => (b: FixtureBackend) => {
     const scheme = b.snapshot.fieldSchemes.find((x) => x.id === FX_SCHEME.default);
@@ -2067,7 +2063,7 @@ describe.skipIf(!HAS_JSDOM)('report Projects cell shortened, a locked field says
 
 // ---------- direction chips, changes that change nothing, and refused changes ----------
 
-describe.skipIf(!HAS_JSDOM)('Field page: direction chips with long work-type lists, schemes holding a field only for unused work types, refused changes', () => {
+describe('Field page: direction chips with long work-type lists, schemes holding a field only for unused work types, refused changes', () => {
   const dirs = (m: Mounted) => [...m.el.querySelectorAll<HTMLButtonElement>('.direction-row button')];
   const schemeSelect = (m: Mounted) => {
     const sel = m.el.querySelector<HTMLSelectElement>('.scheme-picker select');
@@ -2169,7 +2165,7 @@ describe.skipIf(!HAS_JSDOM)('Field page: direction chips with long work-type lis
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Field page on a field-configuration site: Hide and Restrict to projects offer only changes that change something', () => {
+describe('Field page on a field-configuration site: Hide and Restrict to projects offer only changes that change something', () => {
   /** The test fixture's field-configuration snapshot in place of the page fixture's field-schemes one. */
   const fieldConfigSite = (edit?: (s: Snapshot) => void) => (b: FixtureBackend) => {
     const snap = quillbrookSnapshot();
@@ -2285,7 +2281,7 @@ describe.skipIf(!HAS_JSDOM)('Field page on a field-configuration site: Hide and 
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Field page, Restrict to projects: unread contexts are never read as no project or every project, and long key lists are shortened', () => {
+describe('Field page, Restrict to projects: unread contexts are never read as no project or every project, and long key lists are shortened', () => {
   const fieldConfigSite = (edit?: (s: Snapshot) => void) => (b: FixtureBackend) => {
     const snap = quillbrookSnapshot();
     edit?.(snap);
@@ -2407,7 +2403,7 @@ describe.skipIf(!HAS_JSDOM)('Field page, Restrict to projects: unread contexts a
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('field-configuration sites: Hide only where the field is, unread reach on the Fields page, projects the app cannot see', () => {
+describe('field-configuration sites: Hide only where the field is, unread reach on the Fields page, projects the app cannot see', () => {
   const fieldConfigSite = (edit?: (s: Snapshot) => void) => (b: FixtureBackend) => {
     const snap = quillbrookSnapshot();
     edit?.(snap);
@@ -2533,7 +2529,7 @@ describe.skipIf(!HAS_JSDOM)('field-configuration sites: Hide only where the fiel
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Field page: a burst of picks sends one impact call; the description is read live', () => {
+describe('Field page: a burst of picks sends one impact call; the description is read live', () => {
   const fieldConfigSite = (b: FixtureBackend) => {
     const snap = quillbrookSnapshot();
     b.snapshot = snap;
@@ -2634,7 +2630,7 @@ describe.skipIf(!HAS_JSDOM)('Field page: a burst of picks sends one impact call;
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Automation page: a part Forge refuses for the storage limit is sent again after a wait', () => {
+describe('Automation page: a part Forge refuses for the storage limit is sent again after a wait', () => {
   const SEEDED_RULE = (JSON.parse(readFileSync(fileURLToPath(new URL('../../scripts/out/automation-rule.json', import.meta.url)), 'utf8')) as { rule: Record<string, unknown> }).rule;
   const bigExport = (n: number) => JSON.stringify({ rules: Array.from({ length: n }, (_, i) => ({ ...SEEDED_RULE, uuid: `rule-${String(i).padStart(4, '0')}`, name: `Escalate S1 incidents ${i + 1}` })) });
   const BUSY = { ok: false, error: { code: 'STORAGE_BUSY', message: "Forge refused the app's storage call: the app used up its storage calls for this minute. Wait a minute and try again." } } as Answer<never>;
@@ -2735,7 +2731,7 @@ describe.skipIf(!HAS_JSDOM)('Automation page: a part Forge refuses for the stora
   }, 30000);
 });
 
-describe.skipIf(!HAS_JSDOM)('field schemes no listed project uses: the Field page and the Fields list never say "in no field scheme" for a field such a scheme holds', () => {
+describe('field schemes no listed project uses: the Field page and the Fields list never say "in no field scheme" for a field such a scheme holds', () => {
   /** Customer impact moved out of every scheme a project uses, into a scheme whose projects were deleted. */
   const onlyInIdleScheme = (extra?: (s: Snapshot) => void) => (b: FixtureBackend) => {
     for (const s of b.snapshot.fieldSchemes) s.fieldIds = s.fieldIds.filter((f) => f !== FX_FIELD.customerImpact);
@@ -2835,7 +2831,7 @@ describe.skipIf(!HAS_JSDOM)('field schemes no listed project uses: the Field pag
   }, 60000);
 });
 
-describe.skipIf(!HAS_JSDOM)('Field page: a field.impact answer packed to stay under Forge\'s 5 MB limit', () => {
+describe('Field page: a field.impact answer packed to stay under Forge\'s 5 MB limit', () => {
   const tiles = (m: Mounted) =>
     Object.fromEntries([...m.el.querySelectorAll('.total')].map((t) => [t.querySelectorAll('span')[1]?.textContent ?? '', Number(t.querySelector('.total__n')?.textContent ?? 'NaN')]));
   const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
@@ -2903,7 +2899,7 @@ describe.skipIf(!HAS_JSDOM)('Field page: a field.impact answer packed to stay un
   }, 30000);
 });
 
-describe.skipIf(!HAS_JSDOM)('a field a used scheme holds only for work types its projects do not use, and that a scheme a project the app cannot see uses also holds', () => {
+describe('a field a used scheme holds only for work types its projects do not use, and that a scheme a project the app cannot see uses also holds', () => {
   /**
    * Customer impact out of the ITS scheme, held by the Quillbrook Apps scheme only for "General request" (which APPS does
    * not use), and by scheme 2, which only a project the app cannot see (LAB) uses, or (maybe) may use.
@@ -2965,7 +2961,7 @@ describe.skipIf(!HAS_JSDOM)('a field a used scheme holds only for work types its
   }, 60000);
 });
 
-describe.skipIf(!HAS_JSDOM)('the field list in pages: the Fields page joins every fields.list page', () => {
+describe('the field list in pages: the Fields page joins every fields.list page', () => {
   it('with a page budget that fits two fields, the page asks for every page and lists every field', async () => {
     const all = fixtureSnapshot().fields.length;
     const m = await mountPage('fields', { fixture: { fieldsListBudget: 1500 } });
@@ -2987,7 +2983,7 @@ describe.skipIf(!HAS_JSDOM)('the field list in pages: the Fields page joins ever
   }, 60000);
 });
 
-describe.skipIf(!HAS_JSDOM)('a field the latest snapshot does not hold, and pages that ask for the field list only when they need it', () => {
+describe('a field the latest snapshot does not hold, and pages that ask for the field list only when they need it', () => {
   const MISSING = 'customfield_19999';
 
   it('the Field page for a field not in the snapshot: one info notice, no change chip on, no Delete report, no red error or Try again', async () => {

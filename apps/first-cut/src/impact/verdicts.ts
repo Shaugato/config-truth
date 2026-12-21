@@ -934,6 +934,22 @@ export const RENAME_IDLE_JQL_VERDICT: OpenVerdict<[gone: string, who: string], [
   summary: () => 'Already unknown to JQL, the old name stays broken if the field comes back',
 };
 
+/**
+ * Added to every idle row (DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, RENAME_IDLE_JQL_VERDICT, the rename
+ * automation part) when a live project the app cannot see uses a field scheme (jql-scope.ts idleUnseenDoubt): the crawl
+ * asked only the projects it can see whether Jira makes the field available outside their field scheme, as it does for
+ * some product fields (docs/field-schemes.md 2.5), so the field may be in use, and known to JQL, through that project.
+ */
+export const IDLE_UNSEEN_DOUBT = "this holds unless Jira makes the field available in a live project the app cannot see (see Not covered), outside that project's field scheme, as it does for some product fields: the crawl could not ask that project";
+
+/** The idle rows' summaries when IDLE_UNSEEN_DOUBT applies: said as possible, never as settled. */
+export const IDLE_UNSEEN_SUMMARY = {
+  deleteData: 'Values may already be hidden, the trash deletes them for good after 60 days',
+  deleteJql: (board: boolean): string => (board ? 'Its JQL may already fail validation, what the board shows may change (not tested)' : 'JQL may already fail validation, what it returns may change (not tested)'),
+  renameJql: 'May already be unknown to JQL, the old name stays broken if the field comes back',
+  renameAutomation: 'Its JQL may already fail validation, the old name stays broken if the field comes back',
+} as const;
+
 export const RENAME_WHO: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', string> = {
   filter: 'The JQL',
   board_quick_filter: 'The JQL',

@@ -4,11 +4,8 @@
 // finishes while the page is open, or one published between the page's two first reads. Opening the page on a finished
 // run reads it once, not twice.
 //
-// jsdom is loaded by path from the workspace's qa/integration package, as in pages.test.ts; the page tests are skipped
-// where that package is not installed.
-import { existsSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, AnswerOf, MethodName } from '../../src/api';
 import type { CrawlStatus } from '../../src/model/types';
@@ -16,8 +13,6 @@ import type { Transport } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
 import type { PollTiming } from '../../ui/src/pages/Overview';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../../../qa/integration/node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -26,8 +21,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   const globals: Record<string, unknown> = { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true };
@@ -142,7 +136,7 @@ async function mountOverview(statusAt: StatusScript, coverageAt: CoverageScript)
   return { ...t, el, count: (m: MethodName) => t.calls.filter((c) => c === m).length };
 }
 
-describe.skipIf(!HAS_JSDOM)('Overview: snapshot.coverage is read once per open, and again only for a newer snapshot', () => {
+describe('Overview: snapshot.coverage is read once per open, and again only for a newer snapshot', () => {
   it('opening the Overview on a finished run reads snapshot.coverage once (one admin check, not two)', async () => {
     const m = await mountOverview(() => ({ current: doneStatus(R1), latestRunId: R1 }), () => ({ runId: R1 }));
     await waitFor(() => (m.el.textContent ?? '').includes('Field model'), 'the coverage answer');

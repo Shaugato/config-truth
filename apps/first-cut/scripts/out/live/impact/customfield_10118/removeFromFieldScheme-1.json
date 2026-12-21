@@ -5,7 +5,7 @@
     "kind": "removeFromFieldScheme",
     "schemeId": "1"
   },
-  "asOf": "2026-12-21T19:19:30.607Z",
+  "asOf": "2026-12-21T20:59:45.975Z",
   "totals": {
     "BREAKS": 1,
     "MAY_CHANGE": 0,
@@ -42,8 +42,8 @@
           "what": "Issues in PAPI, PDASH may hold values in \"Target release date\"",
           "link": "/issues/?jql=project%20in%20(PAPI%2C%20PDASH)%20AND%20cf%5B10118%5D%20is%20not%20EMPTY",
           "evidence": null,
-          "summary": "Values in PAPI, PDASH stay stored but are not accessible until the field is added back",
-          "consequence": "Values in PAPI, PDASH stay stored but are not accessible until the field is added back to \"Default Field Scheme\"; adding it back brings every value back"
+          "summary": "Values in PAPI, PDASH stay stored but no longer show or edit until the field is added back",
+          "consequence": "Values in PAPI, PDASH stay stored but no longer show or edit there (JQL still matches them) until the field is added back to \"Default Field Scheme\"; adding it back brings every value back"
         }
       ]
     },

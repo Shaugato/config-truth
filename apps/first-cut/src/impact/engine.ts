@@ -1,4 +1,5 @@
 // The pure impact engine. These signatures are the contract the resolver and page use.
+import { fullTextMayBeIncluded, isFreeTextField } from './full-text';
 import type { FieldOptions, FieldSummary } from '../api';
 import type { FieldRec, FieldSchemeRec, ProjectRec, Snapshot } from '../model/types';
 import { buildIndex, defaultSchemeItem, hasLiveProject, requestTypeHasField } from './index';
@@ -149,7 +150,11 @@ export function impactOf(snapshot: Snapshot, fieldId: string, change: ChangeSpec
     asOf: snapshot.asOf,
     totals: totalsOf(items),
     groups: groupItems(items),
-    notCovered: notCovered(snapshot, change, items, { wholeScheme, someWorkTypes }),
+    notCovered: notCovered(snapshot, change, items, {
+      wholeScheme, someWorkTypes,
+      freeText: change.kind === 'delete' && field !== undefined && isFreeTextField(field) && fullTextMayBeIncluded(snapshot),
+      freeTextField: change.kind === 'delete' && field !== undefined && isFreeTextField(field),
+    }),
     headline: headline(change, fieldName, snapshot, items),
   };
 }

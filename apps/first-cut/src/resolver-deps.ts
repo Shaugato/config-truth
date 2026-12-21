@@ -16,17 +16,19 @@
 //   - `packImpactReport` / `unpackImpactReport`: the field.impact answer kept under Forge's 5 MB invoke answer limit;
 //   - `parseValueCountPayload` and `emptyValuesJql`: field.valueCount's optional `requiredIn` scope, which counts the
 //     issues without a value for "Make required in field scheme" with the engine's own JQL.
-import type { AnswerErrorBody, AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse, ImportPart } from './api';
+import type { AnswerErrorBody, AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse, ImportPart, OutsideSchemeReach, UnplacedState } from './api';
 import { unseenProjectsByScheme } from './crawl/field-schemes';
 import { fieldOptions, fieldSummaries, impactOf } from './impact/engine';
-import { defaultSchemeItem, intersectWorkTypes, requiredForWorkType } from './impact/index';
+import { buildIndex, defaultSchemeItem, intersectWorkTypes, requiredForWorkType, type SnapshotIndex } from './impact/index';
+import { fullTextClause, isFreeTextField } from './impact/full-text';
+import { outsideAvailability } from './impact/outside-schemes';
 import { notCovered } from './impact/text';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from './impact/field-model';
 import { schemesUnreadOnSchemesSite } from './impact/schemes-site';
 import type { ChangeSpec, Effect, ImpactGroup, ImpactItem, ImpactReport } from './impact/types';
 import type { JiraFetch, JiraLongWait, JiraResponse } from './jira/fetch';
 import { jiraLongWaitOf, longWaitCause, longWaitTime } from './jira/fetch';
-import type { AutomationImport, AutomationRef, FieldSchemeItem, Snapshot, StageMeta } from './model/types';
+import type { AutomationImport, AutomationRef, FieldSchemeItem, FieldSchemeRec, Snapshot, StageMeta } from './model/types';
 import { STAGES } from './model/types';
 import type { KvsLike } from './store/kvs';
 import type { SnapshotStore } from './store/snapshot-store';
@@ -82,7 +84,7 @@ const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every
 /** Plain-words messages for the codes the page shows. */
 export const ERROR_MESSAGES: Record<string, string> = {
   NO_SNAPSHOT: 'No crawl has completed yet. Start a crawl on the Overview page and come back when it is done.',
-  CRAWL_RUNNING: 'A crawl is already running. Wait for it to finish (or for 20 minutes of silence) before starting another.',
+  CRAWL_RUNNING: 'A crawl is already running. Wait for it to finish (or for 20 minutes of silence) before starting another. A crawl that is waiting for the next hour on this site’s share of Jira’s hourly limit can be replaced with Start a new crawl until 2 minutes before it goes on.',
   FIELD_NOT_FOUND: 'That field is not in the latest snapshot. It may have been deleted, or the snapshot may predate it.',
   BAD_PAYLOAD: 'The page sent a request the resolver did not understand.',
   BAD_REQUEST: 'The change the page asked about is not valid.',
@@ -830,6 +832,17 @@ export type FieldOptionsAnswer = FieldOptions & {
    * no snapshot.coverage call of its own (each call on Forge is one more admin check against Jira's hourly limit).
    */
   schemesUnread: boolean;
+  /**
+   * field-schemes sites: set when no field scheme a project uses holds the field and its availability outside the field
+   * schemes is open (UnplacedState): where it is available is then not known, and summary.projectReach counts only the
+   * projects a field scheme gives it or that are on no recorded field scheme (pageFieldSummaries). Absent otherwise.
+   */
+  availabilityUnplaced?: UnplacedState;
+  /**
+   * field-schemes sites: the keys of the projects in `projects` where Jira lists the field although the project's field
+   * scheme does not hold it (src/impact/outside-schemes.ts; some product fields). Empty otherwise.
+   */
+  outsideSchemeProjectKeys?: string[];
 };
 
 export function workTypesByScheme(snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'>): Record<string, string[]> {
@@ -884,14 +897,26 @@ export function withWorkTypesByScheme(
 
 /**
  * The field.options answer for one field, as the resolver and the fixture transport send it: FieldOptions with the
- * additions of FieldOptionsAnswer and the field's own FieldSummary. Throws Error('FIELD_NOT_FOUND') when the snapshot
- * lacks the field. The summary is computed over every field (a JQL name can be shared by several fields, so a field's
- * counts depend on the others), then the one asked for is kept.
+ * additions of FieldOptionsAnswer and the field's own FieldSummary (pageFieldSummaries, as fields.list sends it). Throws Error('FIELD_NOT_FOUND') when the snapshot
+ * lacks the field. fieldSummaries runs over every field (a JQL name can be shared by several fields, so a field's
+ * counts depend on the others); what pageFieldSummaries adds is worked out for the asked field only.
  */
 export function fieldOptionsAnswerOf(snapshot: Snapshot, fieldId: string): FieldOptionsAnswer {
-  const answer = withWorkTypesByScheme(snapshot, fieldOptions(snapshot, fieldId), fieldId);
-  const summary = fieldSummaries(snapshot).find((f) => f.field.id === fieldId);
-  return summary === undefined ? answer : { ...answer, summary };
+  const options = fieldOptions(snapshot, fieldId);
+  const answer = withWorkTypesByScheme(snapshot, options, fieldId);
+  const ix = buildIndex(snapshot);
+  // the additions for this field only: the other rows are not sent, and their order does not matter here
+  const list = pageFieldSummaries(snapshot, ix, fullTextClause, fieldId);
+  const summary = list.fields.find((f) => f.field.id === fieldId);
+  const outside = new Set(outsideSchemeProjectIds(snapshot, fieldId, ix));
+  const outsideKeys = options.projects.filter((p) => outside.has(p.id)).map((p) => p.key);
+  const unplaced = list.unplaced[fieldId];
+  return {
+    ...answer,
+    outsideSchemeProjectKeys: outsideKeys,
+    ...(unplaced !== undefined ? { availabilityUnplaced: unplaced } : {}),
+    ...(summary !== undefined ? { summary } : {}),
+  };
 }
 
 /** FieldOptionsAnswer.hasGlobalContext: a global context the snapshot holds is true; false only when every context is held. */
@@ -1482,6 +1507,187 @@ export function idleSchemeUseMaps(snapshot: Pick<Snapshot, 'stages' | 'fieldSche
   return { idleOnly, alsoUsed };
 }
 
+// ---------- the field list's reach and counts, as the pages show them ----------
+
+/** The fields.list answer's field rows, with the maps the Reach cell reads besides the idle-scheme maps. */
+export interface PageFieldSummaries {
+  fields: FieldSummary[];
+  /** field id -> UnplacedState, for the fields whose availability outside the field schemes is open */
+  unplaced: Record<string, UnplacedState>;
+  /** field id -> OutsideSchemeReach, for the fields Jira lists in some project outside its field scheme */
+  outsideReach: Record<string, OutsideSchemeReach>;
+}
+
+/** src/impact/full-text.ts fullTextClause (a test passes one that counts its calls). */
+type ClauseOf = (jql: string | null | undefined) => string | null;
+
+/**
+ * The filters and boards whose own JQL searches with `text ~` or `textFields ~` (src/impact/full-text.ts fullTextClause),
+ * found once per snapshot. fullTextDeleteItems makes a row for each of them in the delete report of every free-text
+ * field: a filter, a board built on such a filter or whose sub-filter searches so, and a board one of whose quick
+ * filters does (its row names the quick filter; the count, as for a reference by name, counts its board). A search on
+ * projects where the field is not available keeps its row too (it may match values hidden there from an earlier field
+ * scheme), as does one for a field in no field scheme, so the set is the same for every free-text field.
+ */
+function fullTextSearches(snapshot: Pick<Snapshot, 'filters' | 'boards'>, clauseOf: ClauseOf): { filters: Set<string>; boards: Set<string> } {
+  const filters = new Set((snapshot.filters ?? []).filter((f) => clauseOf(f.jql) !== null).map((f) => f.id));
+  const boards = new Set<string>();
+  for (const b of snapshot.boards ?? []) {
+    const viaFilter = b.filterId !== null && filters.has(b.filterId);
+    if (viaFilter || clauseOf(b.subFilterJql) !== null || b.quickFilters.some((qf) => clauseOf(qf.jql) !== null)) boards.add(b.id);
+  }
+  return { filters, boards };
+}
+
+/**
+ * The JQL references and board fields of a snapshot by field, read once: what fieldSummaries counts for a field
+ * (countedFiltersAndBoards) is then a lookup, not a pass over every reference and board per field.
+ */
+interface FieldRefLookup {
+  /** field id -> the filters whose JQL names it */
+  filtersOf: Map<string, Set<string>>;
+  /** field id -> the boards whose quick filter or sub-filter names it, or that estimate or rank by it */
+  boardsOf: Map<string, Set<string>>;
+  /** filter id -> the boards built on it */
+  boardsOnFilter: Map<string, string[]>;
+}
+
+function fieldRefLookup(snapshot: Pick<Snapshot, 'jqlFieldRefs' | 'boards'>): FieldRefLookup {
+  const out: FieldRefLookup = { filtersOf: new Map(), boardsOf: new Map(), boardsOnFilter: new Map() };
+  const put = <K, V>(m: Map<K, Set<V>>, k: K, v: V): void => {
+    const set = m.get(k);
+    if (set === undefined) m.set(k, new Set([v]));
+    else set.add(v);
+  };
+  for (const ref of snapshot.jqlFieldRefs) {
+    if (ref.sourceKind === 'filter') put(out.filtersOf, ref.fieldId, ref.sourceId);
+    else put(out.boardsOf, ref.fieldId, ref.sourceId);
+  }
+  for (const board of snapshot.boards) {
+    if (board.estimationFieldId !== null && board.estimationFieldId !== undefined) put(out.boardsOf, board.estimationFieldId, board.id);
+    if (board.rankFieldId !== null && board.rankFieldId !== undefined) put(out.boardsOf, board.rankFieldId, board.id);
+    if (board.filterId !== null) {
+      const list = out.boardsOnFilter.get(board.filterId);
+      if (list === undefined) out.boardsOnFilter.set(board.filterId, [board.id]);
+      else list.push(board.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * The filters and boards fieldSummaries counts for a field: the filters whose JQL names it, and the boards that estimate
+ * or rank by it, are built on such a filter, or whose quick filter or sub-filter names it.
+ */
+function countedFiltersAndBoards(refs: FieldRefLookup, fieldId: string): { filters: ReadonlySet<string>; boards: Set<string> } {
+  const filters = refs.filtersOf.get(fieldId) ?? new Set<string>();
+  const boards = new Set(refs.boardsOf.get(fieldId) ?? []);
+  for (const f of filters) for (const b of refs.boardsOnFilter.get(f) ?? []) boards.add(b);
+  return { filters, boards };
+}
+
+/** The size of the union of a large set and some small ones, without copying the large one. */
+function unionSize(large: ReadonlySet<string>, ...small: ReadonlySet<string>[]): number {
+  const extra = new Set<string>();
+  for (const s of small) for (const v of s) if (!large.has(v)) extra.add(v);
+  return large.size + extra.size;
+}
+
+/**
+ * src/impact/engine.ts fieldSummaries, with what the field pages need on top of it:
+ * - a field in no field scheme a project uses whose availability outside the field schemes is open ('listed' or
+ *   'unsettled', UnplacedState): the reach keeps only the projects a field scheme gives it and those on no recorded
+ *   field scheme (as for every field), never the company-managed projects where it only may be available, and
+ *   `unplaced` says why the rest is not known, so the Reach cell reads neither "All projects (field schemes)" nor
+ *   "No projects (in no field scheme)" for it;
+ * - a field Jira lists in a project outside that project's field scheme: `outsideReach` splits the reach, so the Reach
+ *   cell does not credit the field schemes with those projects;
+ * - a free-text custom field (src/impact/full-text.ts): the filters and boards its delete report lists for their
+ *   `text ~` or `textFields ~` search (fullTextSearches) are counted with its filters and boards (a board counts once,
+ *   as for a reference by name). The searches are found once per snapshot, not once per field, and the references and
+ *   boards are read once into lookups (fieldRefLookup), so each field's count is a few lookups.
+ * `onlyFieldId`: work out the additions for that field only (field.options asks for one field); the rows of the other
+ * fields are fieldSummaries' own and the order is not changed.
+ * Sorted as fieldSummaries sorts (dependents descending, then name).
+ */
+export function pageFieldSummaries(snapshot: Snapshot, ix: SnapshotIndex = buildIndex(snapshot), clauseOf: ClauseOf = fullTextClause, onlyFieldId?: string): PageFieldSummaries {
+  const base = fieldSummaries(snapshot);
+  const unplaced: Record<string, UnplacedState> = {};
+  const outsideReach: Record<string, OutsideSchemeReach> = {};
+  const outside = ix.fieldModel === 'fieldSchemes' ? outsideAvailability(snapshot).byField : new Map<string, Set<string>>();
+  const refs = fieldRefLookup(snapshot);
+  const fullText = fullTextSearches(snapshot, clauseOf);
+  const anyFullText = fullText.filters.size > 0 || fullText.boards.size > 0;
+  const projectCount = snapshot.projects.length;
+  const heldIn = schemeHoldsIn(ix);
+  const onNoScheme = (projectId: string): boolean => ix.schemesListing(projectId).length === 0;
+  let resort = false;
+  const fields = base.map((summary): FieldSummary => {
+    const id = summary.field.id;
+    if (onlyFieldId !== undefined && id !== onlyFieldId) return summary;
+    let next = summary;
+    const state = ix.availabilityUnplaced(id);
+    if (state !== null) {
+      unplaced[id] = state;
+      // a field whose outside-scheme entry names only some of its projects (", and N more": SnapshotIndex.outsideUncounted)
+      // keeps its open state, and the projects the entry names are known: they count, and the cell says how the reach splits
+      const listed = outside.get(id);
+      const sure = ix.fieldProjectIds(id).filter((p) => onNoScheme(p) || heldIn(id, p) || (listed?.has(p) ?? false));
+      next = { ...next, projectReach: sure.length > 0 && sure.length === projectCount ? -1 : sure.length };
+      if (listed !== undefined && listed.size > 0) {
+        const schemes = sure.filter((p) => heldIn(id, p)).length;
+        const out = sure.filter((p) => listed.has(p) && !heldIn(id, p)).length;
+        if (out > 0) outsideReach[id] = { schemes, outside: out, other: sure.length - schemes - out };
+      }
+    } else if ((outside.get(id)?.size ?? 0) > 0) {
+      const listed = outside.get(id) as Set<string>;
+      const ids = ix.fieldProjectIds(id);
+      const schemes = ids.filter((p) => heldIn(id, p)).length;
+      const out = ids.filter((p) => listed.has(p) && !heldIn(id, p)).length;
+      if (out > 0) outsideReach[id] = { schemes, outside: out, other: ids.length - schemes - out };
+    }
+    if (anyFullText && isFreeTextField(summary.field)) {
+      const counted = countedFiltersAndBoards(refs, id);
+      const filters = unionSize(fullText.filters, counted.filters);
+      const boards = unionSize(fullText.boards, counted.boards);
+      if (filters !== next.counts.filters || boards !== next.counts.boards) {
+        const dependents = next.dependents - next.counts.filters - next.counts.boards + filters + boards;
+        next = { ...next, counts: { ...next.counts, filters, boards }, dependents };
+        resort = true;
+      }
+    }
+    return next;
+  });
+  if (resort && onlyFieldId === undefined) fields.sort((a, b) => b.dependents - a.dependents || a.field.name.localeCompare(b.field.name));
+  return { fields, unplaced, outsideReach };
+}
+
+/** The ids of the projects where Jira lists the field outside that project's field scheme and the reach counts it. */
+export function outsideSchemeProjectIds(snapshot: Snapshot, fieldId: string, ix: SnapshotIndex = buildIndex(snapshot)): string[] {
+  if (ix.fieldModel !== 'fieldSchemes') return [];
+  const listed = outsideAvailability(snapshot).byField.get(fieldId);
+  if (listed === undefined || listed.size === 0) return [];
+  const heldIn = schemeHoldsIn(ix);
+  return ix.fieldProjectIds(fieldId).filter((p) => listed.has(p) && !heldIn(fieldId, p));
+}
+
+/**
+ * Whether a field scheme listing the project holds the field, by a Set of each scheme's field ids built once: a scheme
+ * can hold every field of a large site, and the list asks this for many fields in every company-managed project.
+ */
+function schemeHoldsIn(ix: SnapshotIndex): (fieldId: string, projectId: string) => boolean {
+  const sets = new Map<string, Set<string>>();
+  const setOf = (scheme: FieldSchemeRec): Set<string> => {
+    let set = sets.get(scheme.id);
+    if (!set) {
+      set = new Set(scheme.fieldIds);
+      sets.set(scheme.id, set);
+    }
+    return set;
+  };
+  return (fieldId, projectId) => ix.schemesListing(projectId).some((s) => setOf(s).has(fieldId));
+}
+
 // ---------- the fields.list answer, one page at a time under Forge's invoke answer limit ----------
 
 /**
@@ -1492,6 +1698,19 @@ export function idleSchemeUseMaps(snapshot: Pick<Snapshot, 'stages' | 'fieldSche
 export const FIELDS_LIST_ANSWER_BUDGET = 4_000_000;
 
 /** The offset of a fields.list payload: 0 when absent; Error('BAD_PAYLOAD') when it is not a whole number from 0. */
+/**
+ * The crawl.start payload: `{}` or `{ fresh: boolean }`, nothing else (the page sends `{ fresh: true }` from Start a new
+ * crawl). Error('BAD_PAYLOAD') for any other shape. No payload reads as `{}`.
+ */
+export function crawlStartPayloadOf(payload: unknown): { fresh: boolean } {
+  if (payload === undefined || payload === null) return { fresh: false };
+  if (!isRecord(payload)) throw new Error('BAD_PAYLOAD');
+  if (Object.keys(payload).some((k) => k !== 'fresh')) throw new Error('BAD_PAYLOAD');
+  const fresh = payload['fresh'];
+  if (fresh !== undefined && typeof fresh !== 'boolean') throw new Error('BAD_PAYLOAD');
+  return { fresh: fresh === true };
+}
+
 export function fieldsListOffsetOf(payload: unknown): number {
   if (payload === undefined || payload === null) return 0;
   if (!isRecord(payload)) throw new Error('BAD_PAYLOAD');
@@ -1509,31 +1728,58 @@ export function fieldsListOffsetOf(payload: unknown): number {
 export function fieldsListPage(
   asOf: string,
   fields: readonly FieldSummary[],
-  maps: { idleOnly: Record<string, IdleSchemeUse>; alsoUsed: Record<string, Exclude<IdleSchemeUse, 'none'>> },
+  maps: {
+    idleOnly: Record<string, IdleSchemeUse>;
+    alsoUsed: Record<string, Exclude<IdleSchemeUse, 'none'>>;
+    unplaced?: Record<string, UnplacedState>;
+    outsideReach?: Record<string, OutsideSchemeReach>;
+  },
   offset: number,
   budget: number = FIELDS_LIST_ANSWER_BUDGET,
 ): AnswerOf<'fields.list'> {
   const total = fields.length;
-  // the answer's frame at its largest: the numbers at their longest, the two maps empty
-  let size = jsonBytes({ asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, total: Number.MAX_SAFE_INTEGER, nextOffset: Number.MAX_SAFE_INTEGER });
+  // the answer's frame at its largest: the numbers at their longest, the maps empty
+  let size = jsonBytes({ asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, unplacedAvailability: {}, outsideSchemeReach: {}, total: Number.MAX_SAFE_INTEGER, nextOffset: Number.MAX_SAFE_INTEGER });
   const page: FieldSummary[] = [];
   const idleSchemeUse: Record<string, IdleSchemeUse> = {};
   const usedToo: Record<string, Exclude<IdleSchemeUse, 'none'>> = {};
+  const unplaced: Record<string, UnplacedState> = {};
+  const outsideReach: Record<string, OutsideSchemeReach> = {};
+  const entry = (id: string, value: unknown): number => (value !== undefined ? jsonBytes(id) + jsonBytes(value) + 2 : 0);
   let i = Math.min(offset, total);
   for (; i < total; i++) {
     const f = fields[i] as FieldSummary;
     const id = f.field.id;
     const idle = maps.idleOnly[id];
     const also = maps.alsoUsed[id];
-    // the summary and a comma, and each map entry ("id":"use" and a comma)
-    const cost = jsonBytes(f) + 1 + (idle !== undefined ? jsonBytes(id) + jsonBytes(idle) + 2 : 0) + (also !== undefined ? jsonBytes(id) + jsonBytes(also) + 2 : 0);
+    const open = maps.unplaced?.[id];
+    const split = maps.outsideReach?.[id];
+    // the summary and a comma, and each map entry ("id":value and a comma)
+    const cost = jsonBytes(f) + 1 + entry(id, idle) + entry(id, also) + entry(id, open) + entry(id, split);
     if (page.length > 0 && size + cost > budget) break;
     size += cost;
     page.push(f);
     if (idle !== undefined) idleSchemeUse[id] = idle;
     if (also !== undefined) usedToo[id] = also;
+    if (open !== undefined) unplaced[id] = open;
+    if (split !== undefined) outsideReach[id] = split;
   }
-  return { asOf, fields: page, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, total, ...(i < total ? { nextOffset: i } : {}) };
+  return {
+    asOf,
+    fields: page,
+    idleSchemeUse,
+    unseenSchemeUseOfUsedFields: usedToo,
+    unplacedAvailability: unplaced,
+    outsideSchemeReach: outsideReach,
+    total,
+    ...(i < total ? { nextOffset: i } : {}),
+  };
+}
+
+/** The fields.list answer from `offset`, as the resolver and the fixture transport send it (pageFieldSummaries). */
+export function fieldsListAnswerOf(snapshot: Snapshot, offset: number, budget: number = FIELDS_LIST_ANSWER_BUDGET): AnswerOf<'fields.list'> {
+  const list = pageFieldSummaries(snapshot);
+  return fieldsListPage(snapshot.asOf, list.fields, { ...idleSchemeUseMaps(snapshot), unplaced: list.unplaced, outsideReach: list.outsideReach }, offset, budget);
 }
 
 // ---------- the field.impact answer, kept under Forge's invoke answer limit ----------

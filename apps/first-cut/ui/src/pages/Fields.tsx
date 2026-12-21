@@ -2,7 +2,7 @@
 // Try again (a crawl that replaces the snapshot while the list is read answers SNAPSHOT_CHANGED).
 import { useMemo, useState } from 'react';
 import { Empty, ErrorNotice, Loading } from '../components';
-import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, plural, reachCountLabel, reachLabel, schemesUnreadOfCoverage, schemesUnreadReachLabel, sortFields } from '../format';
+import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, outsideReachLabel, plural, reachCountLabel, reachLabel, schemesUnreadOfCoverage, schemesUnreadReachLabel, sortFields, unplacedOutsideReachLabel, unplacedReachLabel } from '../format';
 import type { FieldSort, NoReachReason } from '../format';
 import type { FieldSummary } from '../../../src/api';
 import { useAnswer } from '../hooks';
@@ -33,12 +33,25 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
   const idleSchemeUse = list.load.value?.idleSchemeUse ?? {};
   const usedToo = list.load.value?.unseenSchemeUseOfUsedFields ?? {};
   const noReachOf = (f: FieldSummary): NoReachReason | undefined => noReachReasonOf(f.field.id, f.counts.fieldConfigs > 0, idleSchemeUse, usedToo);
+  // a field in no field scheme a project uses whose availability outside the field schemes is open (its reach is not
+  // known), and a field Jira lists in some project outside that project's field scheme (its reach is split, so the field
+  // schemes are not credited with those projects)
+  const unplaced = list.load.value?.unplacedAvailability ?? {};
+  const outsideReach = list.load.value?.outsideSchemeReach ?? {};
   const reachText = (f: FieldSummary): string => {
     const fieldId = f.field.id;
     const projectReach = f.projectReach;
     if (coverage.load.state === 'ok') {
       if (schemesUnread) return schemesUnreadReachLabel(projectReach);
       if (model !== 'fieldSchemes' && projectReach >= 0 && !contextsReadIn(contextsMeta, fieldId)) return REACH_NOT_KNOWN;
+      if (model === 'fieldSchemes') {
+        const open = unplaced[fieldId];
+        const split = outsideReach[fieldId];
+        // both: Jira lists the field outside field schemes in more projects than the crawl named (it names 5 per field)
+        if (open !== undefined && split !== undefined) return unplacedOutsideReachLabel(projectReach, split);
+        if (open !== undefined) return unplacedReachLabel(open);
+        if (split !== undefined) return outsideReachLabel(projectReach, split);
+      }
       return reachLabel(projectReach, model, model === 'fieldSchemes' ? noReachOf(f) : undefined);
     }
     return coverage.load.state === 'error' ? reachCountLabel(projectReach) : '…';
@@ -55,7 +68,7 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
       <p className="page-lede">
         Every custom field in the snapshot with what depends on it. Open a field to see what a change would break.
         {list.load.value ? <> Snapshot as of {formatDateTime(list.load.value.asOf)}.</> : null}
-        {model === 'fieldSchemes' ? <> On this site field schemes, not contexts, decide where a field is available: Reach counts the projects whose field scheme holds it.</> : null}
+        {model === 'fieldSchemes' ? <> On this site field schemes, not contexts, decide where a field is available: Reach counts the projects whose field scheme holds it; a cell says when Jira also lists the field in a project outside that project’s field scheme, or when where it is available is not known.</> : null}
       </p>
 
       <div className="toolbar">

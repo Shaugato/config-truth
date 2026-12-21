@@ -1,7 +1,7 @@
 // The resolver over memoryKvs + SnapshotStore + a fake Jira fetch. Every method answers Answer<T> and never throws.
 import { describe, expect, it } from 'vitest';
 import type { Answer, FieldSummary } from '../src/api';
-import { METHOD_NAMES } from '../src/api';
+import { METHOD_NAMES, RESUME_WAITING_RUN_MS } from '../src/api';
 import type { JiraFetch, JiraInit } from '../src/jira/fetch';
 import { FIELD_SCHEMES_REFUSAL } from '../src/impact/field-model';
 import { STAGE_OUTPUTS, emptySnapshot } from '../src/model/types';
@@ -25,13 +25,18 @@ import { AUTOMATION_META_KEY, automationSummaryOf } from '../src/resolver';
 import { coverageOf } from '../src/resolver-deps';
 import type { KvsLike } from '../src/store/kvs';
 import { FIXTURE_FIELD_DESCRIPTIONS, FIXTURE_VALUE_COUNTS, FX_FIELD, FX_SCHEME, fixtureJqlCheckErrors, fixtureSnapshot } from '../ui/src/fixture-snapshot';
-import { FIELDS_LIST_ANSWER_BUDGET, fieldOptionsAnswerOf, jiraLongWaitOf, longWaitTime, IMPORT_PARTS_MISSING, IMPORT_STAGING_KEY, fieldsListPage, idleSchemeUseByField, idleSchemeUseMaps, packImpactReport, unseenSchemeUseOfUsedFields, utf8Length, readLiveFieldDescription, splitForStaging, unpackImpactReport } from '../src/resolver-deps';
+import { FIELDS_LIST_ANSWER_BUDGET, fieldOptionsAnswerOf, fieldsListAnswerOf, pageFieldSummaries, jiraLongWaitOf, longWaitTime, IMPORT_PARTS_MISSING, IMPORT_STAGING_KEY, fieldsListPage, idleSchemeUseByField, idleSchemeUseMaps, packImpactReport, unseenSchemeUseOfUsedFields, utf8Length, readLiveFieldDescription, splitForStaging, unpackImpactReport } from '../src/resolver-deps';
 import type { ImpactAnswer } from '../src/resolver-deps';
 import { memoryKvs } from '../src/store/kvs';
 import { CONFIG, F, FILTER, P, quillbrookSnapshot } from './fixtures/snapshot';
 import { SnapshotStore } from '../src/store/snapshot-store';
 import type { ArrayKey } from '../src/store/snapshot-store';
-import { nextCrawlWait, waitCursor } from '../src/crawl/long-wait';
+import { HOURLY_SHARE_POINTS, nextCrawlWait, nextShareWait, shareWaitingWarning, waitCursor, waitingWarning } from '../src/crawl/long-wait';
+import { runCrawlEvent } from '../src/crawl/consumer';
+import { SHARE_REPLACE_MARGIN_MS, SHARE_WAIT_ENDING_REFUSAL, shareWaitReplaceable, waitingRunResumable } from '../src/resolver';
+import { projectsStage } from '../src/crawl/projects';
+import { fieldsStage } from '../src/crawl/fields';
+import { crawlStartPayloadOf } from '../src/resolver-deps';
 import { NOT_USED_WARNING } from '../src/crawl/field-configs';
 
 const NOW = new Date('2026-12-20T03:15:00.000Z');
@@ -2002,18 +2007,21 @@ describe('KVS reads: fields.list, field.options and the Make-required count read
       const whole = await h.store.readSnapshot();
       if (!whole) throw new Error('no snapshot');
       h.read.length = 0;
-      expect(expectOk(await h.methods['fields.list']({}))).toEqual({ asOf: whole.asOf, fields: fieldSummaries(whole), idleSchemeUse: idleSchemeUseByField(whole), unseenSchemeUseOfUsedFields: unseenSchemeUseOfUsedFields(whole), total: whole.fields.length });
+      const listAnswer = expectOk(await h.methods['fields.list']({}));
+      expect(listAnswer).toEqual(fieldsListAnswerOf(whole, 0));
+      expect(listAnswer).toMatchObject({ asOf: whole.asOf, fields: pageFieldSummaries(whole).fields, idleSchemeUse: idleSchemeUseByField(whole), unseenSchemeUseOfUsedFields: unseenSchemeUseOfUsedFields(whole), total: whole.fields.length });
       const listRead = arraysRead(h.read, snap.runId);
-      for (const k of ['filters', 'workflows', 'workflowSchemes', 'screens', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields', 'fieldConfigs', 'fieldConfigSchemes', 'workTypes']) expect(listRead.has(k), k).toBe(false);
+      // filters are read: a free-text field's `text ~` searches are counted from their JQL (pageFieldSummaries)
+      for (const k of ['workflows', 'workflowSchemes', 'screens', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields', 'fieldConfigs', 'fieldConfigSchemes', 'workTypes']) expect(listRead.has(k), k).toBe(false);
       for (const f of whole.fields) {
         h.read.length = 0;
         const opts = expectOk(await h.methods['field.options']({ fieldId: f.id })) as FieldOptionsAnswer;
         expect(opts, f.id).toEqual(fieldOptionsAnswerOf(whole, f.id));
         expect(opts, f.id).toMatchObject(withWorkTypesByScheme(whole, fieldOptions(whole, f.id), f.id));
         // the field's own row of the list, as fields.list answers it from the whole snapshot
-        expect(opts.summary, f.id).toEqual(fieldSummaries(whole).find((x) => x.field.id === f.id));
+        expect(opts.summary, f.id).toEqual(pageFieldSummaries(whole).fields.find((x) => x.field.id === f.id));
         const optRead = arraysRead(h.read, snap.runId);
-        for (const k of ['filters', 'workflows', 'workflowSchemes', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields']) expect(optRead.has(k), `${f.id} ${k}`).toBe(false);
+        for (const k of ['workflows', 'workflowSchemes', 'screenSchemes', 'issueTypeScreenSchemes', 'systemFields']) expect(optRead.has(k), `${f.id} ${k}`).toBe(false);
       }
     });
   }
@@ -2062,8 +2070,10 @@ describe('KVS reads: fields.list, field.options and the Make-required count read
     const list = await unitsOf(() => h.methods['fields.list']({}));
     const options = await unitsOf(() => h.methods['field.options']({ fieldId }));
     const impact = await unitsOf(() => h.methods['field.impact']({ fieldId, change: { kind: 'delete' } }));
-    expect(list).toBeLessThan(impact * 0.75);
-    expect(options).toBeLessThan(impact * 0.75);
+    // the list reads the filters too (a free-text field counts the `text ~` searches), which on this small site is two
+    // more keys of one unit each
+    expect(list).toBeLessThan(impact * 0.8);
+    expect(options).toBeLessThan(impact * 0.8);
   });
 
   it('a crawl that replaces the snapshot during a part read: the answer is the new run\'s, never a mix', async () => {
@@ -2672,7 +2682,7 @@ describe("fields.list in pages, each answer under Forge's 5 MB invoke answer lim
     expect(all.nextOffset).toBeUndefined();
     expect(FIELDS_LIST_ANSWER_BUDGET).toBeLessThan(4_500_000);
     // past the end: an empty last page
-    expect(fieldsListPage(snap.asOf, fields, maps, fields.length + 5)).toEqual({ asOf: snap.asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, total: fields.length });
+    expect(fieldsListPage(snap.asOf, fields, maps, fields.length + 5)).toEqual({ asOf: snap.asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, unplacedAvailability: {}, outsideSchemeReach: {}, total: fields.length });
   });
 
   it('a malformed offset is BAD_PAYLOAD before the store is read', async () => {
@@ -3075,5 +3085,262 @@ describe('field.options says when the site runs field schemes that the crawl cou
     expect(b.schemesUnread).toBe(false);
     expect((await answerFor(fixtureSnapshot())).schemesUnread).toBe(false);
     expect((await answerFor(fieldConfigurationsSnapshot())).schemesUnread).toBe(false);
+  });
+});
+
+describe('crawl.start on a waiting run that went silent: continued only while recent, and never when the page asks for a new run', () => {
+  /** A run waiting at fieldSchemes since 09:10 (projects, fields, contexts, screens done), with its wait records. */
+  async function waitingRun(store: SnapshotStore, lastEventAt: string): Promise<void> {
+    const st = pendingStatus('r-old', '2026-12-22T08:30:00.000Z');
+    st.lastEventAt = lastEventAt;
+    for (const s of ['projects', 'fields', 'contexts', 'screens'] as const) st.stages[s].status = 'done';
+    st.stages.fieldSchemes.status = 'running';
+    await store.setCurrent(st);
+    await store.setCrawlWait(nextCrawlWait(null, 'r-old', 'fieldSchemes', '3', { until: new Date('2026-12-22T10:00:00.000Z'), quota: true }));
+    await store.setExpectedEvent({ runId: 'r-old', stage: 'fieldSchemes', cursor: waitCursor(2, '3') });
+  }
+  function withPushes(h: ReturnType<typeof harness>) {
+    const pushed: unknown[] = [];
+    const deps: ResolverDeps = { ...h.deps, enqueueCrawlEvent: async (event) => void pushed.push(event) };
+    return { pushed, methods: buildResolverMethods(deps) };
+  }
+
+  it('a waiting run silent for a month gets a new run id: nothing of the old run is pushed, and crawl.status says it cannot be continued', async () => {
+    const monthLater = new Date('2027-01-22T09:10:00.000Z');
+    const h = harness({ now: monthLater });
+    await waitingRun(h.store, '2026-12-22T09:10:00.000Z');
+    const { pushed, methods } = withPushes(h);
+    const st = expectOk(await methods['crawl.status']({}));
+    expect(st.live).toBe(false);
+    expect(st.resumable).toBe(false);
+    const { runId } = expectOk(await methods['crawl.start']({}));
+    expect(runId).not.toBe('r-old');
+    expect(pushed).toEqual([]);
+    expect(h.enqueued).toEqual([runId]);
+    const now = await h.store.getCurrent();
+    expect(now?.runId).toBe(runId);
+    expect(Object.values(now?.stages ?? {}).every((s) => s.status === 'pending')).toBe(true);
+  });
+
+  it('the bound is RESUME_WAITING_RUN_MS of silence: just inside it the run goes on, at it a new run starts', async () => {
+    const last = '2026-12-22T09:10:00.000Z';
+    const inside = harness({ now: new Date(Date.parse(last) + RESUME_WAITING_RUN_MS - 60_000) });
+    await waitingRun(inside.store, last);
+    const a = withPushes(inside);
+    expect(expectOk(await a.methods['crawl.status']({})).resumable).toBe(true);
+    expect(expectOk(await a.methods['crawl.start']({})).runId).toBe('r-old');
+    expect(a.pushed).toEqual([{ runId: 'r-old', stage: 'fieldSchemes', cursor: waitCursor(2, '3') }]);
+    const at = harness({ now: new Date(Date.parse(last) + RESUME_WAITING_RUN_MS) });
+    await waitingRun(at.store, last);
+    const b = withPushes(at);
+    expect(expectOk(await b.methods['crawl.status']({})).resumable).toBe(false);
+    expect(expectOk(await b.methods['crawl.start']({})).runId).not.toBe('r-old');
+    expect(b.pushed).toEqual([]);
+  });
+
+  it('{ fresh: true } (Start a new crawl) starts a new run even when the waiting run could be continued', async () => {
+    const h = harness({ now: new Date('2026-12-22T10:30:00.000Z') });
+    await waitingRun(h.store, '2026-12-22T09:10:00.000Z');
+    const { pushed, methods } = withPushes(h);
+    expect(expectOk(await methods['crawl.status']({})).resumable).toBe(true);
+    const { runId } = expectOk(await methods['crawl.start']({ fresh: true }));
+    expect(runId).not.toBe('r-old');
+    expect(pushed).toEqual([]);
+    expect(h.enqueued).toEqual([runId]);
+    // the new run is live: a second press is refused, and crawl.status says nothing about continuing
+    expectError(await methods['crawl.start']({}), 'CRAWL_RUNNING');
+    expect('resumable' in expectOk(await methods['crawl.status']({}))).toBe(false);
+  });
+
+  it('{ fresh: true } on a live run is still refused with CRAWL_RUNNING', async () => {
+    const h = harness();
+    await h.store.setCurrent({ ...pendingStatus('r1', NOW.toISOString()), lastEventAt: NOW.toISOString() });
+    expectError(await h.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+    expect(h.enqueued).toEqual([]);
+  });
+
+  it('a payload other than {} or { fresh: boolean } is BAD_PAYLOAD, and nothing is started', async () => {
+    const h = harness();
+    for (const bad of [{ fresh: 'yes' }, { fresh: true, runId: 'r1' }, ['fresh'], 'fresh', 3]) {
+      expectError(await h.methods['crawl.start'](bad), 'BAD_PAYLOAD');
+    }
+    expect(h.enqueued).toEqual([]);
+    expect(await h.store.getCurrent()).toBeNull();
+    expect(crawlStartPayloadOf(undefined)).toEqual({ fresh: false });
+    expect(crawlStartPayloadOf({})).toEqual({ fresh: false });
+    expect(crawlStartPayloadOf({ fresh: false })).toEqual({ fresh: false });
+    expect(crawlStartPayloadOf({ fresh: true })).toEqual({ fresh: true });
+  });
+
+  it('waitingRunResumable: only a stalled running run whose own wait records are kept', async () => {
+    const now = new Date('2026-12-22T10:30:00.000Z');
+    const h = harness({ now });
+    await waitingRun(h.store, '2026-12-22T09:10:00.000Z');
+    expect(await waitingRunResumable(h.store, await h.store.getCurrent(), now)).toBe(true);
+    // live (a recent event): not stalled
+    expect(await waitingRunResumable(h.store, { ...(await h.store.getCurrent())!, lastEventAt: now.toISOString() }, now)).toBe(false);
+    // the wait record names another run
+    await h.store.setCrawlWait(nextCrawlWait(null, 'r-other', 'fieldSchemes', '3', { until: new Date('2026-12-22T10:00:00.000Z'), quota: true }));
+    expect(await waitingRunResumable(h.store, await h.store.getCurrent(), now)).toBe(false);
+    // a stalled run that was not waiting: crawl.status says false, and Start crawl replaces it
+    const h2 = harness({ now });
+    await h2.store.setCurrent({ ...pendingStatus('r2', '2026-12-22T08:30:00.000Z'), lastEventAt: '2026-12-22T09:10:00.000Z' });
+    const m2 = withPushes(h2);
+    expect(expectOk(await m2.methods['crawl.status']({})).resumable).toBe(false);
+    expect(expectOk(await m2.methods['crawl.start']({})).runId).not.toBe('r2');
+  });
+});
+
+describe('a live run waiting on this site\'s hourly share: Start a new crawl replaces it, nothing else does', () => {
+  // A share wait counts toward no limit of the run's waits, so a large site's crawl waits hour after hour and its delayed
+  // wait events keep it live the whole time. Start a new crawl ({ fresh: true }) is the way out.
+  const STARTED = '2026-12-22T09:00:00.000Z';
+  const NOW_IN_WAIT = new Date('2026-12-22T19:10:00.000Z');
+  const UNTIL = new Date('2026-12-22T20:01:00.000Z');
+
+  /** A run 10 hours in, waiting at fieldConfigs checkpoint '12' for the next hour on this site's share. */
+  async function shareWaitingRun(store: SnapshotStore, o: { share?: boolean; until?: Date; lastEventAt?: string } = {}): Promise<void> {
+    const until = o.until ?? UNTIL;
+    const st = pendingStatus('r-long', STARTED);
+    st.lastEventAt = o.lastEventAt ?? '2026-12-22T19:05:00.000Z';
+    for (const s of ['projects', 'fields', 'contexts', 'screens', 'fieldSchemes'] as const) st.stages[s].status = 'done';
+    st.stages.fieldConfigs.status = 'running';
+    const line = o.share === false
+      ? waitingWarning('fieldConfigs', { until, quota: true }, until, NOW_IN_WAIT)
+      : shareWaitingWarning('fieldConfigs', HOURLY_SHARE_POINTS, until, NOW_IN_WAIT, true);
+    st.stages.fieldConfigs.warnings = [line];
+    await store.setCurrent(st);
+    await store.setCrawlWait(o.share === false
+      ? nextCrawlWait(null, 'r-long', 'fieldConfigs', '12', { until: new Date(until.getTime() - 60_000), quota: true })
+      : nextShareWait(null, 'r-long', 'fieldConfigs', '12', until));
+    await store.setExpectedEvent({ runId: 'r-long', stage: 'fieldConfigs', cursor: waitCursor(3, '12') });
+  }
+
+  it('crawl.status says the live run is replaceable; crawl.start {} is still CRAWL_RUNNING; { fresh: true } starts a new run and clears the old wait records', async () => {
+    const h = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(h.store);
+    const st = expectOk(await h.methods['crawl.status']({}));
+    expect(st.live).toBe(true);
+    expect(st.replaceable).toBe(true);
+    const refused = expectError(await h.methods['crawl.start']({}), 'CRAWL_RUNNING');
+    expect(refused.message).toContain('can be replaced with Start a new crawl');
+    expect(h.enqueued).toEqual([]);
+    const { runId } = expectOk(await h.methods['crawl.start']({ fresh: true }));
+    expect(runId).not.toBe('r-long');
+    expect(h.enqueued).toEqual([runId]);
+    expect((await h.store.getCurrent())?.runId).toBe(runId);
+    expect(await h.store.getCrawlWait()).toBeNull();
+    expect(await h.store.getExpectedEvent()).toBeNull();
+    // the new run is live and not waiting: a second Start a new crawl is refused
+    expect(expectOk(await h.methods['crawl.status']({})).replaceable).toBeUndefined();
+    expectError(await h.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+  });
+
+  it('the old run\'s queued wait event does nothing once the new run is current', async () => {
+    const early = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(early.store);
+    const { runId } = expectOk(await early.methods['crawl.start']({ fresh: true }));
+    const pushed: unknown[] = [];
+    const out = await runCrawlEvent({ runId: 'r-long', stage: 'fieldConfigs', cursor: waitCursor(3, '12') }, {
+      store: early.store, fetch: fakeFetch().fetch, runners: [], enqueue: async (e) => void pushed.push(e), now: () => new Date(UNTIL.getTime() + 5_000),
+    });
+    expect(out).toEqual({ ran: [], handedOver: false });
+    expect(pushed).toEqual([]);
+    expect((await early.store.getCurrent())?.runId).toBe(runId);
+    expect(early.enqueued).toEqual([runId]);
+  });
+
+  it('not replaceable: a wait Jira asked for (bounded by MAX_WAITS), the last SHARE_REPLACE_MARGIN_MS of a share wait, or wait records of another run', async () => {
+    const jira = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(jira.store, { share: false });
+    expect(expectOk(await jira.methods['crawl.status']({})).replaceable).toBeUndefined();
+    expectError(await jira.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+
+    const lateNow = new Date(UNTIL.getTime() - SHARE_REPLACE_MARGIN_MS);
+    const late = harness({ now: lateNow });
+    await shareWaitingRun(late.store, { lastEventAt: new Date(lateNow.getTime() - 60_000).toISOString() });
+    expect(expectOk(await late.methods['crawl.status']({})).replaceable).toBe(false);
+    expectError(await late.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+    expect(late.enqueued).toEqual([]);
+
+    const other = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(other.store);
+    await other.store.setExpectedEvent({ runId: 'r-other', stage: 'fieldConfigs', cursor: waitCursor(3, '12') });
+    expect(await shareWaitReplaceable(other.store, await other.store.getCurrent(), NOW_IN_WAIT)).toBe(false);
+    expectError(await other.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+  });
+
+  it('crawl.status sends replaceableUntil, the wait\'s end less SHARE_REPLACE_MARGIN_MS; after it Start a new crawl is refused with its own message', async () => {
+    const h = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(h.store);
+    const st = expectOk(await h.methods['crawl.status']({}));
+    expect(st.replaceable).toBe(true);
+    expect(st.replaceableUntil).toBe(new Date(UNTIL.getTime() - SHARE_REPLACE_MARGIN_MS).toISOString());
+    // one second past it: not replaceable, no time sent, and Start a new crawl says the run goes on by itself
+    const lateNow = new Date(UNTIL.getTime() - SHARE_REPLACE_MARGIN_MS + 1000);
+    const late = harness({ now: lateNow });
+    await shareWaitingRun(late.store, { lastEventAt: new Date(lateNow.getTime() - 60_000).toISOString() });
+    const lateSt = expectOk(await late.methods['crawl.status']({}));
+    expect(lateSt.replaceable).toBe(false);
+    expect(lateSt.replaceableUntil).toBeUndefined();
+    const refused = expectError(await late.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+    expect(refused.message).toBe(SHARE_WAIT_ENDING_REFUSAL);
+    expect(refused.message).not.toContain('can be replaced with Start a new crawl');
+    expect(late.enqueued).toEqual([]);
+    // Start crawl (no fresh) on the same run keeps the general message
+    expect(expectError(await late.methods['crawl.start']({}), 'CRAWL_RUNNING').message).toContain('until 2 minutes before it goes on');
+  });
+
+  it('a share wait between two stages (the next stage still pending) is replaceable too', async () => {
+    // the real consumer: the projects stage (one call, 40 projects: 41 points) spends a share of 30, so the run waits
+    // before the fields stage starts, with no checkpoint (cursor null)
+    const t0 = Date.parse('2026-12-22T09:10:00.000Z');
+    const clock = { t: t0 };
+    const h = harness({ now: new Date(t0) });
+    const st = pendingStatus('r-big', new Date(t0).toISOString());
+    st.lastEventAt = new Date(t0).toISOString();
+    await h.store.setCurrent(st);
+    const projects = Array.from({ length: 40 }, (_, i) => ({ id: String(10000 + i), key: `TEAM${i}`, name: `Team ${i + 1}`, projectTypeKey: 'software', simplified: false }));
+    const jira: JiraFetch = async (path) => {
+      clock.t += 200;
+      const url = new URL(`https://example.com${path}`);
+      const body = url.pathname === '/rest/api/3/project/search' ? { startAt: 0, maxResults: 100, total: projects.length, isLast: true, values: projects } : {};
+      return { status: url.pathname === '/rest/api/3/project/search' ? 200 : 404, headers: { get: () => null }, text: async () => JSON.stringify(body) };
+    };
+    await runCrawlEvent({ runId: 'r-big' }, {
+      store: h.store, fetch: jira, runners: [projectsStage, fieldsStage], enqueue: async () => undefined, now: () => new Date(clock.t), hourlySharePoints: 30,
+    });
+    const cur = await h.store.getCurrent();
+    expect(cur?.stages.projects.status).toBe('done');
+    expect(cur?.stages.fields.status).toBe('pending');
+    expect(cur?.stages.fields.warnings.some((w) => w.startsWith('fields: waiting: ') && w.includes('starts this stage after'))).toBe(true);
+    const wait = await h.store.getCrawlWait();
+    expect(wait).toMatchObject({ runId: 'r-big', stage: 'fields', cursor: null, share: true });
+    const now = new Date(clock.t + 60_000);
+    expect(await shareWaitReplaceable(h.store, cur, now)).toBe(true);
+    const deps: ResolverDeps = { ...h.deps, now: () => now };
+    const methods = buildResolverMethods(deps);
+    const status = expectOk(await methods['crawl.status']({}));
+    expect(status.live).toBe(true);
+    expect(status.replaceable).toBe(true);
+    expect(status.replaceableUntil).toBe(new Date(Date.parse(wait!.until) - SHARE_REPLACE_MARGIN_MS).toISOString());
+    const { runId } = expectOk(await methods['crawl.start']({ fresh: true }));
+    expect(runId).not.toBe('r-big');
+    expect(h.enqueued).toEqual([runId]);
+    expect(await h.store.getCrawlWait()).toBeNull();
+  });
+
+  it('a pending stage with a share line is not replaceable when the wait record names another stage', async () => {
+    const h = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(h.store);
+    const st = (await h.store.getCurrent())!;
+    // the line moves to a stage that has not started; the wait record still names fieldConfigs
+    st.stages.fieldConfigs.status = 'done';
+    st.stages.fieldConfigs.warnings = [];
+    st.stages.workflows.warnings = [shareWaitingWarning('workflows', HOURLY_SHARE_POINTS, UNTIL, NOW_IN_WAIT, false)];
+    await h.store.setCurrent(st);
+    expect(await shareWaitReplaceable(h.store, st, NOW_IN_WAIT)).toBe(false);
+    expect(expectOk(await h.methods['crawl.status']({})).replaceable).toBe(false);
+    expectError(await h.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
   });
 });

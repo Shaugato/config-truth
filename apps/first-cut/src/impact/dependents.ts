@@ -1168,8 +1168,13 @@ export const BOARD_OPEN_NOTE = `${BOARD_OPEN_LEAD}, so the board can show issues
  * projects where the field is available. Values stored in a project whose field scheme no longer holds the field are
  * hidden there but still match JQL [E2], and the snapshot does not record them, so the note says so.
  */
-export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[], lead: string = BOARD_OPEN_LEAD): string =>
-  `${lead}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)`;
+export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[], lead: string = BOARD_OPEN_LEAD, maybe = false): string =>
+  `${lead}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is ${maybe ? 'or may be ' : ''}available (issues in other projects may still hold hidden values in it, which JQL still matches)`;
+
+/** Whether the field's availability is not known in some of these projects (availabilityIn 'unknown'): the note then says "is or may be available". */
+function someUnsure(ix: SnapshotIndex, field: FieldRec, ids: readonly string[]): boolean {
+  return ids.some((p) => ix.projectsById.has(p) && ix.availabilityIn(field.id, p) === 'unknown');
+}
 
 /**
  * The lead of the note on a board whose filter names no project, and the projects its filter or sub-filter rules out
@@ -1210,7 +1215,7 @@ function boardOpenNote(ix: SnapshotIndex, board: BoardRec, field?: FieldRec): st
   // a project the sub-filter rules out is never named as one the board can show issues from (jqlCoverIds leaves out
   // only those the filter's own JQL rules out)
   const shown = cover.filter((p) => !ruledOut.has(p));
-  return all ? open : `${boardOpenNarrowNote(field!.name, ix.projectKeys(shown), lead)}${locatedNote(ix, board, boardReachIds(ix, board, field), shown)}`;
+  return all ? open : `${boardOpenNarrowNote(field!.name, ix.projectKeys(shown), lead, someUnsure(ix, field!, shown))}${locatedNote(ix, board, boardReachIds(ix, board, field), shown)}`;
 }
 
 /** How a located note opens (mergeBoardWhats says it once). */
@@ -1380,7 +1385,7 @@ function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, 
     const all = ix.snapshot.projects.filter((p) => !ruledOut.includes(p.id)).every((p) => cover.includes(p.id));
     notes.push(all
       ? `${lead}, so it can return issues from ${ruledOut.length === 0 ? 'every' : 'every other'} project`
-      : `${lead}, but it matches only issues with a value in ${q(field.name)}, so it can return issues from ${listKeys(ix.projectKeys(cover))}, where the field is available (issues in other projects may still hold hidden values in it, which JQL still matches)`);
+      : `${lead}, but it matches only issues with a value in ${q(field.name)}, so it can return issues from ${listKeys(ix.projectKeys(cover))}, where the field is ${someUnsure(ix, field, cover) ? 'or may be ' : ''}available (issues in other projects may still hold hidden values in it, which JQL still matches)`);
   }
   // the projects the row names beyond those: shared with, the location of a board built on it, or listed for such a board
   const extra = ids.filter((p) => !cover.includes(p) && ix.projectsById.has(p));
@@ -1399,8 +1404,12 @@ function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, 
   return notes.length === 0 ? null : notes.join('; ');
 }
 
-/** A filter, quick filter or sub-filter whose JQL names the field. Null when the source is not in the snapshot. */
-export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: FieldRec): Subject | null {
+/**
+ * A filter, quick filter or sub-filter whose JQL names the field. Null when the source is not in the snapshot. `own`
+ * replaces the opening sentence ('Filter "X" names "F" by name ...') for a row about the text that does not rest on it
+ * naming the field (full-text.ts); the notes on the projects it reaches follow it all the same.
+ */
+export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: FieldRec, own?: string): Subject | null {
   const places = placesText(ix, source);
   const first = source.refs[0]?.asWritten ?? '';
   if (source.sourceKind === 'filter') {
@@ -1409,7 +1418,7 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
     const ids = filterProjectIds(ix, filter, field);
     const reach = reachKeys(ix, ids);
     const open = filterReachNote(ix, filter, field, ids);
-    const what = `Filter ${q(filter.name)} names ${q(field.name)} ${places}`;
+    const what = own ?? `Filter ${q(filter.name)} names ${q(field.name)} ${places}`;
     return {
       objectKind: 'filter',
       objectId: filter.id,
@@ -1433,10 +1442,10 @@ export function jqlSourceSubject(ix: SnapshotIndex, source: JqlSource, field: Fi
       objectName: `${name} (board ${q(board.name)})`,
       // a board whose location its own JQL rules out (boardReachIds) does not fall back to its location's key
     projectKeys: ids.length > 0 || board.projectId !== null ? reach.keys : board.projectKey ? [board.projectKey] : [],
-      what: withReachNote(withReachNote(`Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`, boardSetLocatedNote(ix, board, ids)), reach.note),
+      what: withReachNote(withReachNote(own ?? `Quick filter ${q(name)} on board ${q(board.name)} names ${q(field.name)} ${places}`, boardSetLocatedNote(ix, board, ids)), reach.note),
       link: linkFor({ kind: 'board', boardId: board.id }),
       evidence: quick?.jql ?? first,
     };
   }
-  return boardSubject(ix, board, `The sub-filter of board ${q(board.name)} names ${q(field.name)} ${places}`, board.subFilterJql ?? first, field);
+  return boardSubject(ix, board, own ?? `The sub-filter of board ${q(board.name)} names ${q(field.name)} ${places}`, board.subFilterJql ?? first, field);
 }

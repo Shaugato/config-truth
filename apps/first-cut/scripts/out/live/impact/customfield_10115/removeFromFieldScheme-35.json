@@ -5,7 +5,7 @@
     "kind": "removeFromFieldScheme",
     "schemeId": "35"
   },
-  "asOf": "2026-12-21T19:19:30.607Z",
+  "asOf": "2026-12-21T20:59:45.975Z",
   "totals": {
     "BREAKS": 1,
     "MAY_CHANGE": 1,
@@ -41,8 +41,8 @@
           "what": "Issues in ITS may hold values in \"Customer impact\"",
           "link": "/issues/?jql=project%20in%20(ITS)%20AND%20cf%5B10115%5D%20is%20not%20EMPTY",
           "evidence": null,
-          "summary": "Values in ITS stay stored but are not accessible until the field is added back",
-          "consequence": "Values in ITS stay stored but are not accessible until the field is added back to \"Jira Service Management Field Configuration Scheme for Space ITS\"; adding it back brings every value back"
+          "summary": "Values in ITS stay stored but no longer show or edit until the field is added back",
+          "consequence": "Values in ITS stay stored but no longer show or edit there (JQL still matches them) until the field is added back to \"Jira Service Management Field Configuration Scheme for Space ITS\"; adding it back brings every value back"
         }
       ]
     },

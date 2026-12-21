@@ -42,14 +42,14 @@ describe('Not covered: product fields available outside the project\'s field sch
     expect(lines.some((l) => l.startsWith('Field schemes: partly read'))).toBe(false);
   });
 
-  it('found, but the warning only counts some (more fields than it names): one line, saying the reports leave those out', () => {
+  it('found, but the warning only counts some (more fields than it names): one line, saying availability there is taken as not known', () => {
     const many = Array.from({ length: 5 }, (_, k) => field(`customfield_2000${k}`, `Product field ${k}`));
     const found = new Map(many.map((f) => [f.id, ['ITS']]));
     const warnings = outsideSchemeWarnings(found, [], many);
     expect(warnings[0]).toMatch(/; and 2 more$/);
     const lines = notCovered(withWarnings(warnings), { kind: 'delete' });
     expect(productLines(lines)).toEqual([
-      'Product fields Jira makes available in a project whose field scheme does not hold them: the crawl found more than it names (see the crawl status), so the reports of those fields leave out the projects it only counted',
+      'Product fields Jira makes available in a project whose field scheme does not hold them: the crawl found more than it names (see the crawl status), so the reports of those fields take their availability as not known in each company-managed project whose field scheme leaves them out and that the crawl did not name',
     ]);
     expect(lines).not.toContain(PRODUCT_MANAGED_CAVEAT);
   });

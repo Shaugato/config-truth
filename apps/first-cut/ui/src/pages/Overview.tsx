@@ -1,10 +1,11 @@
 // Overview: the crawl (per-stage status, Start crawl, a live activity trace while it runs), the latest snapshot's
 // "as of", what the snapshot could not read, and how the app reads the site.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { RESUME_WAITING_RUN_MS } from '../../../src/api';
 import type { CrawlStatus } from '../../../src/model/types';
 import { STAGES } from '../../../src/model/types';
 import { Empty, ErrorNotice, Loading, NotCoveredList, Notice, StatusBadge } from '../components';
-import { STAGE_EXPLAINER, STAGE_LABEL, durationLabel, failedRunOutcome, fieldModelOfCoverage, formatDateTime, formatTime, isModelSkip, modelSkipNote, notCoveredLines, relativeTime, schemesUnreadOfCoverage, traceLines, warningText } from '../format';
+import { READ_SPAN_NOTE_MS, STAGE_EXPLAINER, STAGE_LABEL, durationLabel, failedRunOutcome, fieldModelOfCoverage, formatDateTime, formatTime, isModelSkip, modelSkipNote, notCoveredLines, plural, readSpanOf, relativeTime, schemesUnreadOfCoverage, traceLines, warningText } from '../format';
 import { useAction, useAnswer, usePageVisible } from '../hooks';
 import type { Transport } from '../transport';
 
@@ -54,6 +55,15 @@ export function retryReadMs(retryAt: string | undefined, nowMs: number, t: PollT
   return Math.min(QUOTA_READ_MAX_MS, Math.max(t.firstMs, left));
 }
 
+/**
+ * The time (ms since the epoch) before which a crawl.status read refused for a long wait ending at `retryAt` is not
+ * repeated: that time plus the margin. 0 for a time that is not a time (nothing is held back then).
+ */
+export function quotaDeadlineMs(retryAt: string | undefined, t: PollTiming = POLL_TIMING): number {
+  const at = retryAt === undefined ? Number.NaN : Date.parse(retryAt);
+  return Number.isNaN(at) ? 0 : at + (t.quotaMarginMs ?? QUOTA_READ_MARGIN_MS);
+}
+
 /** The wait before the next crawl.status read: `firstMs` after an answer that changed something, else twice the last wait, at most `maxMs`. */
 export function nextPollMs(lastMs: number, changed: boolean, t: PollTiming = POLL_TIMING): number {
   return changed ? t.firstMs : Math.min(Math.max(lastMs, t.firstMs) * 2, t.maxMs);
@@ -65,11 +75,23 @@ export function nextPollMs(lastMs: number, changed: boolean, t: PollTiming = POL
  * the next full UTC hour.
  */
 export const JIRA_QUOTA_NOTE =
-  'Jira limits the calls an app makes in an hour, and by default every site that installs the app shares one limit. When it is used up, Jira refuses the app’s calls until the next full hour (UTC): until then the pages cannot check that you are a Jira admin, and a crawl waits and then goes on from its last checkpoint. A large site can need more than one hour’s limit, so its crawl can take several hours; the stored snapshot stays in use until the crawl finishes.';
+  'Jira limits the calls an app makes in an hour, and by default every site that installs the app shares one limit. When it is used up, Jira refuses the app’s calls until the next full hour (UTC): until then the pages cannot check that you are a Jira admin, and a crawl waits and then goes on from its last checkpoint. A crawl spends about a quarter of that limit in an hour (a stage that cannot stop part way can take it a little over) and then waits for the next hour, so a large site’s crawl can take several hours; the stored snapshot stays in use until the crawl finishes.';
 
 /** Shown while the run waits out Jira's hourly limit (the stage's own line says until when). */
 export const WAITING_NOTE =
   'The crawl is waiting for Jira’s hourly limit on this app’s calls. It goes on by itself from its last checkpoint; the stage’s warning says when. The stored snapshot stays in use until the crawl finishes.';
+/**
+ * Shown while the run waits because this site's crawl spent its own share of Jira's hourly limit (src/crawl/long-wait.ts
+ * shareWaitingWarning): Jira has not refused anything, the crawl holds back so other sites keep their part of the limit.
+ */
+export const WAITING_SHARE_NOTE =
+  'The crawl is waiting for the next hour: it spent this site’s share of Jira’s hourly limit on this app’s calls, which every site that installs the app shares. It goes on by itself from its last checkpoint; the stage’s warning says when. The stored snapshot stays in use until the crawl finishes.';
+/**
+ * WAITING_SHARE_NOTE when the share was spent before the waiting stage started (the stage is still pending, and its line
+ * says the crawl starts it after the wait): the stage has no checkpoint, it starts from the beginning.
+ */
+export const WAITING_SHARE_NEXT_STAGE_NOTE =
+  'The crawl is waiting for the next hour: it spent this site’s share of Jira’s hourly limit on this app’s calls, which every site that installs the app shares. It starts its next stage by itself after the wait; that stage’s warning says when. The stored snapshot stays in use until the crawl finishes.';
 /**
  * Shown while the run waits for another long wait Jira asked for (a Retry-After over a minute that is not the hourly
  * limit: src/jira/fetch.ts jiraLongWaitOf); the stage's own line gives the cause and the time.
@@ -82,36 +104,110 @@ export const WAITING_OTHER_NOTE =
  */
 export const STATUS_WAIT_NOTE =
   'The crawl status below is from the last read. This page reads it again by itself after that time. A crawl that Jira refuses in the same way waits and then goes on from its last checkpoint; the stored snapshot stays in use until it finishes.';
-/** Shown when a waiting run has been silent for 20 minutes (its delayed queue event was lost). */
+/**
+ * Shown when a waiting run has been silent for 20 minutes (its delayed queue event was lost) and Start crawl can still go
+ * on with it (crawl.status `resumable`). Start a new crawl (crawl.start `fresh`) is offered next to Continue crawl.
+ */
 export const STALE_WAITING_NOTE =
-  'The crawl was waiting for Jira’s hourly limit and has been silent for 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint.';
+  'The crawl was waiting for Jira’s hourly limit and has been silent for more than 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint, and the stages it finished keep what they read before. Start a new crawl reads everything again.';
+/**
+ * Shown next to Start a new crawl while the run waits for the next hour on this site's share of the hourly limit
+ * (crawl.status `replaceable`).
+ */
+export const REPLACE_SHARE_WAIT_NOTE =
+  'Start a new crawl stops this crawl and reads everything again from the start: what this crawl has read so far is not used. The new crawl keeps to the same hourly share, so it also waits for the next hour once that share is spent.';
+
+/**
+ * REPLACE_SHARE_WAIT_NOTE, and, when the run began reading more than READ_SPAN_NOTE_MS before `now` (the earliest start
+ * of its stages, as readSpanOf counts a stored snapshot's span), when that was: what its first stages read is then older
+ * than the time it will finish by at least that much. A run that has read for less than that, or has started no stage
+ * yet, gets the note alone.
+ */
+export function replaceShareWaitNote(run: CrawlStatus | null, now: Date): string {
+  const starts = run === null ? [] : STAGES.map((s) => run.stages[s].startedAt).filter((t): t is string => t !== null).map((t) => Date.parse(t)).filter((t) => Number.isFinite(t));
+  if (starts.length === 0) return REPLACE_SHARE_WAIT_NOTE;
+  const first = Math.min(...starts);
+  const span = now.getTime() - first;
+  if (span <= READ_SPAN_NOTE_MS) return REPLACE_SHARE_WAIT_NOTE;
+  const hours = Math.floor(span / READ_SPAN_NOTE_MS);
+  return `${REPLACE_SHARE_WAIT_NOTE} This crawl began reading at ${formatDateTime(new Date(first).toISOString())}, more than ${plural(hours, 'hour')} ago, so what its first stages read is older than the time it will finish.`;
+}
+
+/**
+ * Whether the run waits on this site's share before a stage starts: the stage showing the share's waiting line is still
+ * pending (src/crawl/consumer.ts waits between stages when a stage that does not checkpoint, or the last batch of one,
+ * spent the share, or an earlier run spent the hour's share). Its line then says the crawl starts the stage after the wait.
+ */
+export function shareWaitBeforeStage(run: CrawlStatus | null): boolean {
+  if (!run || run.state !== 'running') return false;
+  return STAGES.some((s) => {
+    const m = run.stages[s];
+    return m.status === 'pending' && m.warnings.some((w) => w.startsWith(`${s}: waiting: `) && /share of Jira.s hourly limit/.test(w));
+  });
+}
+/** STALE_WAITING_NOTE for a wait on this site's share of the hourly limit (WAITING_SHARE_NOTE). */
+export const STALE_WAITING_SHARE_NOTE =
+  'The crawl was waiting for the next hour, after spending this site’s share of Jira’s hourly limit, and has been silent for more than 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint, and the stages it finished keep what they read before. Start a new crawl reads everything again.';
 /** STALE_WAITING_NOTE for a wait that is not the hourly limit (WAITING_OTHER_NOTE). */
 export const STALE_WAITING_OTHER_NOTE =
-  'The crawl was waiting because Jira asked the app to wait, and has been silent for 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint.';
+  'The crawl was waiting because Jira asked the app to wait, and has been silent for more than 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint, and the stages it finished keep what they read before. Start a new crawl reads everything again.';
+/**
+ * Shown when a waiting run went silent and Start crawl can no longer go on with it (crawl.status `resumable` false):
+ * it has been silent for RESUME_WAITING_RUN_MS or more (`silentLong`), or the record of where it goes on from is gone.
+ */
+export function staleWaitingEndedNote(cause: WaitCause, silentLong: boolean): string {
+  const why =
+    cause === 'quota'
+      ? 'was waiting for Jira’s hourly limit'
+      : cause === 'share'
+        ? 'was waiting for the next hour, after spending this site’s share of Jira’s hourly limit'
+        : 'was waiting because Jira asked the app to wait';
+  const end = silentLong
+    ? 'has been silent for more than a day, so it is not continued: the stages it finished were read too long ago.'
+    : 'its queued wait stopped, and the record of where it would go on from is gone, so it cannot be continued.';
+  return `The crawl ${why}, and ${end} Restart crawl reads everything again.`;
+}
 
 /** True when a stage of the run shows that it waits out a long wait from Jira (src/crawl/long-wait.ts waitingWarning). */
 export function isWaitingRun(run: CrawlStatus | null): boolean {
   return waitingCause(run) !== null;
 }
 
+/** Why a run waits: Jira's hourly limit is used up, this site's crawl spent its own share of it, or Jira asked for a wait. */
+export type WaitCause = 'quota' | 'share' | 'other';
+
 /**
  * Why the run waits, from its stages' `<stage>: waiting: <cause>...` lines (src/crawl/long-wait.ts waitingWarning, whose
- * cause is src/jira/fetch.ts longWaitCause): 'quota' when a line's cause names Jira's hourly limit, 'other' for any other
- * long wait (Jira asked the app to wait), null when no stage waits. The page's note then names only the cause the
- * stage's own line names.
+ * cause is src/jira/fetch.ts longWaitCause, and shareWaitingWarning): 'share' when a line's cause names this site's
+ * share of Jira's hourly limit (the crawl holds back on its own), 'quota' when it names Jira's hourly limit, 'other' for
+ * any other long wait (Jira asked the app to wait), null when no stage waits. The page's note then names only the cause
+ * the stage's own line names.
  */
-export function waitingCause(run: CrawlStatus | null): 'quota' | 'other' | null {
+export function waitingCause(run: CrawlStatus | null): WaitCause | null {
   if (!run || run.state !== 'running') return null;
-  let cause: 'quota' | 'other' | null = null;
+  let cause: WaitCause | null = null;
   for (const s of STAGES) {
     for (const w of run.stages[s].warnings) {
       const prefix = `${s}: waiting: `;
       if (!w.startsWith(prefix)) continue;
-      if (/hourly limit/.test(w.slice(prefix.length).split(';')[0] ?? '')) return 'quota';
+      const said = w.slice(prefix.length).split(';')[0] ?? '';
+      if (/share of Jira.s hourly limit/.test(said)) return 'share';
+      if (/hourly limit/.test(said)) return 'quota';
       cause = 'other';
     }
   }
   return cause;
+}
+
+/** The note for a live waiting run, by cause (`beforeStage`: a share wait before its stage started, shareWaitBeforeStage). */
+function waitingNoteOf(cause: WaitCause, beforeStage: boolean): string {
+  if (cause === 'share') return beforeStage ? WAITING_SHARE_NEXT_STAGE_NOTE : WAITING_SHARE_NOTE;
+  return cause === 'quota' ? WAITING_NOTE : WAITING_OTHER_NOTE;
+}
+
+/** The note for a stalled waiting run that Continue crawl goes on with, by cause. */
+function staleWaitingNoteOf(cause: WaitCause | null): string {
+  return cause === 'quota' ? STALE_WAITING_NOTE : cause === 'share' ? STALE_WAITING_SHARE_NOTE : STALE_WAITING_OTHER_NOTE;
 }
 
 /** Under Stages when crawl.status could not be read (its error is shown above, under Latest snapshot). */
@@ -138,9 +234,39 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   const running = current?.state === 'running';
   /** running but silent for 20 minutes: the consumer died; the resolver allows a restart */
   const stale = running && status.load.value?.live === false;
-  /** a stage waits out a long wait from Jira; Start crawl on a stale one goes on with it (resolver crawl.start) */
+  /** a stage waits out a long wait from Jira */
   const cause = waitingCause(current);
   const waiting = cause !== null;
+  /**
+   * a stale run that Start crawl goes on with (resolver crawl.status `resumable`: a waiting run whose wait records are
+   * kept, silent for less than RESUME_WAITING_RUN_MS); any other stale run is replaced by a new run
+   */
+  const resumable = stale && status.load.value?.resumable === true;
+  /**
+   * a live run that only waits for the next hour on this site's share of Jira's hourly limit (resolver crawl.status
+   * `replaceable`): such waits count toward no limit, so a large site's crawl can wait for many hours, and Start a new
+   * crawl is the way to stop it and read everything again
+   */
+  /**
+   * the last moment Start a new crawl replaces the run (crawl.status `replaceableUntil`), ms since the epoch: the page
+   * stops offering it then, since the resolver refuses it after that and the next read of the status may come later
+   */
+  const replaceableUntil = Date.parse(status.load.value?.replaceableUntil ?? '');
+  const replaceable = running && !stale && status.load.value?.replaceable === true && !(Number.isFinite(replaceableUntil) && now.getTime() >= replaceableUntil);
+  useEffect(() => {
+    if (!running || stale || status.load.value?.replaceable !== true || !Number.isFinite(replaceableUntil)) return;
+    const left = replaceableUntil - Date.now();
+    if (left <= 0) {
+      if (now.getTime() < replaceableUntil) setNow(new Date());
+      return;
+    }
+    // a timer longer than about 24.8 days fires at once; a share wait is never that long
+    const h = setTimeout(() => setNow(new Date()), Math.min(left + 50, 2 ** 31 - 1));
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, stale, replaceableUntil, status.load.value?.replaceable]);
+  /** the stale run has been silent for RESUME_WAITING_RUN_MS or more (by this page's clock): too old to go on with */
+  const silentLong = stale && current !== null && now.getTime() - Date.parse(current.lastEventAt ?? current.startedAt) >= RESUME_WAITING_RUN_MS;
   /**
    * The last read was refused because Jira asked the app to wait a long time (its hourly limit on the app's calls is
    * used up), while the read before showed a running crawl. Every read until the time Jira named is refused the same way
@@ -170,7 +296,10 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   }, [status.load]);
 
   const polling = running && !stale && visible;
-  /** when the last refused read may be repeated (ms since the epoch), while statusWait; read when it is set */
+  /**
+   * the time Jira named plus the margin (ms since the epoch), while statusWait: before it a read would be refused the
+   * same way. The deadline itself, not the time the next read is timed for: a tab shown after the deadline reads at once
+   */
   const statusWaitUntil = useRef(0);
   useEffect(() => {
     if (!polling) return;
@@ -179,7 +308,7 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
       : waiting && !fixture
         ? Math.max(pollMs, pollTiming.waitingMs ?? WAITING_POLL_MS)
         : pollMs;
-    statusWaitUntil.current = statusWait ? Date.now() + delay : 0;
+    statusWaitUntil.current = statusWait ? quotaDeadlineMs(statusRetryAt, pollTiming) : 0;
     const h = setTimeout(() => {
       status.reload();
       setNow(new Date());
@@ -232,8 +361,9 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   // the last answer stays while coverage reloads (after a run finishes), so the list does not flash to the never-read lines
   const notCovered = useMemo(() => notCoveredLines(coverage.load.value ?? null), [coverage.load]);
 
-  async function onStart() {
-    await start.run({});
+  /** `fresh`: a new run even when the stale run could be continued (Start a new crawl, Restart crawl) */
+  async function onStart(fresh: boolean) {
+    await start.run(fresh ? { fresh: true } : {});
     // read the status whatever the answer: a refusal (CRAWL_RUNNING) means another tab or admin started a run, which the
     // page then shows and polls like its own
     status.reload();
@@ -247,6 +377,12 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   const model = fieldModelOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
   /** a field-schemes site whose field schemes were not read: said as the Fields and Field pages say it */
   const schemesUnread = schemesUnreadOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
+  /**
+   * a snapshot read over more than an hour (a crawl that waited for Jira's hourly limit, or for this site's share of it):
+   * its "as of" is when the crawl finished, so the Latest snapshot card says when reading began. Only while the coverage
+   * answer is of the snapshot the status names as the latest
+   */
+  const readSpan = coverage.load.state === 'ok' && coverage.load.value.asOf === latestAsOf ? readSpanOf(coverage.load.value) : null;
 
   return (
     <div>
@@ -271,6 +407,14 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
               <dd>{latestAsOf ? `${formatDateTime(latestAsOf)} (${relativeTime(latestAsOf, now)})` : 'No completed crawl yet'}</dd>
               <dt>Run</dt>
               <dd className="mono">{status.load.value.latestRunId ?? '-'}</dd>
+              {readSpan !== null ? (
+                <>
+                  <dt>Read over</dt>
+                  <dd>
+                    more than {plural(readSpan.hours, 'hour')}, from {formatDateTime(readSpan.from)}: what the first stages read is older than the as of
+                  </dd>
+                </>
+              ) : null}
               <dt>Current state</dt>
               <dd>{current ? <StatusBadge status={current.state === 'running' ? 'running' : current.state === 'done' ? 'done' : 'failed'} /> : <span className="muted">no run yet</span>}</dd>
               {coverage.load.state === 'ok' ? (
@@ -296,18 +440,27 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
             Ten stages, read in order through <code>asApp()</code> REST calls. A stage that Jira refuses (no Jira Software, no JSM) is skipped and listed under Not covered, never guessed.
           </p>
           <p className="muted small">{JIRA_QUOTA_NOTE}</p>
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={onStart}
-            disabled={(running && !stale) || start.pending || status.load.state === 'loading' || statusUnknown}
-            title={statusUnread ? STATUS_UNREAD_START : undefined}
-          >
-            {running && !stale ? 'Crawl running…' : start.pending ? 'Starting…' : stale && waiting ? 'Continue crawl' : stale ? 'Restart crawl' : 'Start crawl'}
-          </button>
-          {stale && waiting ? <Notice kind="warning">{cause === 'quota' ? STALE_WAITING_NOTE : STALE_WAITING_OTHER_NOTE}</Notice> : null}
-          {stale && !waiting ? <Notice kind="warning">The last run has been silent for 20 minutes: its consumer stopped without reporting. Restart to run it again.</Notice> : null}
-          {waiting && !stale ? <Notice kind="info">{cause === 'quota' ? WAITING_NOTE : WAITING_OTHER_NOTE}</Notice> : null}
+          <div className="toolbar">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => onStart(stale && !resumable)}
+              disabled={(running && !stale) || start.pending || status.load.state === 'loading' || statusUnknown}
+              title={statusUnread ? STATUS_UNREAD_START : undefined}
+            >
+              {running && !stale ? 'Crawl running…' : start.pending ? 'Starting…' : resumable ? 'Continue crawl' : stale ? 'Restart crawl' : 'Start crawl'}
+            </button>
+            {resumable || replaceable ? (
+              <button type="button" className="btn" onClick={() => onStart(true)} disabled={start.pending || status.load.state === 'loading'}>
+                Start a new crawl
+              </button>
+            ) : null}
+          </div>
+          {resumable ? <Notice kind="warning">{staleWaitingNoteOf(cause)}</Notice> : null}
+          {stale && !resumable && cause !== null ? <Notice kind="warning">{staleWaitingEndedNote(cause, silentLong)}</Notice> : null}
+          {stale && !resumable && !waiting ? <Notice kind="warning">The last run has been silent for 20 minutes: its consumer stopped without reporting. Restart to run it again.</Notice> : null}
+          {cause !== null && !stale ? <Notice kind="info">{waitingNoteOf(cause, shareWaitBeforeStage(current))}</Notice> : null}
+          {replaceable ? <Notice kind="info">{replaceShareWaitNote(current, now)}</Notice> : null}
           {start.error ? <ErrorNotice error={start.error} title="The crawl did not start" /> : null}
           {startedRunId !== null && !stale && (!startedRun || startedRun.state === 'running') ? (
             <Notice kind="success">

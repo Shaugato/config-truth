@@ -414,6 +414,8 @@ export async function wholeFieldList(methods: Pick<ResolverMethods, 'fields.list
   const fields = [...first.value.fields];
   const idleSchemeUse = { ...(first.value.idleSchemeUse ?? {}) };
   const usedToo = { ...(first.value.unseenSchemeUseOfUsedFields ?? {}) };
+  const unplaced = { ...(first.value.unplacedAvailability ?? {}) };
+  const outsideReach = { ...(first.value.outsideSchemeReach ?? {}) };
   let offset = 0;
   let next = first.value.nextOffset;
   while (next !== undefined) {
@@ -425,9 +427,11 @@ export async function wholeFieldList(methods: Pick<ResolverMethods, 'fields.list
     fields.push(...page.value.fields);
     Object.assign(idleSchemeUse, page.value.idleSchemeUse ?? {});
     Object.assign(usedToo, page.value.unseenSchemeUseOfUsedFields ?? {});
+    Object.assign(unplaced, page.value.unplacedAvailability ?? {});
+    Object.assign(outsideReach, page.value.outsideSchemeReach ?? {});
     next = page.value.nextOffset;
   }
-  return { ok: true, value: { asOf, fields, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, total: fields.length } };
+  return { ok: true, value: { asOf, fields, idleSchemeUse, unseenSchemeUseOfUsedFields: usedToo, unplacedAvailability: unplaced, outsideSchemeReach: outsideReach, total: fields.length } };
 }
 
 export interface WrittenOutputs {

@@ -2,11 +2,8 @@
 // crawl.status read is refused then (each one is the admin check), so the page shows the wait, not an error, and reads
 // the status again only after the time Jira named (the refusal's retryAt), not every few seconds.
 //
-// jsdom is loaded by path from the workspace's qa/integration package, as in pages.test.ts; the page tests are skipped
-// where that package is not installed.
-import { existsSync } from 'node:fs';
+// jsdom is a devDependency of this app, loaded with require (so typecheck does not need its types).
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, MethodName } from '../../src/api';
 import type { CrawlStatus } from '../../src/model/types';
@@ -14,11 +11,9 @@ import { emptySnapshot } from '../../src/model/types';
 import type { Transport } from '../../ui/src/transport';
 import { asAnswer } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
-import { QUOTA_READ_MARGIN_MS, QUOTA_READ_MAX_MS, STATUS_WAIT_NOTE, WAITING_POLL_MS, retryReadMs } from '../../ui/src/pages/Overview';
+import { QUOTA_READ_MARGIN_MS, QUOTA_READ_MAX_MS, STATUS_WAIT_NOTE, WAITING_POLL_MS, quotaDeadlineMs, retryReadMs } from '../../ui/src/pages/Overview';
 import type { PollTiming } from '../../ui/src/pages/Overview';
 
-const JSDOM_PATH = fileURLToPath(new URL('../../../../qa/integration/node_modules/jsdom/lib/api.js', import.meta.url));
-const HAS_JSDOM = existsSync(JSDOM_PATH);
 
 type ReactMod = typeof import('react');
 type ClientMod = typeof import('react-dom/client');
@@ -27,8 +22,7 @@ let client: ClientMod;
 let win: Window & typeof globalThis;
 
 beforeAll(async () => {
-  if (!HAS_JSDOM) return;
-  const { JSDOM } = createRequire(import.meta.url)(JSDOM_PATH) as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, o: { url: string }) => { window: Window & typeof globalThis } };
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   win = dom.window;
   const globals: Record<string, unknown> = { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true };
@@ -41,7 +35,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const unmounts: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const u of unmounts.splice(0)) await u();
+  Object.defineProperty(win.document, 'visibilityState', { value: 'visible', configurable: true });
 });
+
+/** Hides or shows the tab as a browser does (usePageVisible listens for visibilitychange). */
+function setHidden(hidden: boolean): void {
+  Object.defineProperty(win.document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true });
+  win.document.dispatchEvent(new win.Event('visibilitychange'));
+}
 
 async function act(fn: () => unknown | Promise<unknown>): Promise<void> {
   await React.act(async () => {
@@ -141,7 +142,7 @@ describe('asAnswer keeps the refusal’s retryAt', () => {
   });
 });
 
-describe.skipIf(!HAS_JSDOM)('Overview while Jira’s hourly limit refuses every crawl.status read', () => {
+describe('Overview while Jira’s hourly limit refuses every crawl.status read', () => {
   it('shows the wait (not an error) and makes no further read before the time Jira named', async () => {
     const retryAt = new Date(Date.now() + 60 * 60_000).toISOString();
     const m = await mountOverview(() => quotaRefusal(retryAt), { firstMs: 20, maxMs: 40, fixtureMs: 20, waitingMs: 100_000 });
@@ -190,5 +191,44 @@ describe.skipIf(!HAS_JSDOM)('Overview while Jira’s hourly limit refuses every 
     const m = await mountOverview(() => ({ ok: false, error: { code: 'ADMIN_CHECK_FAILED', message: 'Config Truth could not check that you are a Jira admin: Jira answered 503 to the permission check. Try again in a moment.' } }), { firstMs: 20, maxMs: 40, fixtureMs: 20, waitingMs: 100_000 });
     await waitFor(() => (m.el.textContent ?? '').includes('Could not read the crawl status'), 'the error');
     expect(m.el.textContent).not.toContain(STATUS_WAIT_NOTE);
+  }, 10000);
+});
+
+describe('quotaDeadlineMs: the time before which a refused read is not repeated', () => {
+  it('is the time Jira named plus the margin, never the time the next read was timed for', () => {
+    expect(quotaDeadlineMs('2026-12-22T10:00:00.000Z', { firstMs: 5000, maxMs: 30000, fixtureMs: 3000 })).toBe(Date.parse('2026-12-22T10:00:00.000Z') + QUOTA_READ_MARGIN_MS);
+    expect(quotaDeadlineMs('2026-12-22T10:00:00.000Z', { firstMs: 5000, maxMs: 30000, fixtureMs: 3000, quotaMarginMs: 50 })).toBe(Date.parse('2026-12-22T10:00:00.000Z') + 50);
+    expect(quotaDeadlineMs(undefined)).toBe(0);
+    expect(quotaDeadlineMs('not a time')).toBe(0);
+  });
+});
+
+describe('Overview: a tab hidden while Jira’s hourly limit refuses the status read', () => {
+  it('hidden through the time Jira named, then shown: reads crawl.status at once, not waitingMs later', async () => {
+    const retryAt = new Date(Date.now() + 300).toISOString();
+    // waitingMs is far longer than the test: only the read on being shown can happen
+    const m = await mountOverview((n) => (n === 1 ? quotaRefusal(retryAt) : running()), { firstMs: 20, maxMs: 40, fixtureMs: 20, waitingMs: 60_000, quotaMarginMs: 50 });
+    await waitFor(() => (m.el.textContent ?? '').includes(STATUS_WAIT_NOTE), 'the status wait note');
+    expect(m.count('crawl.status')).toBe(2);
+    await act(() => setHidden(true));
+    // past retryAt plus the margin while hidden: nothing is read
+    await wait(700);
+    expect(m.count('crawl.status')).toBe(2);
+    await act(() => setHidden(false));
+    await waitFor(() => m.count('crawl.status') >= 3, 'the read on being shown', 1000);
+    await waitFor(() => !(m.el.textContent ?? '').includes(STATUS_WAIT_NOTE), 'the wait note to go once the read is answered', 1000);
+  }, 10000);
+
+  it('shown again before the time Jira named: no read (it would be refused the same way)', async () => {
+    const retryAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const m = await mountOverview(() => quotaRefusal(retryAt), { firstMs: 20, maxMs: 40, fixtureMs: 20, waitingMs: 60_000 });
+    await waitFor(() => (m.el.textContent ?? '').includes(STATUS_WAIT_NOTE), 'the status wait note');
+    expect(m.count('crawl.status')).toBe(2);
+    await act(() => setHidden(true));
+    await wait(100);
+    await act(() => setHidden(false));
+    await wait(300);
+    expect(m.count('crawl.status')).toBe(2);
+    expect(m.el.textContent).toContain(STATUS_WAIT_NOTE);
   }, 10000);
 });

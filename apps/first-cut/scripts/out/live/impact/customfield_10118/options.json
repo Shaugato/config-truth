@@ -181,6 +181,7 @@
   "unreachedConfigIds": null,
   "idleSchemes": [],
   "schemesUnread": false,
+  "outsideSchemeProjectKeys": [],
   "summary": {
     "field": {
       "id": "customfield_10118",

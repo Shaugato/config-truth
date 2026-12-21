@@ -30,6 +30,8 @@
 //   its stored records are removed, and its error says what happened.
 // - The stored snapshot stays published the whole time: a waiting run is still running, and only a finished one
 //   replaces it.
+// - The crawl also waits, the same way, once it has spent this installation's share of the hour's pool
+//   (HOURLY_SHARE_POINTS, below), so one site's crawl never spends the pool every other site needs.
 import type { JiraLongWait } from '../jira/fetch';
 import { longWaitCause, longWaitTime } from '../jira/fetch';
 import type { CrawlStatus, Stage, StageMeta } from '../model/types';
@@ -86,9 +88,94 @@ function poolNote(pool: CrawlWait['pool'] | undefined): string {
   return pool === 'global' ? ' (one limit for every site that has the app installed)' : '';
 }
 
-/** The line a waiting stage shows: why it waits and when the crawl goes on. */
-export function waitingWarning(stage: Stage, wait: JiraLongWait, resumeAt: Date, now: Date): string {
-  return `${stage}: waiting: ${longWaitCause(wait)}${poolNote(wait.pool)}; the crawl goes on from this stage's last checkpoint after ${longWaitTime({ until: resumeAt, quota: wait.quota }, now)}`;
+/**
+ * The line a waiting stage shows: why it waits and when the crawl goes on. `atCheckpoint` false: the wait came before
+ * the stage's first checkpoint, so the stage keeps nothing it read before the wait and starts again from its beginning.
+ */
+export function waitingWarning(stage: Stage, wait: JiraLongWait, resumeAt: Date, now: Date, atCheckpoint = true): string {
+  const when = longWaitTime({ until: resumeAt, quota: wait.quota }, now);
+  const how = atCheckpoint ? `the crawl goes on from this stage's last checkpoint after ${when}` : `the crawl starts this stage again after ${when}`;
+  return `${stage}: waiting: ${longWaitCause(wait)}${poolNote(wait.pool)}; ${how}`;
+}
+
+// ---------- this installation's share of the hourly pool ----------
+//
+// Jira's default pool of 65,000 points an hour is shared by every installation of the app (see the header). A crawl that
+// called at full speed until Jira refused would spend all of it within minutes on a mid-size site, and then every other
+// installation, whose pages each make an admin check, would be refused until the top of the hour. So one
+// installation's crawl spends at most HOURLY_SHARE_POINTS in a UTC hour (ct:crawl:points, HourPoints, counts what the
+// crawl spent in the current hour across its invocations and runs). Once the share is spent the stage checkpoints (or
+// the next stage is not started), and the run waits until the next UTC hour (plus RESET_MARGIN_S) through the same chain
+// of delayed events as a wait Jira asks for. Such a wait is the app's own choice, so it does not count toward MAX_WAITS
+// or MAX_SAME_CURSOR_WAITS: a large crawl takes as many hours as its points need. The stage shows shareWaitingWarning.
+// The share is counted from the points the app estimates (src/jira/fetch.ts callPoints), so it can be off by the
+// difference to Jira's own count, and the crawl can pass it by the cost of the one item a stage was reading, or of a
+// whole stage that does not checkpoint (projects, fields: on a site with 1,500 custom fields the fields stage costs
+// about 3,100 points). The app's own page calls (the admin check) are not counted.
+
+/** Points of Jira's hourly app pool one installation's crawl aims to spend in one UTC hour (under a quarter of it); it can pass it by one item or one stage that does not checkpoint (see above). */
+export const HOURLY_SHARE_POINTS = 15_000;
+/** Jira's default hourly pool, shared by every installation of the app (see the header). */
+export const APP_HOURLY_POOL_POINTS = 65_000;
+
+/** The points the crawl spent in one UTC hour (ct:crawl:points). */
+export interface HourPoints {
+  /** the UTC hour, `YYYY-MM-DDTHH` (utcHourOf) */
+  hour: string;
+  points: number;
+}
+
+/** The UTC hour a time falls in, as HourPoints names it: `2026-12-22T09`. */
+export function utcHourOf(t: Date): string {
+  return t.toISOString().slice(0, 13);
+}
+
+/** When a crawl that spent its hourly share calls Jira again: the start of the next UTC hour plus RESET_MARGIN_S. */
+export function shareResumeTime(now: Date): Date {
+  const HOUR = 3_600_000;
+  return new Date(Math.floor(now.getTime() / HOUR) * HOUR + HOUR + RESET_MARGIN_S * 1000);
+}
+
+/** 15000 as `15,000`. */
+function thousands(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/** The start of the cause in shareWaitingWarning, after `<stage>: waiting: `. */
+export const SHARE_WAIT_CAUSE = 'this site’s share of Jira’s hourly limit on this app’s calls is used up';
+
+/**
+ * The line a stage shows while the run waits because this installation spent its hourly share. `atCheckpoint` false:
+ * the stage has not started (the share was spent before it), so it starts after the wait.
+ */
+export function shareWaitingWarning(stage: Stage, share: number, resumeAt: Date, now: Date, atCheckpoint: boolean): string {
+  const when = longWaitTime({ until: resumeAt, quota: true }, now);
+  const how = atCheckpoint ? `the crawl goes on from this stage's last checkpoint after ${when}` : `the crawl starts this stage after ${when}`;
+  return `${stage}: waiting: ${SHARE_WAIT_CAUSE} (a crawl spends about ${thousands(share)} of the ${thousands(APP_HOURLY_POOL_POINTS)} points an hour that every site with the app installed shares); ${how}`;
+}
+
+/**
+ * The CrawlWait for a wait on this installation's hourly share at `stage`/`cursor`. It is not counted toward MAX_WAITS
+ * or MAX_SAME_CURSOR_WAITS (`waits` stays; `sameCursorWaits` stays only when the run waits at the same place again, else
+ * it starts at 0), but it is one of the stage's waits, and one at a checkpoint when `cursor` is not null (the stage's
+ * waited line counts it).
+ */
+export function nextShareWait(prior: CrawlWait | null, runId: string, stage: Stage, cursor: string | null, until: Date): CrawlWait {
+  const same = prior !== null && prior.runId === runId;
+  const sameStage = same && prior.stage === stage;
+  return {
+    runId,
+    stage,
+    cursor,
+    until: until.toISOString(),
+    quota: true,
+    pool: null,
+    waits: same ? prior.waits : 0,
+    sameCursorWaits: sameStage && prior.cursor === cursor ? prior.sameCursorWaits : 0,
+    stageWaits: (sameStage ? prior.stageWaits : 0) + 1,
+    checkpointWaits: (sameStage ? checkpointWaitsOf(prior) : 0) + (cursor !== null ? 1 : 0),
+    share: true,
+  };
 }
 
 const waitingRe = (stage: Stage) => new RegExp(`^${stage}: waiting: `);

@@ -27,18 +27,17 @@
 // No @forge platform import here: `buildResolverDefinitions(deps)` takes the seams, and src/index.ts passes the Forge
 // adapters. @forge/resolver itself is a plain dispatcher (no platform calls), so it runs in tests as it does in Forge.
 import Resolver from '@forge/resolver';
-import type { Answer, AnswerOf, FieldSummary, MethodName, PayloadOf } from './api';
-import { METHOD_NAMES } from './api';
-import { resumeWaitingRun } from './crawl/long-wait';
-import { fieldSummaries } from './impact/engine';
+import type { Answer, AnswerOf, MethodName, PayloadOf } from './api';
+import { METHOD_NAMES, RESUME_WAITING_RUN_MS } from './api';
+import { SHARE_WAIT_CAUSE, parseWaitCursor, resumeWaitingRun } from './crawl/long-wait';
 import type { JiraFetch } from './jira/fetch';
 import type { AutomationImport, CrawlStatus, Snapshot, Stage } from './model/types';
-import { emptySnapshot, numericFieldId } from './model/types';
+import { STAGES, emptySnapshot, numericFieldId } from './model/types';
 import type { KvsLike } from './store/kvs';
 import { StoredValueIncompleteError } from './store/snapshot-store';
 import type { ArrayKey, SnapshotStore } from './store/snapshot-store';
 import {
-  ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, jiraAdminCheck, jiraLongWaitOf, jqlCheckErrorsOf, makeRunId,
+  ADMIN_CHECK_FAILED, AnswerError, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, crawlStartPayloadOf, fieldIdOf, fieldOptionsAnswerOf, fieldsListAnswerOf, fieldsListOffsetOf, importAutomationPart, jiraAdminCheck, jiraLongWaitOf, jqlCheckErrorsOf, makeRunId,
   packImpactReport, pageImpactOf, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote,
 } from './resolver-deps';
 import type { AdminCheck, FieldOptionsAnswer } from './resolver-deps';
@@ -155,12 +154,13 @@ export function automationSummaryOf(kvs: Pick<KvsLike, 'get'>): () => Promise<Au
 
 /**
  * The arrays fields.list reads: those src/impact/engine.ts fieldSummaries (and the index it builds) uses for the counts
- * and the reach, plus the automation import. Not read: filters (their JQL is already in jqlFieldRefs), workflows and
+ * and the reach, the filters (src/resolver-deps.ts pageFieldSummaries counts the `text ~` searches with a free-text
+ * field's filters and boards, and the crawl records no reference for them), plus the automation import. Not read: workflows and
  * workflow schemes, screens and screen schemes, system fields, work types, field configurations and their schemes.
  * test/resolver.test.ts ("KVS reads: ...") checks on every fixture that the answer equals the one from the whole snapshot.
  */
 export const FIELDS_LIST_PARTS: readonly ArrayKey[] = [
-  'fields', 'projects', 'contexts', 'screenFieldUses', 'fieldConfigItems', 'workflowRuleRefs', 'jqlFieldRefs', 'boards', 'requestTypes',
+  'fields', 'projects', 'contexts', 'screenFieldUses', 'fieldConfigItems', 'workflowRuleRefs', 'jqlFieldRefs', 'filters', 'boards', 'requestTypes',
   'fieldSchemes', 'fieldSchemeItems', 'projectWorkTypes',
 ];
 
@@ -207,6 +207,77 @@ export function isLiveRun(status: CrawlStatus | null, now: Date): boolean {
   if (!Number.isFinite(last)) return false;
   return now.getTime() - last < STALE_RUN_MS;
 }
+
+/**
+ * True when crawl.start without `fresh` goes on with `status` instead of starting a new run (resumeWaitingRun): the run
+ * is running but not live (its chain of wait events stopped), it has been silent for less than RESUME_WAITING_RUN_MS,
+ * and the records of its wait (ct:crawl:wait and the expected wait event) are its own. Past that silence the stages the
+ * run finished are too old to publish under the "as of" of a run that finishes now, so a new run starts.
+ */
+export async function waitingRunResumable(store: Pick<SnapshotStore, 'getCrawlWait' | 'getExpectedEvent'>, status: CrawlStatus | null, now: Date): Promise<boolean> {
+  if (!status || status.state !== 'running' || isLiveRun(status, now)) return false;
+  const last = Date.parse(status.lastEventAt ?? status.startedAt);
+  if (!Number.isFinite(last) || now.getTime() - last >= RESUME_WAITING_RUN_MS) return false;
+  const [wait, expected] = await Promise.all([store.getCrawlWait(), store.getExpectedEvent()]);
+  return wait !== null && wait.runId === status.runId && expected !== null && expected.runId === status.runId && parseWaitCursor(expected.cursor) !== null;
+}
+
+/**
+ * How long before its wait ends a run waiting on this installation's hourly share can still be replaced
+ * (shareWaitReplaceable): the delayed event that wakes the run is due at the end of the wait, and must not start reading
+ * while crawl.start replaces the run.
+ */
+export const SHARE_REPLACE_MARGIN_MS = 2 * 60 * 1000;
+
+/**
+ * True when `status` is a run that only waits for the next UTC hour because this installation spent its hourly share of
+ * Jira's pool (src/crawl/long-wait.ts nextShareWait), so Start a new crawl (crawl.start `fresh`) may replace it although
+ * it is live. A share wait counts toward no limit of the run's waits, so on a large site such a run lasts as many hours
+ * as its points need, and its delayed wait events keep it live the whole time: without this the admin could neither stop
+ * nor restart it. Only while nothing of the run reads (shareWaitOf): the replace window is open while the wait ends more
+ * than SHARE_REPLACE_MARGIN_MS from now. A new run keeps to the same hourly share (ct:crawl:points counts every run of the
+ * installation), so replacing the run spends no more of Jira's pool in the hour.
+ */
+export async function shareWaitReplaceable(store: Pick<SnapshotStore, 'getCrawlWait' | 'getExpectedEvent'>, status: CrawlStatus | null, now: Date): Promise<boolean> {
+  const wait = await shareWaitOf(store, status);
+  return wait !== null && wait.until - now.getTime() > SHARE_REPLACE_MARGIN_MS;
+}
+
+/**
+ * The run's own wait on this installation's hourly share, when `status` is a running run that only waits on it: the
+ * stage ct:crawl:wait names shows the share's waiting line and has not finished (it is 'running' when the wait came at
+ * one of its checkpoints, or 'pending' when the share was spent before it started: a stage that does not checkpoint, the
+ * last batch of a stage, or an earlier run that spent the hour's share), ct:crawl:wait is a share wait of the run, and
+ * the expected-event record names the run's wait event. `until`: when the wait ends (ms since the epoch). Null
+ * otherwise, and for a wait whose end is not a time.
+ */
+export async function shareWaitOf(store: Pick<SnapshotStore, 'getCrawlWait' | 'getExpectedEvent'>, status: CrawlStatus | null): Promise<{ until: number } | null> {
+  if (!status || status.state !== 'running' || shareWaitingStages(status).length === 0) return null;
+  const [wait, expected] = await Promise.all([store.getCrawlWait(), store.getExpectedEvent()]);
+  if (wait === null || wait.runId !== status.runId || wait.share !== true) return null;
+  if (!shareWaitingStages(status).includes(wait.stage)) return null;
+  if (expected === null || expected.runId !== status.runId || parseWaitCursor(expected.cursor) === null) return null;
+  const until = Date.parse(wait.until);
+  return Number.isFinite(until) ? { until } : null;
+}
+
+/**
+ * The stages of the run that show the waiting line of a wait on this installation's hourly share and have not finished
+ * ('running', or 'pending' when the run waits before the stage starts).
+ */
+function shareWaitingStages(status: CrawlStatus): Stage[] {
+  return STAGES.filter((s) => {
+    const meta = status.stages[s];
+    return (meta.status === 'running' || meta.status === 'pending') && meta.warnings.some((w) => w.startsWith(`${s}: waiting: ${SHARE_WAIT_CAUSE}`));
+  });
+}
+
+/**
+ * The CRAWL_RUNNING refusal of Start a new crawl (crawl.start `fresh`) for a run that waits on this site's share but
+ * whose wait ends within SHARE_REPLACE_MARGIN_MS: it goes on by itself in a moment, so it is no longer replaced.
+ */
+export const SHARE_WAIT_ENDING_REFUSAL =
+  'The crawl is about to go on by itself after its wait for the next hour, so it can no longer be replaced. Wait for it to finish.';
 
 /** The ten methods as plain async functions of their payload (they throw; `wrap` turns throws into Answers). */
 export function buildHandlers(deps: ResolverDeps): Handlers {
@@ -338,17 +409,58 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
 
   return {
     'crawl.status': async () => {
+      const now = deps.now();
       const [current, latest] = await Promise.all([store.getCurrent(), store.getLatest()]);
-      return { current, live: isLiveRun(current, deps.now()), latestRunId: latest?.runId ?? null, latestAsOf: latest?.asOf ?? null };
+      const live = isLiveRun(current, now);
+      const answer = { current, live, latestRunId: latest?.runId ?? null, latestAsOf: latest?.asOf ?? null };
+      // a live run that only waits for the next hour on this site's share: whether Start a new crawl may replace it (the
+      // wait records are read only when a stage shows the share's waiting line). A failed read answers false
+      if (live && current !== null && current.state === 'running' && shareWaitingStages(current).length > 0) {
+        let wait: { until: number } | null = null;
+        try {
+          wait = await shareWaitOf(store, current);
+        } catch {
+          wait = null;
+        }
+        // the page hides Start a new crawl at replaceableUntil, which may come before its next read of the status
+        const last = wait === null ? null : wait.until - SHARE_REPLACE_MARGIN_MS;
+        if (last === null || last <= now.getTime()) return { ...answer, replaceable: false };
+        return { ...answer, replaceable: true, replaceableUntil: new Date(last).toISOString() };
+      }
+      // only for a stalled run (the page polls a live one, and reads nothing more for it): whether Start crawl goes on
+      // with it. A failed read of the wait records answers false: the page then offers a new run, which crawl.start
+      // starts when asked with `fresh`
+      if (current?.state !== 'running' || live) return answer;
+      let resumable = false;
+      try {
+        resumable = deps.enqueueCrawlEvent !== undefined && (await waitingRunResumable(store, current, now));
+      } catch {
+        resumable = false;
+      }
+      return { ...answer, resumable };
     },
 
-    'crawl.start': async () => {
+    'crawl.start': async (payload) => {
+      // the shape is checked before the store is read
+      const { fresh } = crawlStartPayloadOf(payload);
       const now = deps.now();
       const current = await store.getCurrent();
-      if (isLiveRun(current, now)) throw new Error('CRAWL_RUNNING');
+      if (isLiveRun(current, now)) {
+        // a live run is replaced only when the page asks for a new run and the run only waits on this site's hourly share
+        if (!fresh) throw new Error('CRAWL_RUNNING');
+        const wait = await shareWaitOf(store, current);
+        if (wait === null) throw new Error('CRAWL_RUNNING');
+        if (wait.until - now.getTime() <= SHARE_REPLACE_MARGIN_MS) throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_ENDING_REFUSAL);
+        // its queued wait event then finds another run current, and no record naming it, and does nothing; its arrays
+        // are removed once a later run finishes (src/crawl/consumer.ts removeOtherRuns)
+        await store.clearExpectedEvent();
+        await store.clearCrawlWait();
+      }
       // a run waiting out Jira's hourly limit whose wait events stopped goes on from its last checkpoint: a new run would
-      // spend the same points again and stop at the same place
-      if (current?.state === 'running' && deps.enqueueCrawlEvent) {
+      // spend the same points again and stop at the same place. Not when the page asks for a new run (`fresh`, Start a new
+      // crawl), and not after RESUME_WAITING_RUN_MS of silence (waitingRunResumable): the stages the run finished would
+      // be published under the date it finishes, however long ago they were read
+      if (!fresh && current?.state === 'running' && deps.enqueueCrawlEvent && (await waitingRunResumable(store, current, now))) {
         let resumed: string | null;
         try {
           resumed = await resumeWaitingRun(store, deps.enqueueCrawlEvent, now);
@@ -385,9 +497,8 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       // the offset is checked before the store is read
       const offset = fieldsListOffsetOf(payload);
       const snap = await readSnapshotParts(FIELDS_LIST_PARTS, { automation: true });
-      const fields: FieldSummary[] = fieldSummaries(snap);
       // Forge refuses an invoke answer over 5 MB: a site with thousands of custom fields gets the list in pages
-      return fieldsListPage(snap.asOf, fields, idleSchemeUseMaps(snap), offset);
+      return fieldsListAnswerOf(snap, offset);
     },
 
     'field.impact': async (payload) => {
