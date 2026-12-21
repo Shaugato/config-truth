@@ -1,0 +1,6508 @@
+{
+  "runId": "20261221T055305Z-urrc",
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "stages": {
+    "projects": {
+      "stage": "projects",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:05.793Z",
+      "finishedAt": "2026-12-21T05:53:06.095Z",
+      "count": 4,
+      "calls": 1,
+      "warnings": [],
+      "error": null
+    },
+    "fields": {
+      "stage": "fields",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:06.095Z",
+      "finishedAt": "2026-12-21T05:53:06.643Z",
+      "count": 70,
+      "calls": 3,
+      "warnings": [],
+      "error": null
+    },
+    "contexts": {
+      "stage": "contexts",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:06.644Z",
+      "finishedAt": "2026-12-21T05:53:14.307Z",
+      "count": 73,
+      "calls": 72,
+      "warnings": [],
+      "error": null
+    },
+    "screens": {
+      "stage": "screens",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:14.308Z",
+      "finishedAt": "2026-12-21T05:53:21.061Z",
+      "count": 45,
+      "calls": 74,
+      "warnings": [],
+      "error": null
+    },
+    "fieldSchemes": {
+      "stage": "fieldSchemes",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:21.061Z",
+      "finishedAt": "2026-12-21T05:53:22.493Z",
+      "count": 5,
+      "calls": 16,
+      "warnings": [
+        "fieldSchemes: 2 custom fields are in no field scheme and are available in no company-managed project: Design (customfield_10040), Vulnerability (customfield_10041)"
+      ],
+      "error": null
+    },
+    "fieldConfigs": {
+      "stage": "fieldConfigs",
+      "status": "skipped",
+      "startedAt": "2026-12-21T05:53:22.493Z",
+      "finishedAt": "2026-12-21T05:53:22.494Z",
+      "count": 0,
+      "calls": 0,
+      "warnings": [
+        "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)"
+      ],
+      "error": null
+    },
+    "workflows": {
+      "stage": "workflows",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:22.494Z",
+      "finishedAt": "2026-12-21T05:53:29.053Z",
+      "count": 22,
+      "calls": 46,
+      "warnings": [],
+      "error": null
+    },
+    "filters": {
+      "stage": "filters",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:29.053Z",
+      "finishedAt": "2026-12-21T05:53:29.301Z",
+      "count": 15,
+      "calls": 1,
+      "warnings": [],
+      "error": null
+    },
+    "boards": {
+      "stage": "boards",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:29.301Z",
+      "finishedAt": "2026-12-21T05:53:31.686Z",
+      "count": 5,
+      "calls": 17,
+      "warnings": [],
+      "error": null
+    },
+    "requestTypes": {
+      "stage": "requestTypes",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:31.686Z",
+      "finishedAt": "2026-12-21T05:53:32.507Z",
+      "count": 4,
+      "calls": 6,
+      "warnings": [],
+      "error": null
+    }
+  },
+  "projects": [
+    {
+      "id": "10036",
+      "key": "APPS",
+      "name": "Quillbrook Apps",
+      "typeKey": "software",
+      "simplified": false
+    },
+    {
+      "id": "10039",
+      "key": "ITS",
+      "name": "IT Service Desk",
+      "typeKey": "service_desk",
+      "simplified": false
+    },
+    {
+      "id": "10037",
+      "key": "PAPI",
+      "name": "Platform API",
+      "typeKey": "software",
+      "simplified": false
+    },
+    {
+      "id": "10038",
+      "key": "PDASH",
+      "name": "Partner Dashboards",
+      "typeKey": "business",
+      "simplified": false
+    }
+  ],
+  "fields": [
+    {
+      "id": "customfield_10027",
+      "name": "[CHART] Date of First Response",
+      "typeKey": "com.atlassian.jira.ext.charting:firstresponsedate",
+      "schemaType": "datetime",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.ext.charting:firstreponsedatesearcher",
+      "isLocked": false,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "[CHART] Date of First Response[Date of first response]",
+        "cf[10027]",
+        "[CHART] Date of First Response"
+      ]
+    },
+    {
+      "id": "customfield_10028",
+      "name": "[CHART] Time in Status",
+      "typeKey": "com.atlassian.jira.ext.charting:timeinstatus",
+      "schemaType": "any",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.ext.charting:textsearcher",
+      "isLocked": false,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "cf[10028]",
+        "[CHART] Time in Status[Time in Status]",
+        "[CHART] Time in Status"
+      ]
+    },
+    {
+      "id": "customfield_10009",
+      "name": "Actual end",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:datetime",
+      "schemaType": "datetime",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:datetimerange",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Enter when the change actually ended.",
+      "clauseNames": [
+        "Actual end[Time stamp]",
+        "cf[10009]",
+        "Actual end"
+      ]
+    },
+    {
+      "id": "customfield_10008",
+      "name": "Actual start",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:datetime",
+      "schemaType": "datetime",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:datetimerange",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Enter when the change actually started.",
+      "clauseNames": [
+        "Actual start[Time stamp]",
+        "cf[10008]",
+        "Actual start"
+      ]
+    },
+    {
+      "id": "customfield_10116",
+      "name": "Affected service",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:textsearcher",
+      "isLocked": false,
+      "lastUsedType": "TRACKED",
+      "lastUsedAt": "2026-12-20T14:30:33.296+1100",
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": "The service or system the incident touches.",
+      "clauseNames": [
+        "cf[10116]",
+        "Affected service[Short text]",
+        "Affected service"
+      ]
+    },
+    {
+      "id": "customfield_10026",
+      "name": "AgentSessions",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:agent-sessions",
+      "schemaType": "array",
+      "schemaItems": "admin.customfield.type.agent.sessions.name",
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:agent-sessions-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Link agent sessions to work items",
+      "clauseNames": [
+        "AgentSessions",
+        "cf[10026]"
+      ]
+    },
+    {
+      "id": "customfield_10025",
+      "name": "Approvals",
+      "typeKey": "com.atlassian.servicedesk.approvals-plugin:sd-approvals",
+      "schemaType": "sd-approvals",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk.approvals-plugin:sd-approvals-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Provides search options for Jira approvals information. This custom field is created programmatically and required by Jira.",
+      "clauseNames": [
+        "Approvals",
+        "Approvals[Approvals]",
+        "cf[10025]"
+      ]
+    },
+    {
+      "id": "customfield_10068",
+      "name": "Approver groups",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:multigrouppicker",
+      "schemaType": "array",
+      "schemaItems": "group",
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:grouppickersearcher",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 5,
+      "contextsCount": 1,
+      "description": "Contains groups of users needed for approval. This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "Approver groups[Group Picker (multiple groups)]",
+        "cf[10068]",
+        "Approver groups"
+      ]
+    },
+    {
+      "id": "customfield_10003",
+      "name": "Approvers",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiuserpicker",
+      "schemaType": "array",
+      "schemaItems": "user",
+      "searcherKey": null,
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 5,
+      "contextsCount": 1,
+      "description": "Contains users needed for approval. This custom field was created by Jira.",
+      "clauseNames": [
+        "Approvers[User Picker (multiple users)]",
+        "cf[10003]",
+        "Approvers"
+      ]
+    },
+    {
+      "id": "customfield_10121",
+      "name": "Budget",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:float",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "Budget[Number]",
+        "cf[10121]",
+        "Budget"
+      ]
+    },
+    {
+      "id": "customfield_10120",
+      "name": "Category",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:jwm-category",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 1,
+      "contextsCount": 3,
+      "description": "Choose a category using a popup picker window.",
+      "clauseNames": [
+        "Category[Category]",
+        "cf[10120]"
+      ]
+    },
+    {
+      "id": "customfield_10007",
+      "name": "Change reason",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Choose the reason for the change request",
+      "clauseNames": [
+        "Change reason",
+        "Change reason[Dropdown]",
+        "cf[10007]"
+      ]
+    },
+    {
+      "id": "customfield_10006",
+      "name": "Change risk",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "cf[10006]",
+        "Change risk",
+        "Change risk[Dropdown]"
+      ]
+    },
+    {
+      "id": "customfield_10005",
+      "name": "Change type",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "Change type[Dropdown]",
+        "cf[10005]",
+        "Change type"
+      ]
+    },
+    {
+      "id": "customfield_10072",
+      "name": "ct-seed-lab-a-created-to-resolution",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "ct-seed-lab-a-created-to-resolution",
+        "cf[10072]"
+      ]
+    },
+    {
+      "id": "customfield_10075",
+      "name": "ct-seed-lab-b-in-progress-to-resolved",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10075]",
+        "ct-seed-lab-b-in-progress-to-resolved"
+      ]
+    },
+    {
+      "id": "customfield_10076",
+      "name": "ct-seed-lab-c-assigned-to-public-reply",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "ct-seed-lab-c-assigned-to-public-reply",
+        "cf[10076]"
+      ]
+    },
+    {
+      "id": "customfield_10077",
+      "name": "ct-seed-lab-d-customer-to-public-reply",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "ct-seed-lab-d-customer-to-public-reply",
+        "cf[10077]"
+      ]
+    },
+    {
+      "id": "customfield_10078",
+      "name": "ct-seed-lab-e-due-date-window",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10078]",
+        "ct-seed-lab-e-due-date-window"
+      ]
+    },
+    {
+      "id": "customfield_10073",
+      "name": "ct-seed-lab-f-created-to-closed",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10073]",
+        "ct-seed-lab-f-created-to-closed"
+      ]
+    },
+    {
+      "id": "customfield_10074",
+      "name": "ct-seed-lab-g-business-hours",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "ct-seed-lab-g-business-hours",
+        "cf[10074]"
+      ]
+    },
+    {
+      "id": "customfield_10079",
+      "name": "ct-seed-sla-it-time-to-first-response",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10079]",
+        "ct-seed-sla-it-time-to-first-response"
+      ]
+    },
+    {
+      "id": "customfield_10080",
+      "name": "ct-seed-sla-it-time-to-resolution",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10080]",
+        "ct-seed-sla-it-time-to-resolution"
+      ]
+    },
+    {
+      "id": "customfield_10115",
+      "name": "Customer impact",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "TRACKED",
+      "lastUsedAt": "2026-12-20T14:30:33.296+1100",
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": "How many customers notice.",
+      "clauseNames": [
+        "Customer impact[Dropdown]",
+        "cf[10115]",
+        "Customer impact"
+      ]
+    },
+    {
+      "id": "customfield_10040",
+      "name": "Design",
+      "typeKey": "com.atlassian.jira.plugins.jira-development-integration-plugin:designcf",
+      "schemaType": "array",
+      "schemaItems": "design.field.name",
+      "searcherKey": "com.atlassian.jira.plugins.jira-development-integration-plugin:designcf-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Custom field that stores design information for JQL",
+      "clauseNames": []
+    },
+    {
+      "id": "customfield_10000",
+      "name": "development",
+      "typeKey": "com.atlassian.jira.plugins.jira-development-integration-plugin:devsummarycf",
+      "schemaType": "any",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugins.jira-development-integration-plugin:devsummarysearcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Includes development summary panel information used in JQL",
+      "clauseNames": [
+        "cf[10000]",
+        "development"
+      ]
+    },
+    {
+      "id": "customfield_10117",
+      "name": "Effort points",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:float",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Relative effort agreed in planning.",
+      "clauseNames": [
+        "Effort points[Number]",
+        "Effort points",
+        "cf[10117]"
+      ]
+    },
+    {
+      "id": "customfield_10013",
+      "name": "Epic Color",
+      "typeKey": "com.pyxis.greenhopper.jira:gh-epic-color",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:gh-epic-color-searcher",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Epic Color field for Jira Software use only.",
+      "clauseNames": [
+        "cf[10013]",
+        "Epic Color"
+      ]
+    },
+    {
+      "id": "customfield_10014",
+      "name": "Epic Link",
+      "typeKey": "com.pyxis.greenhopper.jira:gh-epic-link",
+      "schemaType": "any",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:gh-epic-link-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Choose an epic to assign this issue to.",
+      "clauseNames": [
+        "cf[10014]",
+        "Epic Link"
+      ]
+    },
+    {
+      "id": "customfield_10011",
+      "name": "Epic Name",
+      "typeKey": "com.pyxis.greenhopper.jira:gh-epic-label",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:gh-epic-label-searcher",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Provide a short name to identify this epic.",
+      "clauseNames": [
+        "Epic Name",
+        "cf[10011]"
+      ]
+    },
+    {
+      "id": "customfield_10012",
+      "name": "Epic Status",
+      "typeKey": "com.pyxis.greenhopper.jira:gh-epic-status",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:gh-epic-status-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Epic Status field for Jira Software use only.",
+      "clauseNames": [
+        "Epic Status",
+        "cf[10012]"
+      ]
+    },
+    {
+      "id": "customfield_10021",
+      "name": "Flagged",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
+      "schemaType": "array",
+      "schemaItems": "option",
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Allows to flag issues with impediments.",
+      "clauseNames": [
+        "Flagged",
+        "Flagged[Checkboxes]",
+        "cf[10021]"
+      ]
+    },
+    {
+      "id": "customfield_10039",
+      "name": "Focus Areas",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:focus-areas",
+      "schemaType": "array",
+      "schemaItems": "Focus Areas",
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:focus-areas-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Link focus areas to work items",
+      "clauseNames": [
+        "cf[10039]",
+        "Focus Areas",
+        "Focus Areas[FocusAreas]"
+      ]
+    },
+    {
+      "id": "customfield_10029",
+      "name": "Goals",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:goals",
+      "schemaType": "array",
+      "schemaItems": "Goals",
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:goals-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Link goals to work items",
+      "clauseNames": [
+        "Goals",
+        "Goals[Goals]",
+        "cf[10029]"
+      ]
+    },
+    {
+      "id": "customfield_10004",
+      "name": "Impact",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "Impact",
+        "cf[10004]",
+        "Impact[Dropdown]"
+      ]
+    },
+    {
+      "id": "customfield_10044",
+      "name": "Incident manager",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:userpicker",
+      "schemaType": "user",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:userpickergroupsearcher",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The assigned team member managing the incident end-to-end, from response through resolution.",
+      "clauseNames": [
+        "Incident manager[User Picker (single user)]",
+        "cf[10044]",
+        "Incident manager"
+      ]
+    },
+    {
+      "id": "customfield_10017",
+      "name": "Issue color",
+      "typeKey": "com.pyxis.greenhopper.jira:jsw-issue-color",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:jsw-issue-color-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "cf[10017]",
+        "Issue color"
+      ]
+    },
+    {
+      "id": "customfield_10033",
+      "name": "Locked forms",
+      "typeKey": "com.atlassian.jira.plugins.proforma-managed-fields:forms-locked-field-cftype",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The number of locked forms on the work item",
+      "clauseNames": [
+        "cf[10033]",
+        "Locked forms"
+      ]
+    },
+    {
+      "id": "customfield_10032",
+      "name": "Open forms",
+      "typeKey": "com.atlassian.jira.plugins.proforma-managed-fields:forms-open-field-cftype",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The number of open forms on the work item",
+      "clauseNames": [
+        "Open forms",
+        "cf[10032]"
+      ]
+    },
+    {
+      "id": "customfield_10002",
+      "name": "Organizations",
+      "typeKey": "com.atlassian.servicedesk:sd-customer-organizations",
+      "schemaType": "array",
+      "schemaItems": "sd-customerorganization",
+      "searcherKey": "com.atlassian.servicedesk:sd-customer-organizations-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 5,
+      "contextsCount": 1,
+      "description": "Stores the organizations that are associated with a Service Desk customer portal requests. This custom field is created programmatically and required by Service Desk.",
+      "clauseNames": [
+        "cf[10002]",
+        "Organizations"
+      ]
+    },
+    {
+      "id": "customfield_10018",
+      "name": "Parent Link",
+      "typeKey": "com.atlassian.jpo:jpo-custom-field-parent",
+      "schemaType": "any",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jpo:jpo-custom-field-parent-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "",
+      "clauseNames": [
+        "Parent Link",
+        "cf[10018]"
+      ]
+    },
+    {
+      "id": "customfield_10042",
+      "name": "Project",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:atlas-project",
+      "schemaType": "atlas-project",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:atlas-project-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Add a project to work items to track progress and share updates more easily.",
+      "clauseNames": [
+        "cf[10042]",
+        "Project[AtlassianProject]"
+      ]
+    },
+    {
+      "id": "customfield_10045",
+      "name": "Project overview key",
+      "typeKey": "read-only-string-issue-field",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:readonlyissuefieldsearcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Key of project overview connected via Atlassian Home for Jira Cloud",
+      "clauseNames": [
+        "Project overview key",
+        "cf[10045]"
+      ]
+    },
+    {
+      "id": "customfield_10046",
+      "name": "Project overview status",
+      "typeKey": "read-only-string-issue-field",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:readonlyissuefieldsearcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Status of project overview connected via Atlassian Home for Jira Cloud",
+      "clauseNames": [
+        "cf[10046]",
+        "Project overview status"
+      ]
+    },
+    {
+      "id": "customfield_10019",
+      "name": "Rank",
+      "typeKey": "com.pyxis.greenhopper.jira:gh-lexo-rank",
+      "schemaType": "any",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:gh-lexo-rank-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Global rank field for Jira Software use only.",
+      "clauseNames": [
+        "cf[10019]",
+        "Rank"
+      ]
+    },
+    {
+      "id": "customfield_10069",
+      "name": "Request language",
+      "typeKey": "com.atlassian.servicedesk.servicedesk-lingo-integration-plugin:sd-request-language",
+      "schemaType": "sd-request-lang",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk.servicedesk-lingo-integration-plugin:sd-request-language-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 5,
+      "contextsCount": 1,
+      "description": "The language which a request was raised in.",
+      "clauseNames": [
+        "Request language",
+        "cf[10069]"
+      ]
+    },
+    {
+      "id": "customfield_10036",
+      "name": "Request participants",
+      "typeKey": "com.atlassian.servicedesk:sd-request-participants",
+      "schemaType": "array",
+      "schemaItems": "user",
+      "searcherKey": "com.atlassian.servicedesk:sd-request-participants-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 5,
+      "contextsCount": 1,
+      "description": "Stores the users that are participants in requests raised via the portal. This custom field is created programmatically and required by service space.",
+      "clauseNames": [
+        "Request participants",
+        "cf[10036]"
+      ]
+    },
+    {
+      "id": "customfield_10010",
+      "name": "Request Type",
+      "typeKey": "com.atlassian.servicedesk:vp-origin",
+      "schemaType": "sd-customerrequesttype",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:vp-origin-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 9,
+      "contextsCount": 1,
+      "description": "Holds information about which Service Desk was used to create a ticket. This custom field is created programmatically and must not be modified.",
+      "clauseNames": [
+        "Request Type",
+        "cf[10010]"
+      ]
+    },
+    {
+      "id": "customfield_10081",
+      "name": "Responders",
+      "typeKey": "com.atlassian.jira.modules.servicemanagement.responders-entity:responders-entity-field-cftype",
+      "schemaType": "array",
+      "schemaItems": "string",
+      "searcherKey": null,
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Add responders to an incident.",
+      "clauseNames": []
+    },
+    {
+      "id": "customfield_10119",
+      "name": "Root cause",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:textsearcher",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Filled in at the post-incident review.",
+      "clauseNames": [
+        "Root cause",
+        "Root cause[Short text]",
+        "cf[10119]"
+      ]
+    },
+    {
+      "id": "customfield_10037",
+      "name": "Satisfaction",
+      "typeKey": "com.atlassian.servicedesk:sd-request-feedback",
+      "schemaType": "sd-feedback",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-request-feedback-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 5,
+      "contextsCount": 1,
+      "description": "Stores request feedback in service space requests. This custom field is created programmatically and required by service space.",
+      "clauseNames": [
+        "cf[10037]",
+        "Satisfaction"
+      ]
+    },
+    {
+      "id": "customfield_10038",
+      "name": "Satisfaction date",
+      "typeKey": "com.atlassian.servicedesk:sd-request-feedback-date",
+      "schemaType": "datetime",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-request-feedback-date-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Stores request feedback date in service space requests. This custom field is created programmatically and required by service space.",
+      "clauseNames": [
+        "Satisfaction date",
+        "cf[10038]"
+      ]
+    },
+    {
+      "id": "customfield_10024",
+      "name": "Sentiment",
+      "typeKey": "com.atlassian.servicedesk.sentiment:sd-sentiment",
+      "schemaType": "array",
+      "schemaItems": "sd-sentiment",
+      "searcherKey": "com.atlassian.servicedesk.sentiment:sd-sentiment-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Sentiment is determined by content in the issue and latest comments from the customer. Content quality may vary",
+      "clauseNames": [
+        "cf[10024]",
+        "Sentiment"
+      ]
+    },
+    {
+      "id": "customfield_10114",
+      "name": "Severity",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "TRACKED",
+      "lastUsedAt": "2026-12-20T14:30:33.296+1100",
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": "How badly the incident hurts the business: S1 is an outage, S4 a cosmetic defect.",
+      "clauseNames": [
+        "cf[10114]",
+        "Severity",
+        "Severity[Dropdown]"
+      ]
+    },
+    {
+      "id": "customfield_10020",
+      "name": "Sprint",
+      "typeKey": "com.pyxis.greenhopper.jira:gh-sprint",
+      "schemaType": "array",
+      "schemaItems": "json",
+      "searcherKey": "com.pyxis.greenhopper.jira:gh-sprint-searcher",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 12,
+      "contextsCount": 1,
+      "description": "Jira Software sprint field",
+      "clauseNames": [
+        "cf[10020]",
+        "Sprint"
+      ]
+    },
+    {
+      "id": "customfield_10015",
+      "name": "Start date",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+      "schemaType": "date",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:daterange",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 16,
+      "contextsCount": 1,
+      "description": "Allows the planned start date for a piece of work to be set.",
+      "clauseNames": [
+        "cf[10015]",
+        "Start date",
+        "Start date[Date]"
+      ]
+    },
+    {
+      "id": "customfield_10043",
+      "name": "Status pages",
+      "typeKey": "com.atlassian.jira.modules.servicemanagement.status-pages-entity:status-pages-entity-field-cftype",
+      "schemaType": "array",
+      "schemaItems": "string",
+      "searcherKey": null,
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Statuspages linked with the incident",
+      "clauseNames": []
+    },
+    {
+      "id": "customfield_10016",
+      "name": "Story point estimate",
+      "typeKey": "com.pyxis.greenhopper.jira:jsw-story-points",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.pyxis.greenhopper.jira:jsw-story-points-searcher",
+      "isLocked": true,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Measurement of complexity and/or size of a requirement.",
+      "clauseNames": [
+        "cf[10016]",
+        "Story point estimate"
+      ]
+    },
+    {
+      "id": "customfield_10067",
+      "name": "Story Points",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:float",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 2,
+      "description": "Measurement of complexity and/or size of a requirement.",
+      "clauseNames": [
+        "cf[10067]",
+        "Story Points[Number]",
+        "Story Points"
+      ]
+    },
+    {
+      "id": "customfield_10034",
+      "name": "Submitted forms",
+      "typeKey": "com.atlassian.jira.plugins.proforma-managed-fields:forms-submitted-field-cftype",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The number of submitted forms on the work item",
+      "clauseNames": [
+        "cf[10034]",
+        "Submitted forms"
+      ]
+    },
+    {
+      "id": "customfield_10023",
+      "name": "Target end",
+      "typeKey": "com.atlassian.jpo:jpo-custom-field-baseline-end",
+      "schemaType": "date",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jpo:jpo-custom-field-baseline-end-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The targeted end date. This custom field is created and required by Advanced Roadmaps for Jira.",
+      "clauseNames": [
+        "cf[10023]",
+        "Target end"
+      ]
+    },
+    {
+      "id": "customfield_10118",
+      "name": "Target release date",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+      "schemaType": "date",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:daterange",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The release the fix is planned for.",
+      "clauseNames": [
+        "Target release date[Date]",
+        "cf[10118]",
+        "Target release date"
+      ]
+    },
+    {
+      "id": "customfield_10022",
+      "name": "Target start",
+      "typeKey": "com.atlassian.jpo:jpo-custom-field-baseline-start",
+      "schemaType": "date",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jpo:jpo-custom-field-baseline-start-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The targeted start date. This custom field is created and required by Advanced Roadmaps for Jira.",
+      "clauseNames": [
+        "Target start",
+        "cf[10022]"
+      ]
+    },
+    {
+      "id": "customfield_10001",
+      "name": "Team",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+      "schemaType": "team",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 23,
+      "contextsCount": 1,
+      "description": "Associates a team to an issue. You can use this field to search and filter issues by team.",
+      "clauseNames": [
+        "Team[Team]",
+        "cf[10001]",
+        "Team"
+      ]
+    },
+    {
+      "id": "customfield_10071",
+      "name": "Time to first response",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10071]",
+        "Time to first response"
+      ]
+    },
+    {
+      "id": "customfield_10070",
+      "name": "Time to resolution",
+      "typeKey": "com.atlassian.servicedesk:sd-sla-field",
+      "schemaType": "sd-servicelevelagreement",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.servicedesk:sd-sla-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "This custom field was created by Jira Service Management.",
+      "clauseNames": [
+        "cf[10070]",
+        "Time to resolution"
+      ]
+    },
+    {
+      "id": "customfield_10031",
+      "name": "Total forms",
+      "typeKey": "com.atlassian.jira.plugins.proforma-managed-fields:forms-total-field-cftype",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "The total number of forms on the work item",
+      "clauseNames": [
+        "cf[10031]",
+        "Total forms"
+      ]
+    },
+    {
+      "id": "customfield_10041",
+      "name": "Vulnerability",
+      "typeKey": "com.atlassian.jira.plugins.jira-development-integration-plugin:vulnerabilitycf",
+      "schemaType": "any",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugins.jira-development-integration-plugin:vulnerabilitycf-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Custom field that stores vulnerability information for JQL",
+      "clauseNames": []
+    },
+    {
+      "id": "customfield_10035",
+      "name": "Work category",
+      "typeKey": "com.atlassian.jira.plugins.work-category-field:work-category-field-cftype",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugins.work-category-field:work-category-field-searcher",
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "Jira system field that displays the category of work a specific work item belongs to.",
+      "clauseNames": [
+        "cf[10035]",
+        "Work category"
+      ]
+    },
+    {
+      "id": "customfield_10030",
+      "name": "Work item created forms",
+      "typeKey": "com.atlassian.jira.plugins.proforma-managed-fields:proforma-forms-field-cftype",
+      "schemaType": "array",
+      "schemaItems": "Forms",
+      "searcherKey": null,
+      "isLocked": true,
+      "lastUsedType": "NOT_TRACKED",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": "UUIDs of forms associated with this work item at creation",
+      "clauseNames": []
+    }
+  ],
+  "systemFields": [
+    {
+      "id": "statuscategorychangedate",
+      "name": "Status category changed",
+      "clauseNames": [
+        "statusCategoryChangedDate"
+      ]
+    },
+    {
+      "id": "fixVersions",
+      "name": "Fix versions",
+      "clauseNames": [
+        "fixVersion"
+      ]
+    },
+    {
+      "id": "statusCategory",
+      "name": "Status category",
+      "clauseNames": [
+        "statusCategory"
+      ]
+    },
+    {
+      "id": "parent",
+      "name": "Parent",
+      "clauseNames": [
+        "parent"
+      ]
+    },
+    {
+      "id": "resolution",
+      "name": "Resolution",
+      "clauseNames": [
+        "resolution"
+      ]
+    },
+    {
+      "id": "lastViewed",
+      "name": "Last Viewed",
+      "clauseNames": [
+        "lastViewed"
+      ]
+    },
+    {
+      "id": "priority",
+      "name": "Priority",
+      "clauseNames": [
+        "priority"
+      ]
+    },
+    {
+      "id": "labels",
+      "name": "Labels",
+      "clauseNames": [
+        "labels"
+      ]
+    },
+    {
+      "id": "timeestimate",
+      "name": "Remaining Estimate",
+      "clauseNames": [
+        "remainingEstimate",
+        "timeestimate"
+      ]
+    },
+    {
+      "id": "aggregatetimeoriginalestimate",
+      "name": "Σ Original Estimate",
+      "clauseNames": []
+    },
+    {
+      "id": "versions",
+      "name": "Affects versions",
+      "clauseNames": [
+        "affectedVersion"
+      ]
+    },
+    {
+      "id": "issuelinks",
+      "name": "Linked Issues",
+      "clauseNames": [
+        "issueLink",
+        "workItemLink"
+      ]
+    },
+    {
+      "id": "assignee",
+      "name": "Assignee",
+      "clauseNames": [
+        "assignee"
+      ]
+    },
+    {
+      "id": "status",
+      "name": "Status",
+      "clauseNames": [
+        "status"
+      ]
+    },
+    {
+      "id": "components",
+      "name": "Components",
+      "clauseNames": [
+        "component"
+      ]
+    },
+    {
+      "id": "issuekey",
+      "name": "Key",
+      "clauseNames": [
+        "id",
+        "issue",
+        "issuekey",
+        "key",
+        "workItem",
+        "workItemKey"
+      ]
+    },
+    {
+      "id": "aggregatetimeestimate",
+      "name": "Σ Remaining Estimate",
+      "clauseNames": []
+    },
+    {
+      "id": "creator",
+      "name": "Creator",
+      "clauseNames": [
+        "creator"
+      ]
+    },
+    {
+      "id": "subtasks",
+      "name": "Sub-tasks",
+      "clauseNames": [
+        "subtasks"
+      ]
+    },
+    {
+      "id": "reporter",
+      "name": "Reporter",
+      "clauseNames": [
+        "reporter"
+      ]
+    },
+    {
+      "id": "aggregateprogress",
+      "name": "Σ Progress",
+      "clauseNames": []
+    },
+    {
+      "id": "progress",
+      "name": "Progress",
+      "clauseNames": [
+        "progress"
+      ]
+    },
+    {
+      "id": "votes",
+      "name": "Votes",
+      "clauseNames": [
+        "votes"
+      ]
+    },
+    {
+      "id": "worklog",
+      "name": "Log Work",
+      "clauseNames": []
+    },
+    {
+      "id": "issuetype",
+      "name": "Issue Type",
+      "clauseNames": [
+        "issuetype",
+        "type",
+        "worktype"
+      ]
+    },
+    {
+      "id": "timespent",
+      "name": "Time Spent",
+      "clauseNames": [
+        "timespent"
+      ]
+    },
+    {
+      "id": "project",
+      "name": "Project",
+      "clauseNames": [
+        "project",
+        "spaceJira"
+      ]
+    },
+    {
+      "id": "aggregatetimespent",
+      "name": "Σ Time Spent",
+      "clauseNames": []
+    },
+    {
+      "id": "resolutiondate",
+      "name": "Resolved",
+      "clauseNames": [
+        "resolutiondate",
+        "resolved"
+      ]
+    },
+    {
+      "id": "workratio",
+      "name": "Work Ratio",
+      "clauseNames": [
+        "workratio"
+      ]
+    },
+    {
+      "id": "watches",
+      "name": "Watchers",
+      "clauseNames": [
+        "watchers"
+      ]
+    },
+    {
+      "id": "issuerestriction",
+      "name": "Restrict to",
+      "clauseNames": []
+    },
+    {
+      "id": "thumbnail",
+      "name": "Images",
+      "clauseNames": []
+    },
+    {
+      "id": "created",
+      "name": "Created",
+      "clauseNames": [
+        "created",
+        "createdDate"
+      ]
+    },
+    {
+      "id": "updated",
+      "name": "Updated",
+      "clauseNames": [
+        "updated",
+        "updatedDate"
+      ]
+    },
+    {
+      "id": "timeoriginalestimate",
+      "name": "Original estimate",
+      "clauseNames": [
+        "originalEstimate",
+        "timeoriginalestimate"
+      ]
+    },
+    {
+      "id": "description",
+      "name": "Description",
+      "clauseNames": [
+        "description"
+      ]
+    },
+    {
+      "id": "timetracking",
+      "name": "Time tracking",
+      "clauseNames": []
+    },
+    {
+      "id": "security",
+      "name": "Security Level",
+      "clauseNames": [
+        "level"
+      ]
+    },
+    {
+      "id": "attachment",
+      "name": "Attachment",
+      "clauseNames": [
+        "attachments"
+      ]
+    },
+    {
+      "id": "summary",
+      "name": "Summary",
+      "clauseNames": [
+        "summary"
+      ]
+    },
+    {
+      "id": "softArchived",
+      "name": "Archived",
+      "clauseNames": []
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "clauseNames": [
+        "environment"
+      ]
+    },
+    {
+      "id": "duedate",
+      "name": "Due date",
+      "clauseNames": [
+        "due",
+        "duedate"
+      ]
+    },
+    {
+      "id": "comment",
+      "name": "Comment",
+      "clauseNames": [
+        "comment"
+      ]
+    }
+  ],
+  "contexts": [
+    {
+      "fieldId": "customfield_10027",
+      "id": "10128",
+      "name": "Default Configuration Scheme for [CHART] Date of First Response",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10028",
+      "id": "10129",
+      "name": "Default Configuration Scheme for [CHART] Time in Status",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10009",
+      "id": "10109",
+      "name": "Default Configuration Scheme for Actual end",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10008",
+      "id": "10108",
+      "name": "Default Configuration Scheme for Actual start",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10116",
+      "id": "10239",
+      "name": "Default field context for Affected service",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10026",
+      "id": "10127",
+      "name": "Default Configuration Scheme for AgentSessions",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10025",
+      "id": "10126",
+      "name": "Default Configuration Scheme for Approvals",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10068",
+      "id": "10184",
+      "name": "Default Configuration Scheme for Approver groups",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10003",
+      "id": "10103",
+      "name": "Default Configuration Scheme for Approvers",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10121",
+      "id": "10247",
+      "name": "Default field context for Budget",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10120",
+      "id": "10246",
+      "name": "Default field context for Category",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10120",
+      "id": "10248",
+      "name": "Category Field Config Scheme for Project: Partner Dashboards",
+      "isGlobalContext": false,
+      "isAnyIssueType": true,
+      "projectIds": [
+        "10038"
+      ],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10120",
+      "id": "10254",
+      "name": "Category Field Config Scheme for Project: Facilities Requests",
+      "isGlobalContext": false,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10007",
+      "id": "10107",
+      "name": "Default Configuration Scheme for Change reason",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10006",
+      "id": "10106",
+      "name": "Default Configuration Scheme for Change risk",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10005",
+      "id": "10105",
+      "name": "Default Configuration Scheme for Change type",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10072",
+      "id": "10195",
+      "name": "Default Configuration Scheme for ct-seed-lab-a-created-to-resolution",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10075",
+      "id": "10198",
+      "name": "Default Configuration Scheme for ct-seed-lab-b-in-progress-to-resolved",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10076",
+      "id": "10199",
+      "name": "Default Configuration Scheme for ct-seed-lab-c-assigned-to-public-reply",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10077",
+      "id": "10200",
+      "name": "Default Configuration Scheme for ct-seed-lab-d-customer-to-public-reply",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10078",
+      "id": "10201",
+      "name": "Default Configuration Scheme for ct-seed-lab-e-due-date-window",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10073",
+      "id": "10196",
+      "name": "Default Configuration Scheme for ct-seed-lab-f-created-to-closed",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10074",
+      "id": "10197",
+      "name": "Default Configuration Scheme for ct-seed-lab-g-business-hours",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10079",
+      "id": "10202",
+      "name": "Default Configuration Scheme for ct-seed-sla-it-time-to-first-response",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10080",
+      "id": "10203",
+      "name": "Default Configuration Scheme for ct-seed-sla-it-time-to-resolution",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10115",
+      "id": "10238",
+      "name": "Default field context for Customer impact",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10040",
+      "id": "10141",
+      "name": "Default Configuration Scheme for Design",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10000",
+      "id": "10100",
+      "name": "Default Configuration Scheme for development",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10117",
+      "id": "10240",
+      "name": "Default field context for Effort points",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10013",
+      "id": "10113",
+      "name": "Default Configuration Scheme for Epic Color",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10014",
+      "id": "10114",
+      "name": "Default Configuration Scheme for Epic Link",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10011",
+      "id": "10111",
+      "name": "Default Configuration Scheme for Epic Name",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10012",
+      "id": "10112",
+      "name": "Default Configuration Scheme for Epic Status",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10021",
+      "id": "10121",
+      "name": "Default Configuration Scheme for Flagged",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10039",
+      "id": "10140",
+      "name": "Default Configuration Scheme for Focus Areas",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10029",
+      "id": "10130",
+      "name": "Default Configuration Scheme for Goals",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10004",
+      "id": "10104",
+      "name": "Default Configuration Scheme for Impact",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10044",
+      "id": "10145",
+      "name": "Default Configuration Scheme for Incident manager",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10017",
+      "id": "10117",
+      "name": "Default Configuration Scheme for Issue color",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10033",
+      "id": "10132",
+      "name": "Default Configuration Scheme for Locked forms",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10032",
+      "id": "10134",
+      "name": "Default Configuration Scheme for Open forms",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10002",
+      "id": "10102",
+      "name": "Default Configuration Scheme for Organizations",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10018",
+      "id": "10118",
+      "name": "Default Configuration Scheme for Parent Link",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10042",
+      "id": "10143",
+      "name": "Default Configuration Scheme for Project",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10045",
+      "id": "10146",
+      "name": "Default Configuration Scheme for Project overview key",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10046",
+      "id": "10147",
+      "name": "Default Configuration Scheme for Project overview status",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10019",
+      "id": "10119",
+      "name": "Default Configuration Scheme for Rank",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10069",
+      "id": "10185",
+      "name": "Default Configuration Scheme for Request language",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10036",
+      "id": "10137",
+      "name": "Default Configuration Scheme for Request participants",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10010",
+      "id": "10110",
+      "name": "Default Configuration Scheme for Request Type",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10081",
+      "id": "10204",
+      "name": "Default Configuration Scheme for Responders",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10119",
+      "id": "10242",
+      "name": "Default field context for Root cause",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10037",
+      "id": "10138",
+      "name": "Default Configuration Scheme for Satisfaction",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10038",
+      "id": "10139",
+      "name": "Default Configuration Scheme for Satisfaction date",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10024",
+      "id": "10125",
+      "name": "Default Configuration Scheme for Sentiment",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10114",
+      "id": "10237",
+      "name": "Default field context for Severity",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10020",
+      "id": "10120",
+      "name": "Default Configuration Scheme for Sprint",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10015",
+      "id": "10115",
+      "name": "Default Configuration Scheme for Start date",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10043",
+      "id": "10144",
+      "name": "Default Configuration Scheme for Status pages",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10016",
+      "id": "10116",
+      "name": "Default Configuration Scheme for Story point estimate",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10067",
+      "id": "10173",
+      "name": "Default Configuration Scheme for Story Points",
+      "isGlobalContext": false,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10067",
+      "id": "10174",
+      "name": "Default Configuration Scheme for Story Points",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10034",
+      "id": "10136",
+      "name": "Default Configuration Scheme for Submitted forms",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10023",
+      "id": "10123",
+      "name": "Default Configuration Scheme for Target end",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10118",
+      "id": "10241",
+      "name": "Default field context for Target release date",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10022",
+      "id": "10122",
+      "name": "Default Configuration Scheme for Target start",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10001",
+      "id": "10101",
+      "name": "Default Configuration Scheme for Team",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10071",
+      "id": "10187",
+      "name": "Default Configuration Scheme for Time to first response",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10070",
+      "id": "10186",
+      "name": "Default Configuration Scheme for Time to resolution",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10031",
+      "id": "10133",
+      "name": "Default Configuration Scheme for Total forms",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10041",
+      "id": "10142",
+      "name": "Default Configuration Scheme for Vulnerability",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10035",
+      "id": "10135",
+      "name": "Default Configuration Scheme for Work category",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    },
+    {
+      "fieldId": "customfield_10030",
+      "id": "10131",
+      "name": "Default Configuration Scheme for Work item created forms",
+      "isGlobalContext": true,
+      "isAnyIssueType": true,
+      "projectIds": [],
+      "issueTypeIds": []
+    }
+  ],
+  "screens": [
+    {
+      "id": "1",
+      "name": "Default Screen",
+      "description": "Allows to update all system fields."
+    },
+    {
+      "id": "2",
+      "name": "Workflow Screen",
+      "description": "This screen is used in the workflow and enables you to assign issues"
+    },
+    {
+      "id": "3",
+      "name": "Resolve Issue Screen",
+      "description": "Allows to set resolution, change fix versions and assign an issue."
+    },
+    {
+      "id": "10000",
+      "name": "ct-seed-screen-it-desk",
+      "description": "Made-up screen. [ct-seed-key:scr.it]"
+    },
+    {
+      "id": "10001",
+      "name": "ct-seed-screen-lab",
+      "description": "Made-up screen. [ct-seed-key:scr.lab]"
+    },
+    {
+      "id": "10002",
+      "name": "ct-seed-screen-software",
+      "description": "Made-up screen. [ct-seed-key:scr.sw]"
+    },
+    {
+      "id": "10003",
+      "name": "ct-seed-screen-resolution",
+      "description": "Transition screen holding resolution. [ct-seed-key:scr.resolution]"
+    },
+    {
+      "id": "10004",
+      "name": "ct-seed-screen-m4",
+      "description": "Made-up screen of the M4 projects. [ct-seed-key:scr.m4]"
+    },
+    {
+      "id": "10005",
+      "name": "CTSSW: Scrum Default Issue Screen",
+      "description": ""
+    },
+    {
+      "id": "10006",
+      "name": "CTSSW: Scrum Bug Screen",
+      "description": ""
+    },
+    {
+      "id": "10007",
+      "name": "CTSSW: Scrum Epic Screen",
+      "description": ""
+    },
+    {
+      "id": "10008",
+      "name": "M4C: Scrum Default Issue Screen",
+      "description": ""
+    },
+    {
+      "id": "10009",
+      "name": "M4C: Scrum Bug Screen",
+      "description": ""
+    },
+    {
+      "id": "10010",
+      "name": "M4C: Scrum Epic Screen",
+      "description": ""
+    },
+    {
+      "id": "10011",
+      "name": "M4S: Scrum Default Issue Screen",
+      "description": ""
+    },
+    {
+      "id": "10012",
+      "name": "M4S: Scrum Bug Screen",
+      "description": ""
+    },
+    {
+      "id": "10013",
+      "name": "M4S: Scrum Epic Screen",
+      "description": ""
+    },
+    {
+      "id": "10014",
+      "name": "Field Screen for: CTSIT",
+      "description": ""
+    },
+    {
+      "id": "10015",
+      "name": "CTSIT - Task and Subtask",
+      "description": ""
+    },
+    {
+      "id": "10016",
+      "name": "Jira Service Desk Resolve Issue Screen - CTSIT - 1",
+      "description": "Allows to set resolution"
+    },
+    {
+      "id": "10017",
+      "name": "CTSIT - Workflow Screen",
+      "description": "This screen is used in the workflow and enables you to assign issues"
+    },
+    {
+      "id": "10018",
+      "name": "JIRA Service Desk Pending Reason screen - CTSIT",
+      "description": "Screen to specify the pending reason when transitioning to the Pending status"
+    },
+    {
+      "id": "10019",
+      "name": "JIRA Service Desk Resolve Issue Screen - CTSIT - 2",
+      "description": "Allows to set resolution and linked issues"
+    },
+    {
+      "id": "10020",
+      "name": "Field Screen for: CTSLAB",
+      "description": ""
+    },
+    {
+      "id": "10021",
+      "name": "CTSLAB - Task and Subtask",
+      "description": ""
+    },
+    {
+      "id": "10022",
+      "name": "Jira Service Desk Resolve Issue Screen - CTSLAB - 1",
+      "description": "Allows to set resolution"
+    },
+    {
+      "id": "10023",
+      "name": "CTSLAB - Workflow Screen",
+      "description": "This screen is used in the workflow and enables you to assign issues"
+    },
+    {
+      "id": "10024",
+      "name": "JIRA Service Desk Pending Reason screen - CTSLAB",
+      "description": "Screen to specify the pending reason when transitioning to the Pending status"
+    },
+    {
+      "id": "10025",
+      "name": "JIRA Service Desk Resolve Issue Screen - CTSLAB - 2",
+      "description": "Allows to set resolution and linked issues"
+    },
+    {
+      "id": "10047",
+      "name": "APPS: Kanban Default Issue Screen",
+      "description": ""
+    },
+    {
+      "id": "10048",
+      "name": "APPS: Kanban Bug Screen",
+      "description": ""
+    },
+    {
+      "id": "10049",
+      "name": "APPS: Kanban Epic Screen",
+      "description": ""
+    },
+    {
+      "id": "10050",
+      "name": "PAPI: Scrum Default Issue Screen",
+      "description": ""
+    },
+    {
+      "id": "10051",
+      "name": "PAPI: Scrum Bug Screen",
+      "description": ""
+    },
+    {
+      "id": "10052",
+      "name": "PAPI: Scrum Epic Screen",
+      "description": ""
+    },
+    {
+      "id": "10053",
+      "name": "PDASH: Project Management Default Issue Screen",
+      "description": ""
+    },
+    {
+      "id": "10054",
+      "name": "ITS: Jira Service Management Screen",
+      "description": "This Jira Service Management Screen was generated automatically"
+    },
+    {
+      "id": "10055",
+      "name": "ITS: Jira Service Management: General Request Issue Screen",
+      "description": "This Jira Service Management Screen was generated automatically"
+    },
+    {
+      "id": "10056",
+      "name": "ITS: Jira Service Management: General Questions Issue Screen",
+      "description": "This Jira Service Management Screen was generated automatically"
+    },
+    {
+      "id": "10057",
+      "name": "JIRA Service Desk Pending Reason screen",
+      "description": "Screen to specify the pending reason when transitioning to the Pending status"
+    },
+    {
+      "id": "10058",
+      "name": "JIRA Service Desk Resolve Issue Screen",
+      "description": "Allows to set resolution and linked issues"
+    },
+    {
+      "id": "10059",
+      "name": "Jira Service Desk Resolve Issue Screen",
+      "description": "Allows to set resolution"
+    },
+    {
+      "id": "10060",
+      "name": "Jira Service Desk Resolve Issue Screen (1)",
+      "description": "Allows to set resolution"
+    },
+    {
+      "id": "10061",
+      "name": "Workflow Screen (1)",
+      "description": "This screen is used in the workflow and enables you to assign issues"
+    },
+    {
+      "id": "10062",
+      "name": "Quillbrook incident screen",
+      "description": "Create, edit and view screen for incidents and bugs in Apps and the IT desk."
+    }
+  ],
+  "screenFieldUses": [
+    {
+      "fieldId": "customfield_10116",
+      "screenId": "10062"
+    },
+    {
+      "fieldId": "customfield_10068",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10068",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10068",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10068",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10068",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10003",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10003",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10003",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10003",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10003",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10121",
+      "screenId": "10053"
+    },
+    {
+      "fieldId": "customfield_10120",
+      "screenId": "10053"
+    },
+    {
+      "fieldId": "customfield_10115",
+      "screenId": "10062"
+    },
+    {
+      "fieldId": "customfield_10002",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10002",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10002",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10002",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10002",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10069",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10069",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10069",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10069",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10069",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10036",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10036",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10036",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10036",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10036",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10000"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10001"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10015"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10021"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10010",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10037",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10037",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10037",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10037",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10037",
+      "screenId": "10056"
+    },
+    {
+      "fieldId": "customfield_10114",
+      "screenId": "10062"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10005"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10006"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10007"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10008"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10009"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10010"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10011"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10012"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10013"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10050"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10051"
+    },
+    {
+      "fieldId": "customfield_10020",
+      "screenId": "10052"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10005"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10006"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10007"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10008"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10009"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10010"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10011"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10012"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10013"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10047"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10048"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10049"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10050"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10051"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10052"
+    },
+    {
+      "fieldId": "customfield_10015",
+      "screenId": "10053"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10005"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10006"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10007"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10008"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10009"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10010"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10011"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10012"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10013"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10014"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10015"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10020"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10021"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10047"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10048"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10049"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10050"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10051"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10052"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10053"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10054"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10055"
+    },
+    {
+      "fieldId": "customfield_10001",
+      "screenId": "10056"
+    }
+  ],
+  "screenSchemes": [
+    {
+      "id": "1",
+      "name": "Default Screen Scheme",
+      "screens": {
+        "default": "1",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "1"
+      ]
+    },
+    {
+      "id": "10000",
+      "name": "ct-seed-screen-scheme-it",
+      "screens": {
+        "default": "10000",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10000"
+      ]
+    },
+    {
+      "id": "10001",
+      "name": "ct-seed-screen-scheme-lab",
+      "screens": {
+        "default": "10001",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10001"
+      ]
+    },
+    {
+      "id": "10002",
+      "name": "ct-seed-screen-scheme-sw",
+      "screens": {
+        "default": "10002",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10002"
+      ]
+    },
+    {
+      "id": "10003",
+      "name": "ct-seed-screen-scheme-m4",
+      "screens": {
+        "default": "10004",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10003"
+      ]
+    },
+    {
+      "id": "10004",
+      "name": "CTSSW: Scrum Default Screen Scheme",
+      "screens": {
+        "default": "10005",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10004"
+      ]
+    },
+    {
+      "id": "10005",
+      "name": "CTSSW: Scrum Bug Screen Scheme",
+      "screens": {
+        "default": "10006",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10004"
+      ]
+    },
+    {
+      "id": "10006",
+      "name": "CTSSW: Scrum Epic Screen Scheme",
+      "screens": {
+        "default": "10007",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10004"
+      ]
+    },
+    {
+      "id": "10007",
+      "name": "M4C: Scrum Default Screen Scheme",
+      "screens": {
+        "default": "10008",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10005"
+      ]
+    },
+    {
+      "id": "10008",
+      "name": "M4C: Scrum Bug Screen Scheme",
+      "screens": {
+        "default": "10009",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10005"
+      ]
+    },
+    {
+      "id": "10009",
+      "name": "M4C: Scrum Epic Screen Scheme",
+      "screens": {
+        "default": "10010",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10005"
+      ]
+    },
+    {
+      "id": "10010",
+      "name": "M4S: Scrum Default Screen Scheme",
+      "screens": {
+        "default": "10011",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10006"
+      ]
+    },
+    {
+      "id": "10011",
+      "name": "M4S: Scrum Bug Screen Scheme",
+      "screens": {
+        "default": "10012",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10006"
+      ]
+    },
+    {
+      "id": "10012",
+      "name": "M4S: Scrum Epic Screen Scheme",
+      "screens": {
+        "default": "10013",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10006"
+      ]
+    },
+    {
+      "id": "10013",
+      "name": "CTSIT: Jira Service Management Screen Scheme",
+      "screens": {
+        "default": "10014",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10007"
+      ]
+    },
+    {
+      "id": "10014",
+      "name": "CTSIT: Jira Service Management Task and Subtask Screen Scheme",
+      "screens": {
+        "default": "10015",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10007"
+      ]
+    },
+    {
+      "id": "10015",
+      "name": "CTSLAB: Jira Service Management Screen Scheme",
+      "screens": {
+        "default": "10020",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10008"
+      ]
+    },
+    {
+      "id": "10016",
+      "name": "CTSLAB: Jira Service Management Task and Subtask Screen Scheme",
+      "screens": {
+        "default": "10021",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10008"
+      ]
+    },
+    {
+      "id": "10046",
+      "name": "APPS: Kanban Default Screen Scheme",
+      "screens": {
+        "default": "10047",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10040"
+      ]
+    },
+    {
+      "id": "10047",
+      "name": "APPS: Kanban Bug Screen Scheme",
+      "screens": {
+        "default": "10048",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10040"
+      ]
+    },
+    {
+      "id": "10048",
+      "name": "APPS: Kanban Epic Screen Scheme",
+      "screens": {
+        "default": "10049",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10040"
+      ]
+    },
+    {
+      "id": "10049",
+      "name": "PAPI: Scrum Default Screen Scheme",
+      "screens": {
+        "default": "10050",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10041"
+      ]
+    },
+    {
+      "id": "10050",
+      "name": "PAPI: Scrum Bug Screen Scheme",
+      "screens": {
+        "default": "10051",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10041"
+      ]
+    },
+    {
+      "id": "10051",
+      "name": "PAPI: Scrum Epic Screen Scheme",
+      "screens": {
+        "default": "10052",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10041"
+      ]
+    },
+    {
+      "id": "10052",
+      "name": "PDASH: Project Management Default Screen Scheme",
+      "screens": {
+        "default": "10053",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10042"
+      ]
+    },
+    {
+      "id": "10053",
+      "name": "ITS: Jira Service Management Screen Scheme",
+      "screens": {
+        "default": "10054",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10043"
+      ]
+    },
+    {
+      "id": "10054",
+      "name": "ITS: Jira Service Management: General Request Screen Scheme",
+      "screens": {
+        "default": "10055",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10043"
+      ]
+    },
+    {
+      "id": "10055",
+      "name": "ITS: Jira Service Management: General Questions Screen Scheme",
+      "screens": {
+        "default": "10056",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10043"
+      ]
+    },
+    {
+      "id": "10056",
+      "name": "Quillbrook incident screen scheme",
+      "screens": {
+        "default": "10062",
+        "create": null,
+        "edit": null,
+        "view": null
+      },
+      "issueTypeScreenSchemeIds": [
+        "10044"
+      ]
+    }
+  ],
+  "issueTypeScreenSchemes": [
+    {
+      "id": "10041",
+      "name": "PAPI: Scrum Issue Type Screen Scheme",
+      "projectIds": [
+        "10037"
+      ]
+    },
+    {
+      "id": "10042",
+      "name": "PDASH: Project Management Issue Type Screen Scheme",
+      "projectIds": [
+        "10038"
+      ]
+    },
+    {
+      "id": "10044",
+      "name": "Quillbrook incident issue type screen scheme",
+      "projectIds": [
+        "10036",
+        "10039"
+      ]
+    },
+    {
+      "id": "1",
+      "name": "Default Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10000",
+      "name": "ct-seed-work-type-screen-scheme-it",
+      "projectIds": []
+    },
+    {
+      "id": "10001",
+      "name": "ct-seed-work-type-screen-scheme-lab",
+      "projectIds": []
+    },
+    {
+      "id": "10002",
+      "name": "ct-seed-work-type-screen-scheme-sw",
+      "projectIds": []
+    },
+    {
+      "id": "10003",
+      "name": "ct-seed-work-type-screen-scheme-m4",
+      "projectIds": []
+    },
+    {
+      "id": "10004",
+      "name": "CTSSW: Scrum Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10005",
+      "name": "M4C: Scrum Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10006",
+      "name": "M4S: Scrum Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10007",
+      "name": "CTSIT: Jira Service Management Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10008",
+      "name": "CTSLAB: Jira Service Management Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10040",
+      "name": "APPS: Kanban Issue Type Screen Scheme",
+      "projectIds": []
+    },
+    {
+      "id": "10043",
+      "name": "ITS: Jira Service Management Issue Type Screen Scheme",
+      "projectIds": []
+    }
+  ],
+  "fieldSchemes": [
+    {
+      "id": "1",
+      "name": "Default Field Scheme",
+      "description": null,
+      "isDefault": true,
+      "projectIds": [
+        "10038",
+        "10037"
+      ],
+      "fieldIds": [
+        "customfield_10000",
+        "customfield_10001",
+        "customfield_10002",
+        "customfield_10003",
+        "customfield_10004",
+        "customfield_10005",
+        "customfield_10006",
+        "customfield_10007",
+        "customfield_10008",
+        "customfield_10009",
+        "customfield_10010",
+        "customfield_10011",
+        "customfield_10012",
+        "customfield_10013",
+        "customfield_10014",
+        "customfield_10015",
+        "customfield_10016",
+        "customfield_10017",
+        "customfield_10018",
+        "customfield_10019",
+        "customfield_10020",
+        "customfield_10021",
+        "customfield_10022",
+        "customfield_10023",
+        "customfield_10024",
+        "customfield_10025",
+        "customfield_10026",
+        "customfield_10027",
+        "customfield_10028",
+        "customfield_10029",
+        "customfield_10030",
+        "customfield_10031",
+        "customfield_10032",
+        "customfield_10033",
+        "customfield_10034",
+        "customfield_10035",
+        "customfield_10036",
+        "customfield_10037",
+        "customfield_10038",
+        "customfield_10039",
+        "customfield_10042",
+        "customfield_10043",
+        "customfield_10044",
+        "customfield_10045",
+        "customfield_10046",
+        "customfield_10067",
+        "customfield_10068",
+        "customfield_10069",
+        "customfield_10070",
+        "customfield_10071",
+        "customfield_10072",
+        "customfield_10073",
+        "customfield_10074",
+        "customfield_10075",
+        "customfield_10076",
+        "customfield_10077",
+        "customfield_10078",
+        "customfield_10079",
+        "customfield_10080",
+        "customfield_10081",
+        "customfield_10118",
+        "customfield_10120",
+        "customfield_10121"
+      ],
+      "reportedFieldsCount": 83
+    },
+    {
+      "id": "2",
+      "name": "Jira Service Management Field Configuration Scheme for Space CTSIT",
+      "description": "This Jira Service Management Field Configuration Scheme was generated for Space CTSIT",
+      "isDefault": false,
+      "projectIds": [],
+      "fieldIds": [
+        "customfield_10001",
+        "customfield_10002",
+        "customfield_10003",
+        "customfield_10010",
+        "customfield_10011",
+        "customfield_10012",
+        "customfield_10013",
+        "customfield_10014",
+        "customfield_10031",
+        "customfield_10032",
+        "customfield_10033",
+        "customfield_10034",
+        "customfield_10035",
+        "customfield_10036",
+        "customfield_10037",
+        "customfield_10068",
+        "customfield_10069",
+        "customfield_10070",
+        "customfield_10071",
+        "customfield_10072",
+        "customfield_10073",
+        "customfield_10074",
+        "customfield_10075",
+        "customfield_10076",
+        "customfield_10077",
+        "customfield_10078",
+        "customfield_10079",
+        "customfield_10080",
+        "customfield_10081",
+        "customfield_10120",
+        "customfield_10121"
+      ],
+      "reportedFieldsCount": 51
+    },
+    {
+      "id": "3",
+      "name": "Jira Service Management Field Configuration Scheme for Space CTSLAB",
+      "description": "This Jira Service Management Field Configuration Scheme was generated for Space CTSLAB",
+      "isDefault": false,
+      "projectIds": [],
+      "fieldIds": [
+        "customfield_10001",
+        "customfield_10002",
+        "customfield_10003",
+        "customfield_10010",
+        "customfield_10011",
+        "customfield_10012",
+        "customfield_10013",
+        "customfield_10014",
+        "customfield_10031",
+        "customfield_10032",
+        "customfield_10033",
+        "customfield_10034",
+        "customfield_10035",
+        "customfield_10036",
+        "customfield_10037",
+        "customfield_10068",
+        "customfield_10069",
+        "customfield_10070",
+        "customfield_10072",
+        "customfield_10073",
+        "customfield_10074",
+        "customfield_10075",
+        "customfield_10076",
+        "customfield_10077",
+        "customfield_10078",
+        "customfield_10079",
+        "customfield_10080",
+        "customfield_10081",
+        "customfield_10120",
+        "customfield_10121"
+      ],
+      "reportedFieldsCount": 50
+    },
+    {
+      "id": "35",
+      "name": "Jira Service Management Field Configuration Scheme for Space ITS",
+      "description": "This Jira Service Management Field Configuration Scheme was generated for Space ITS",
+      "isDefault": false,
+      "projectIds": [
+        "10039"
+      ],
+      "fieldIds": [
+        "customfield_10001",
+        "customfield_10002",
+        "customfield_10003",
+        "customfield_10010",
+        "customfield_10011",
+        "customfield_10012",
+        "customfield_10013",
+        "customfield_10014",
+        "customfield_10031",
+        "customfield_10032",
+        "customfield_10033",
+        "customfield_10034",
+        "customfield_10035",
+        "customfield_10036",
+        "customfield_10037",
+        "customfield_10068",
+        "customfield_10069",
+        "customfield_10070",
+        "customfield_10114",
+        "customfield_10115",
+        "customfield_10116",
+        "customfield_10117",
+        "customfield_10118",
+        "customfield_10119"
+      ],
+      "reportedFieldsCount": 43
+    },
+    {
+      "id": "36",
+      "name": "Quillbrook Apps field scheme",
+      "description": "Apps project fields; Severity is required here",
+      "isDefault": false,
+      "projectIds": [
+        "10036"
+      ],
+      "fieldIds": [
+        "customfield_10000",
+        "customfield_10001",
+        "customfield_10002",
+        "customfield_10003",
+        "customfield_10004",
+        "customfield_10005",
+        "customfield_10006",
+        "customfield_10007",
+        "customfield_10008",
+        "customfield_10009",
+        "customfield_10010",
+        "customfield_10011",
+        "customfield_10012",
+        "customfield_10013",
+        "customfield_10014",
+        "customfield_10015",
+        "customfield_10016",
+        "customfield_10017",
+        "customfield_10018",
+        "customfield_10019",
+        "customfield_10020",
+        "customfield_10021",
+        "customfield_10022",
+        "customfield_10023",
+        "customfield_10024",
+        "customfield_10025",
+        "customfield_10026",
+        "customfield_10027",
+        "customfield_10028",
+        "customfield_10029",
+        "customfield_10030",
+        "customfield_10031",
+        "customfield_10032",
+        "customfield_10033",
+        "customfield_10034",
+        "customfield_10035",
+        "customfield_10036",
+        "customfield_10037",
+        "customfield_10038",
+        "customfield_10039",
+        "customfield_10042",
+        "customfield_10043",
+        "customfield_10044",
+        "customfield_10045",
+        "customfield_10046",
+        "customfield_10067",
+        "customfield_10068",
+        "customfield_10069",
+        "customfield_10070",
+        "customfield_10071",
+        "customfield_10072",
+        "customfield_10073",
+        "customfield_10074",
+        "customfield_10075",
+        "customfield_10076",
+        "customfield_10077",
+        "customfield_10078",
+        "customfield_10079",
+        "customfield_10080",
+        "customfield_10081",
+        "customfield_10114",
+        "customfield_10115",
+        "customfield_10116",
+        "customfield_10117",
+        "customfield_10118",
+        "customfield_10119",
+        "customfield_10120",
+        "customfield_10121"
+      ],
+      "reportedFieldsCount": 88
+    }
+  ],
+  "fieldSchemeItems": [
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10000",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10001",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10002",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10010",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10011",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10012",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10013",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10014",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10015",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10016",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10017",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10018",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10019",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10020",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10021",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10022",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10023",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10024",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10025",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10026",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10029",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10030",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10031",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10032",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10033",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10034",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10035",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10036",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10037",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10038",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10039",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10042",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10043",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10044",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10045",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10046",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10067",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000",
+        "10014"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        },
+        {
+          "workTypeId": "10014",
+          "isRequired": false
+        }
+      ],
+      "canRemove": true,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10069",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10070",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10071",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10072",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10073",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10074",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10075",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10076",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10077",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10078",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10079",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10080",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10081",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10120",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "1",
+      "fieldId": "customfield_10121",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10001",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10002",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10010",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10011",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10012",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10013",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10014",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10031",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10032",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10033",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10034",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10035",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10036",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10037",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10069",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10070",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10071",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10072",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10073",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10074",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10075",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10076",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10077",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10078",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10079",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10080",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10081",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10120",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "2",
+      "fieldId": "customfield_10121",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10001",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10002",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10010",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10011",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10012",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10013",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10014",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10031",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10032",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10033",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10034",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10035",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10036",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10037",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10069",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10070",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10072",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10073",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10074",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10075",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10076",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10077",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10078",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10079",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10080",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10081",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10120",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "3",
+      "fieldId": "customfield_10121",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10001",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10002",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10010",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10011",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10012",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10013",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10014",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10031",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10032",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10033",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10034",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10035",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10036",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10037",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10069",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "35",
+      "fieldId": "customfield_10070",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10000",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10001",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10002",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10010",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10011",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10012",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10013",
+      "isRequired": null,
+      "workTypeIds": [
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10014",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10015",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10016",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10017",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10018",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10019",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10020",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10021",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10022",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10023",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10024",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10025",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10026",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10029",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10030",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10031",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10032",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10033",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10034",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10035",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10036",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10037",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10038",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10039",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10042",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10043",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10044",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10045",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10046",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10067",
+      "isRequired": null,
+      "workTypeIds": [
+        "10014",
+        "10000"
+      ],
+      "workTypeRequired": [
+        {
+          "workTypeId": "10014",
+          "isRequired": false
+        },
+        {
+          "workTypeId": "10000",
+          "isRequired": false
+        }
+      ],
+      "canRemove": true,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10069",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10070",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10071",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10072",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10073",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10074",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10075",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10076",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10077",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10078",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10079",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10080",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10081",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10114",
+      "isRequired": true,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": true,
+      "canChangeRequired": true
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10120",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    },
+    {
+      "schemeId": "36",
+      "fieldId": "customfield_10121",
+      "isRequired": false,
+      "workTypeIds": [],
+      "workTypeRequired": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    }
+  ],
+  "workTypes": [
+    {
+      "id": "10013",
+      "name": "Sub-task",
+      "subtask": true
+    },
+    {
+      "id": "10002",
+      "name": "ct-seed-incident",
+      "subtask": false
+    },
+    {
+      "id": "10003",
+      "name": "ct-seed-access-request",
+      "subtask": false
+    },
+    {
+      "id": "10004",
+      "name": "ct-seed-lab-request",
+      "subtask": false
+    },
+    {
+      "id": "10005",
+      "name": "ct-seed-lab-incident",
+      "subtask": false
+    },
+    {
+      "id": "10006",
+      "name": "ct-seed-story",
+      "subtask": false
+    },
+    {
+      "id": "10007",
+      "name": "ct-seed-task",
+      "subtask": false
+    },
+    {
+      "id": "10008",
+      "name": "ct-seed-bug",
+      "subtask": false
+    },
+    {
+      "id": "10049",
+      "name": "Submit a request or incident",
+      "subtask": false
+    },
+    {
+      "id": "10010",
+      "name": "ct-seed-m4-task",
+      "subtask": false
+    },
+    {
+      "id": "10011",
+      "name": "ct-seed-m4-bug",
+      "subtask": false
+    },
+    {
+      "id": "10012",
+      "name": "Task",
+      "subtask": false
+    },
+    {
+      "id": "10014",
+      "name": "Story",
+      "subtask": false
+    },
+    {
+      "id": "10015",
+      "name": "Bug",
+      "subtask": false
+    },
+    {
+      "id": "10016",
+      "name": "General request",
+      "subtask": false
+    },
+    {
+      "id": "10050",
+      "name": "Ask a question",
+      "subtask": false
+    },
+    {
+      "id": "10051",
+      "name": "Emailed request",
+      "subtask": false
+    },
+    {
+      "id": "10001",
+      "name": "ct-seed-service-request",
+      "subtask": false
+    },
+    {
+      "id": "10000",
+      "name": "Epic",
+      "subtask": false
+    }
+  ],
+  "projectWorkTypes": [
+    {
+      "projectId": "10036",
+      "workTypeIds": [
+        "10012",
+        "10013",
+        "10014",
+        "10015",
+        "10000"
+      ]
+    },
+    {
+      "projectId": "10039",
+      "workTypeIds": [
+        "10049",
+        "10050",
+        "10051",
+        "10012",
+        "10013"
+      ]
+    },
+    {
+      "projectId": "10037",
+      "workTypeIds": [
+        "10012",
+        "10013",
+        "10014",
+        "10015",
+        "10000"
+      ]
+    },
+    {
+      "projectId": "10038",
+      "workTypeIds": [
+        "10012",
+        "10013"
+      ]
+    }
+  ],
+  "fieldConfigs": [],
+  "fieldConfigItems": [],
+  "fieldConfigSchemes": [],
+  "workflows": [
+    {
+      "id": "Builds Workflow",
+      "name": "Builds Workflow",
+      "isDefault": false,
+      "schemeIds": [],
+      "projectIds": [],
+      "transitionCount": 10
+    },
+    {
+      "id": "1cfdf185-e271-415b-a21c-886e4cd2e6ab",
+      "name": "classic default workflow",
+      "isDefault": false,
+      "schemeIds": [
+        "10000"
+      ],
+      "projectIds": [],
+      "transitionCount": 7
+    },
+    {
+      "id": "dc7a0e7a-a25e-400a-a4f2-c5c45a8c7495",
+      "name": "ct-seed-wf-bug",
+      "isDefault": false,
+      "schemeIds": [
+        "10006"
+      ],
+      "projectIds": [
+        "10000"
+      ],
+      "transitionCount": 6
+    },
+    {
+      "id": "d286153f-0a80-4ecf-8084-6172a70e4416",
+      "name": "ct-seed-wf-it-desk",
+      "isDefault": false,
+      "schemeIds": [
+        "10004"
+      ],
+      "projectIds": [
+        "10003"
+      ],
+      "transitionCount": 8
+    },
+    {
+      "id": "4324be2e-65c1-45b3-89d1-49e483759ef2",
+      "name": "ct-seed-wf-lab",
+      "isDefault": false,
+      "schemeIds": [
+        "10005"
+      ],
+      "projectIds": [
+        "10004"
+      ],
+      "transitionCount": 8
+    },
+    {
+      "id": "5961cf88-b936-49c9-bcc4-522621604952",
+      "name": "ct-seed-wf-m4",
+      "isDefault": false,
+      "schemeIds": [
+        "10007"
+      ],
+      "projectIds": [
+        "10001",
+        "10002"
+      ],
+      "transitionCount": 4
+    },
+    {
+      "id": "fb5a442c-2d11-4d5b-a415-05a3af83e9d5",
+      "name": "ct-seed-wf-software",
+      "isDefault": false,
+      "schemeIds": [
+        "10006"
+      ],
+      "projectIds": [
+        "10000"
+      ],
+      "transitionCount": 8
+    },
+    {
+      "id": "be981f1e-bfc7-408b-aac5-4cc21d2fa775",
+      "name": "CTSIT: General request workflow for Jira Service Management",
+      "isDefault": false,
+      "schemeIds": [
+        "10008"
+      ],
+      "projectIds": [],
+      "transitionCount": 4
+    },
+    {
+      "id": "ffa0221c-fde1-4781-914a-22e2bd90f23e",
+      "name": "CTSIT: Jira Service Management default workflow",
+      "isDefault": false,
+      "schemeIds": [
+        "10008"
+      ],
+      "projectIds": [],
+      "transitionCount": 6
+    },
+    {
+      "id": "d1fe1687-8f02-45f9-8081-74194302353c",
+      "name": "CTSLAB: General request workflow for Jira Service Management",
+      "isDefault": false,
+      "schemeIds": [
+        "10009"
+      ],
+      "projectIds": [],
+      "transitionCount": 4
+    },
+    {
+      "id": "7f3cec2a-36b5-4bda-b62b-4b8ca0e39f84",
+      "name": "CTSLAB: Jira Service Management default workflow",
+      "isDefault": false,
+      "schemeIds": [
+        "10009"
+      ],
+      "projectIds": [],
+      "transitionCount": 6
+    },
+    {
+      "id": "253a8edd-782e-48b0-a78b-5c561de36088",
+      "name": "ITS: Default ESM workflow for Jira Service Management",
+      "isDefault": false,
+      "schemeIds": [
+        "10040"
+      ],
+      "projectIds": [],
+      "transitionCount": 8
+    },
+    {
+      "id": "fff291c6-b7fc-4c61-b0a7-a16097b871b3",
+      "name": "ITS: Jira Service Management default workflow",
+      "isDefault": false,
+      "schemeIds": [
+        "10040"
+      ],
+      "projectIds": [],
+      "transitionCount": 6
+    },
+    {
+      "id": "f9e39db7-2701-4413-a796-bc47ab5eaf8a",
+      "name": "ITS: Simple ESM workflow for Jira Service Management",
+      "isDefault": false,
+      "schemeIds": [
+        "10040"
+      ],
+      "projectIds": [],
+      "transitionCount": 4
+    },
+    {
+      "id": "jira",
+      "name": "jira",
+      "isDefault": true,
+      "schemeIds": [
+        "10008",
+        "10009",
+        "10040"
+      ],
+      "projectIds": [],
+      "transitionCount": 7
+    },
+    {
+      "id": "78ff8ca8-0670-40f2-b037-85cc3909b77a",
+      "name": "PDASH: Project Management Workflow",
+      "isDefault": false,
+      "schemeIds": [
+        "10039"
+      ],
+      "projectIds": [
+        "10038"
+      ],
+      "transitionCount": 7
+    },
+    {
+      "id": "c99cf0d4-1660-47ef-8f48-4573ce890500",
+      "name": "Quillbrook incident workflow",
+      "isDefault": false,
+      "schemeIds": [
+        "10041"
+      ],
+      "projectIds": [
+        "10036",
+        "10039"
+      ],
+      "transitionCount": 4
+    },
+    {
+      "id": "52002060-c905-4673-9457-2ab988d8b9c7",
+      "name": "Software Simplified Workflow for Project APPS",
+      "isDefault": false,
+      "schemeIds": [
+        "10037"
+      ],
+      "projectIds": [],
+      "transitionCount": 5
+    },
+    {
+      "id": "20ae489f-d4bb-4f25-b8fc-3229ee261e27",
+      "name": "Software Simplified Workflow for Project CTSSW",
+      "isDefault": false,
+      "schemeIds": [
+        "10001"
+      ],
+      "projectIds": [],
+      "transitionCount": 4
+    },
+    {
+      "id": "78c624d7-1594-4c27-ae24-188abbeb69d5",
+      "name": "Software Simplified Workflow for Project M4C",
+      "isDefault": false,
+      "schemeIds": [
+        "10002"
+      ],
+      "projectIds": [],
+      "transitionCount": 4
+    },
+    {
+      "id": "c6077761-0927-4191-8ca9-8cd52ae1d0be",
+      "name": "Software Simplified Workflow for Project M4S",
+      "isDefault": false,
+      "schemeIds": [
+        "10003"
+      ],
+      "projectIds": [],
+      "transitionCount": 4
+    },
+    {
+      "id": "d62bc821-9d00-44d2-bb2c-1fece882eb35",
+      "name": "Software Simplified Workflow for Project PAPI",
+      "isDefault": false,
+      "schemeIds": [
+        "10038"
+      ],
+      "projectIds": [
+        "10037"
+      ],
+      "transitionCount": 4
+    }
+  ],
+  "workflowSchemes": [
+    {
+      "id": "10000",
+      "name": "classic"
+    },
+    {
+      "id": "10006",
+      "name": "ct-seed-workflow-scheme-sw"
+    },
+    {
+      "id": "10004",
+      "name": "ct-seed-workflow-scheme-it"
+    },
+    {
+      "id": "10005",
+      "name": "ct-seed-workflow-scheme-lab"
+    },
+    {
+      "id": "10007",
+      "name": "ct-seed-workflow-scheme-m4"
+    },
+    {
+      "id": "10008",
+      "name": "Jira Service Management IT Support Workflow Scheme generated for Space CTSIT"
+    },
+    {
+      "id": "10009",
+      "name": "Jira Service Management IT Support Workflow Scheme generated for Space CTSLAB"
+    },
+    {
+      "id": "10040",
+      "name": "Jira Service Management IT Support Workflow Scheme generated for Space ITS"
+    },
+    {
+      "id": "10039",
+      "name": "PDASH: Project Management Workflow Scheme"
+    },
+    {
+      "id": "10041",
+      "name": "Quillbrook incident workflow scheme"
+    },
+    {
+      "id": "10037",
+      "name": "APPS: Software Simplified Workflow Scheme"
+    },
+    {
+      "id": "10001",
+      "name": "CTSSW: Software Simplified Workflow Scheme"
+    },
+    {
+      "id": "10002",
+      "name": "M4C: Software Simplified Workflow Scheme"
+    },
+    {
+      "id": "10003",
+      "name": "M4S: Software Simplified Workflow Scheme"
+    },
+    {
+      "id": "10038",
+      "name": "PAPI: Software Simplified Workflow Scheme"
+    }
+  ],
+  "workflowRuleRefs": [
+    {
+      "workflowId": "d286153f-0a80-4ecf-8084-6172a70e4416",
+      "workflowName": "ct-seed-wf-it-desk",
+      "transitionId": "51",
+      "transitionName": "ct-seed-resolve",
+      "toStatusName": "ct-seed-it-resolved",
+      "ruleKind": "validator",
+      "ruleType": "system:validate-field-value",
+      "ruleSubType": "fieldRequired",
+      "fieldId": "customfield_10047",
+      "path": "parameters.fieldsRequired",
+      "hasScreen": true,
+      "transitionScreenId": "10003",
+      "ignoreContext": true
+    },
+    {
+      "workflowId": "d286153f-0a80-4ecf-8084-6172a70e4416",
+      "workflowName": "ct-seed-wf-it-desk",
+      "transitionId": "41",
+      "transitionName": "ct-seed-escalate",
+      "toStatusName": "ct-seed-it-escalated",
+      "ruleKind": "postFunction",
+      "ruleType": "system:update-field",
+      "ruleSubType": null,
+      "fieldId": "customfield_10054",
+      "path": "parameters.field",
+      "hasScreen": false,
+      "transitionScreenId": null,
+      "ignoreContext": null
+    },
+    {
+      "workflowId": "fb5a442c-2d11-4d5b-a415-05a3af83e9d5",
+      "workflowName": "ct-seed-wf-software",
+      "transitionId": "41",
+      "transitionName": "ct-seed-send-to-review",
+      "toStatusName": "ct-seed-sw-in-review",
+      "ruleKind": "validator",
+      "ruleType": "system:validate-field-value",
+      "ruleSubType": "fieldRequired",
+      "fieldId": "customfield_10059",
+      "path": "parameters.fieldsRequired",
+      "hasScreen": false,
+      "transitionScreenId": null,
+      "ignoreContext": true
+    },
+    {
+      "workflowId": "fb5a442c-2d11-4d5b-a415-05a3af83e9d5",
+      "workflowName": "ct-seed-wf-software",
+      "transitionId": "61",
+      "transitionName": "ct-seed-mark-done",
+      "toStatusName": "ct-seed-sw-done",
+      "ruleKind": "postFunction",
+      "ruleType": "system:update-field",
+      "ruleSubType": null,
+      "fieldId": "customfield_10062",
+      "path": "parameters.field",
+      "hasScreen": true,
+      "transitionScreenId": "10003",
+      "ignoreContext": null
+    },
+    {
+      "workflowId": "c99cf0d4-1660-47ef-8f48-4573ce890500",
+      "workflowName": "Quillbrook incident workflow",
+      "transitionId": "21",
+      "transitionName": "Start work",
+      "toStatusName": "In Progress",
+      "ruleKind": "validator",
+      "ruleType": "system:validate-field-value",
+      "ruleSubType": "fieldRequired",
+      "fieldId": "customfield_10114",
+      "path": "parameters.fieldsRequired",
+      "hasScreen": true,
+      "transitionScreenId": "10062",
+      "ignoreContext": true
+    },
+    {
+      "workflowId": "c99cf0d4-1660-47ef-8f48-4573ce890500",
+      "workflowName": "Quillbrook incident workflow",
+      "transitionId": "31",
+      "transitionName": "Resolve",
+      "toStatusName": "Done",
+      "ruleKind": "validator",
+      "ruleType": "system:validate-field-value",
+      "ruleSubType": "fieldRequired",
+      "fieldId": "customfield_10115",
+      "path": "parameters.fieldsRequired",
+      "hasScreen": false,
+      "transitionScreenId": null,
+      "ignoreContext": true
+    },
+    {
+      "workflowId": "c99cf0d4-1660-47ef-8f48-4573ce890500",
+      "workflowName": "Quillbrook incident workflow",
+      "transitionId": "41",
+      "transitionName": "Reopen",
+      "toStatusName": "To Do",
+      "ruleKind": "postFunction",
+      "ruleType": "system:update-field",
+      "ruleSubType": null,
+      "fieldId": "customfield_10114",
+      "path": "parameters.field",
+      "hasScreen": false,
+      "transitionScreenId": null,
+      "ignoreContext": null
+    }
+  ],
+  "filters": [
+    {
+      "id": "10000",
+      "name": "Filter for CTSSW board",
+      "jql": "project = \"CTSSW\" ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10001",
+      "name": "Filter for M4C board",
+      "jql": "project = \"M4C\" ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10002",
+      "name": "Filter for M4S board",
+      "jql": "project = \"M4S\" ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10005",
+      "name": "Filter for CTSIT",
+      "jql": "project = CTSIT ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10006",
+      "name": "Filter for CTSIT (1)",
+      "jql": "project = \"CTSIT\" ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10007",
+      "name": "Filter for CTSLAB",
+      "jql": "project = CTSLAB ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10008",
+      "name": "Filter for CTSLAB (1)",
+      "jql": "project = \"CTSLAB\" ORDER BY Rank ASC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10049",
+      "name": "Filter for APPS board",
+      "jql": "project = \"APPS\" ORDER BY Rank ASC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10036"
+      ],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10050",
+      "name": "Filter for PAPI board",
+      "jql": "project = \"PAPI\" ORDER BY Rank ASC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10037"
+      ],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10051",
+      "name": "Filter for ITS",
+      "jql": "project = ITS ORDER BY Rank ASC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10039"
+      ],
+      "favouritedCount": 0,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10052",
+      "name": "Open S1 incidents",
+      "jql": "project in (APPS, ITS) AND Severity = \"S1 Critical\" AND statusCategory != Done ORDER BY created DESC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10039",
+        "10036"
+      ],
+      "favouritedCount": 1,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10053",
+      "name": "Severity by customer impact",
+      "jql": "cf[10114] is not EMPTY AND \"Customer impact\" in (\"Most customers\", \"All customers\") ORDER BY Severity ASC, created DESC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10036"
+      ],
+      "favouritedCount": 1,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10054",
+      "name": "Apps backlog",
+      "jql": "project = APPS ORDER BY Rank ASC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10036"
+      ],
+      "favouritedCount": 1,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10055",
+      "name": "Tickets that mention severity",
+      "jql": "summary ~ \"severity\" ORDER BY created DESC",
+      "sharing": "private",
+      "sharedProjectIds": [],
+      "favouritedCount": 1,
+      "subscriptionCount": 0
+    },
+    {
+      "id": "10056",
+      "name": "Next release plan",
+      "jql": "\"Target release date\" <= endOfMonth(1) AND statusCategory != Done ORDER BY \"Target release date\" ASC",
+      "sharing": "project",
+      "sharedProjectIds": [
+        "10037"
+      ],
+      "favouritedCount": 1,
+      "subscriptionCount": 0
+    }
+  ],
+  "jqlFieldRefs": [
+    {
+      "sourceKind": "filter",
+      "sourceId": "10000",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10001",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10002",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10005",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10006",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10007",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10008",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10049",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10050",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10051",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10052",
+      "subId": null,
+      "fieldId": "customfield_10114",
+      "form": "NAME",
+      "asWritten": "Severity",
+      "place": "where"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10053",
+      "subId": null,
+      "fieldId": "customfield_10114",
+      "form": "ID",
+      "asWritten": "cf[10114]",
+      "place": "where"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10053",
+      "subId": null,
+      "fieldId": "customfield_10115",
+      "form": "NAME",
+      "asWritten": "\"Customer impact\"",
+      "place": "where"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10053",
+      "subId": null,
+      "fieldId": "customfield_10114",
+      "form": "NAME",
+      "asWritten": "Severity",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10054",
+      "subId": null,
+      "fieldId": "customfield_10019",
+      "form": "NAME",
+      "asWritten": "Rank",
+      "place": "orderBy"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10056",
+      "subId": null,
+      "fieldId": "customfield_10118",
+      "form": "NAME",
+      "asWritten": "\"Target release date\"",
+      "place": "where"
+    },
+    {
+      "sourceKind": "filter",
+      "sourceId": "10056",
+      "subId": null,
+      "fieldId": "customfield_10118",
+      "form": "NAME",
+      "asWritten": "\"Target release date\"",
+      "place": "orderBy"
+    }
+  ],
+  "boards": [
+    {
+      "id": "39",
+      "name": "APPS board",
+      "type": "kanban",
+      "filterId": "10049",
+      "projectKey": "APPS",
+      "projectId": "10036",
+      "projectIds": [
+        "10036"
+      ],
+      "estimationFieldId": null,
+      "rankFieldId": "customfield_10019",
+      "quickFilters": [
+        {
+          "id": "51",
+          "name": "Recently Updated",
+          "jql": "updatedDate >= -1d"
+        },
+        {
+          "id": "52",
+          "name": "Assigned to me",
+          "jql": "assignee = currentUser()"
+        }
+      ],
+      "subFilterJql": "fixVersion in unreleasedVersions() OR fixVersion is EMPTY"
+    },
+    {
+      "id": "40",
+      "name": "PAPI board",
+      "type": "scrum",
+      "filterId": "10050",
+      "projectKey": "PAPI",
+      "projectId": "10037",
+      "projectIds": [
+        "10037"
+      ],
+      "estimationFieldId": "customfield_10067",
+      "rankFieldId": "customfield_10019",
+      "quickFilters": [
+        {
+          "id": "53",
+          "name": "Recently Updated",
+          "jql": "updatedDate >= -1d"
+        },
+        {
+          "id": "54",
+          "name": "Assigned to me",
+          "jql": "assignee = currentUser()"
+        }
+      ],
+      "subFilterJql": null
+    },
+    {
+      "id": "42",
+      "name": "Quillbrook incident board",
+      "type": "kanban",
+      "filterId": "10052",
+      "projectKey": "APPS",
+      "projectId": "10036",
+      "projectIds": [
+        "10039",
+        "10036"
+      ],
+      "estimationFieldId": null,
+      "rankFieldId": null,
+      "quickFilters": [
+        {
+          "id": "56",
+          "name": "Recently Updated",
+          "jql": "updatedDate >= -1d"
+        },
+        {
+          "id": "57",
+          "name": "Assigned to me",
+          "jql": "assignee = currentUser()"
+        }
+      ],
+      "subFilterJql": "fixVersion in unreleasedVersions() OR fixVersion is EMPTY"
+    },
+    {
+      "id": "43",
+      "name": "Platform API board",
+      "type": "scrum",
+      "filterId": "10056",
+      "projectKey": "PAPI",
+      "projectId": "10037",
+      "projectIds": [
+        "10036",
+        "10039",
+        "10037",
+        "10038"
+      ],
+      "estimationFieldId": "customfield_10067",
+      "rankFieldId": null,
+      "quickFilters": [
+        {
+          "id": "58",
+          "name": "Recently Updated",
+          "jql": "updatedDate >= -1d"
+        },
+        {
+          "id": "59",
+          "name": "Assigned to me",
+          "jql": "assignee = currentUser()"
+        }
+      ],
+      "subFilterJql": null
+    },
+    {
+      "id": "41",
+      "name": "ITS",
+      "type": "kanban",
+      "filterId": "10051",
+      "projectKey": "ITS",
+      "projectId": "10039",
+      "projectIds": [
+        "10039"
+      ],
+      "estimationFieldId": null,
+      "rankFieldId": "customfield_10019",
+      "quickFilters": [
+        {
+          "id": "55",
+          "name": "Assigned to me",
+          "jql": "assignee = currentUser()"
+        }
+      ],
+      "subFilterJql": null
+    }
+  ],
+  "requestTypes": [
+    {
+      "serviceDeskId": "34",
+      "projectId": "10039",
+      "projectKey": "ITS",
+      "id": "37",
+      "name": "Ask a question",
+      "issueTypeId": "10050",
+      "groupIds": [
+        "34"
+      ],
+      "portalFieldIds": [],
+      "requiredFieldIds": [],
+      "hiddenFieldIds": []
+    },
+    {
+      "serviceDeskId": "34",
+      "projectId": "10039",
+      "projectKey": "ITS",
+      "id": "36",
+      "name": "Submit a request or incident",
+      "issueTypeId": "10049",
+      "groupIds": [
+        "34"
+      ],
+      "portalFieldIds": [],
+      "requiredFieldIds": [],
+      "hiddenFieldIds": []
+    },
+    {
+      "serviceDeskId": "34",
+      "projectId": "10039",
+      "projectKey": "ITS",
+      "id": "38",
+      "name": "Emailed request",
+      "issueTypeId": "10051",
+      "groupIds": [],
+      "portalFieldIds": [],
+      "requiredFieldIds": [],
+      "hiddenFieldIds": []
+    },
+    {
+      "serviceDeskId": "34",
+      "projectId": "10039",
+      "projectKey": "ITS",
+      "id": "39",
+      "name": "Report an incident",
+      "issueTypeId": "10049",
+      "groupIds": [],
+      "portalFieldIds": [],
+      "requiredFieldIds": [],
+      "hiddenFieldIds": []
+    }
+  ],
+  "automation": null
+}

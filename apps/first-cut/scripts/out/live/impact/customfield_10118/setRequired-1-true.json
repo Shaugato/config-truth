@@ -1,0 +1,115 @@
+{
+  "fieldId": "customfield_10118",
+  "fieldName": "Target release date",
+  "change": {
+    "kind": "setRequiredInFieldScheme",
+    "schemeId": "1",
+    "required": true
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 2,
+    "MAY_CHANGE": 1,
+    "COSMETIC": 1,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "data",
+          "rule": "F-26",
+          "objectKind": "issues",
+          "objectId": "customfield_10118",
+          "objectName": "Values of \"Target release date\"",
+          "projectKeys": [
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Issues in PAPI, PDASH without a value in \"Target release date\"",
+          "link": "/issues/?jql=project%20in%20(PAPI%2C%20PDASH)%20AND%20cf%5B10118%5D%20is%20EMPTY",
+          "evidence": "project in (PAPI, PDASH) AND cf[10118] is EMPTY",
+          "summary": "Issues without a value in PAPI, PDASH: no screen asks for one, a REST edit can set it",
+          "consequence": "Existing issues without a value are not blocked by an API edit of other fields or by a transition without a screen; no edit screen in PAPI, PDASH shows the field, so nothing on Jira's screens asks for a value there; a REST edit can still set it on issues without one (a REST edit set a field that was on no screen; other ways in, such as automation or import, were not tested)"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "screens",
+          "rule": "F-26",
+          "objectKind": "project",
+          "objectId": "10037",
+          "objectName": "PAPI (Platform API)",
+          "projectKeys": [
+            "PAPI"
+          ],
+          "what": "The create screens of PAPI (\"PAPI: Scrum Default Issue Screen\", \"PAPI: Scrum Bug Screen\", \"PAPI: Scrum Epic Screen\") do not show \"Target release date\"",
+          "link": "/browse/PAPI",
+          "evidence": "create screen \"PAPI: Scrum Default Issue Screen\" via screen scheme \"PAPI: Scrum Default Screen Scheme\" and issue type screen scheme \"PAPI: Scrum Issue Type Screen Scheme\"; create screen \"PAPI: Scrum Bug Screen\" via screen scheme \"PAPI: Scrum Bug Screen Scheme\" and issue type screen scheme \"PAPI: Scrum Issue Type Screen Scheme\"; create screen \"PAPI: Scrum Epic Screen\" via screen scheme \"PAPI: Scrum Epic Screen Scheme\" and issue type screen scheme \"PAPI: Scrum Issue Type Screen Scheme\"",
+          "summary": "Creates in PAPI are refused without Target release date, which the create screens lack",
+          "consequence": "Jira refuses to create issues in PAPI without \"Target release date\" (\"Target release date is required.\", the wording Jira gave when a REST create left out a different required field), and the create screens \"PAPI: Scrum Default Issue Screen\", \"PAPI: Scrum Bug Screen\", \"PAPI: Scrum Epic Screen\" do not show it, so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira's create metadata are not told about it"
+        },
+        {
+          "effect": "BREAKS",
+          "area": "screens",
+          "rule": "F-26",
+          "objectKind": "project",
+          "objectId": "10038",
+          "objectName": "PDASH (Partner Dashboards)",
+          "projectKeys": [
+            "PDASH"
+          ],
+          "what": "The create screen of PDASH (\"PDASH: Project Management Default Issue Screen\") does not show \"Target release date\"",
+          "link": "/browse/PDASH",
+          "evidence": "create screen \"PDASH: Project Management Default Issue Screen\" via screen scheme \"PDASH: Project Management Default Screen Scheme\" and issue type screen scheme \"PDASH: Project Management Issue Type Screen Scheme\"",
+          "summary": "Creates in PDASH are refused without Target release date, which the create screen lacks",
+          "consequence": "Jira refuses to create issues in PDASH without \"Target release date\" (\"Target release date is required.\", the wording Jira gave when a REST create left out a different required field), and the create screen \"PDASH: Project Management Default Issue Screen\" does not show it, so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira's create metadata are not told about it"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "FS-01",
+          "objectKind": "fieldScheme",
+          "objectId": "1",
+          "objectName": "Default Field Scheme",
+          "projectKeys": [
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Field scheme \"Default Field Scheme\" holds \"Target release date\" (optional); used by PAPI, PDASH",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Target release date becomes required in this scheme",
+          "consequence": "\"Target release date\" becomes required in \"Default Field Scheme\""
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
+    "Automation Create issue actions that do not mention the field (they fail once it is required): not read",
+    "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed"
+  ],
+  "headline": "Making \"Target release date\" required in field scheme \"Default Field Scheme\" breaks 2 things across 2 projects; any issues without a value in 2 projects now lack a required value."
+}

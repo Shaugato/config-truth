@@ -1,0 +1,247 @@
+// The report's prose: the headline and the "not covered" lines. Plain English, Jira's own terms only.
+import type { Snapshot, Stage, StageMeta } from '../model/types';
+import { fieldModelOf } from './field-model';
+import type { ChangeSpec, Effect, ImpactItem } from './types';
+import { andList, q } from './dependents';
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** ' for "Bug" and "Story" issues': each name quoted (JSM's names hold "or"), joined with "and", as the change applies to each. */
+function workTypesPhrase(snapshot: Snapshot, ids: readonly string[] | undefined): string {
+  if (ids === undefined || ids.length === 0) return '';
+  const names = [...new Set(ids)].map((id) => q((snapshot.workTypes ?? []).find((w) => w.id === id)?.name ?? id));
+  return ` for ${andList(names)} issues`;
+}
+
+/** 'Deleting "Severity"', 'Renaming "Severity" to "Impact"', ... */
+export function changePhrase(change: ChangeSpec, fieldName: string, snapshot: Snapshot): string {
+  switch (change.kind) {
+    case 'delete':
+      return `Deleting ${q(fieldName)}`;
+    case 'rename':
+      return `Renaming ${q(fieldName)} to ${q(change.newName)}`;
+    case 'removeFromScreen': {
+      const screen = snapshot.screens.find((s) => s.id === change.screenId);
+      return `Removing ${q(fieldName)} from screen ${q(screen?.name ?? change.screenId)}`;
+    }
+    case 'hide': {
+      const config = snapshot.fieldConfigs.find((c) => c.id === change.configId);
+      return `Hiding ${q(fieldName)} in field configuration ${q(config?.name ?? change.configId)}`;
+    }
+    case 'narrowContext': {
+      const keys = change.keepProjectIds.map((id) => snapshot.projects.find((p) => p.id === id)?.key ?? id);
+      return `Narrowing the context of ${q(fieldName)} to ${keys.length === 0 ? 'no project' : keys.join(', ')}`;
+    }
+    case 'removeFromFieldScheme': {
+      const scheme = (snapshot.fieldSchemes ?? []).find((s) => s.id === change.schemeId);
+      return `Removing ${q(fieldName)} from field scheme ${q(scheme?.name ?? change.schemeId)}${workTypesPhrase(snapshot, change.workTypeIds)}`;
+    }
+    case 'setRequiredInFieldScheme': {
+      const scheme = (snapshot.fieldSchemes ?? []).find((s) => s.id === change.schemeId);
+      return `Making ${q(fieldName)} ${change.required ? 'required' : 'optional'} in field scheme ${q(scheme?.name ?? change.schemeId)}${workTypesPhrase(snapshot, change.workTypeIds)}`;
+    }
+  }
+}
+
+/**
+ * Counts every BREAKS item as a "thing" (the same number the page's Breaks total shows); each item is one object (a
+ * filter with two references to the field is one item). "Across N projects" counts the projects the breaking
+ * configuration objects reach (stored-value rows left out); the stored-value rows add their own "(any values stored
+ * in M projects)" so a delete never reads as breaking nothing, hedged as the rows are: the snapshot holds no value
+ * counts (the page fetches the live count). A "make required" report's row for the issues without a value
+ * (MAY_CHANGE F-26, area data) is hedged the same way, "(and any issues without a value in M projects)", and not
+ * counted as a thing that may change: the snapshot cannot tell whether any issue lacks a value. When that row is the
+ * only one that may change, the headline ends "; any issues without a value in M projects now lack a required value"
+ * (", but ..." when nothing breaks): a fact of the change itself, not a claim about what Jira then asks (the row's own
+ * sentence says that, and on a field no screen shows nothing asks).
+ */
+export function headline(change: ChangeSpec, fieldName: string, snapshot: Snapshot, items: readonly ImpactItem[]): string {
+  const phrase = changePhrase(change, fieldName, snapshot);
+  const breaking = items.filter((i) => i.effect === 'BREAKS');
+  const dataRows = breaking.filter((i) => i.area === 'data');
+  const missing = items.filter((i) => i.effect === 'MAY_CHANGE' && i.area === 'data' && i.rule === 'F-26');
+  const mayChange = items.filter((i) => i.effect === 'MAY_CHANGE' && !missing.includes(i)).length;
+  const missingProjects = new Set(missing.flatMap((i) => i.projectKeys));
+  const missingWhere = missingProjects.size > 0 ? `in ${plural(missingProjects.size, 'project')}` : 'anywhere';
+  if (breaking.length === 0) {
+    const but = mayChange > 0
+      ? `, but ${plural(mayChange, 'thing')} may change${missing.length > 0 ? ` (and any issues without a value ${missingWhere})` : ''}`
+      : missing.length > 0 ? `, but any issues without a value ${missingWhere} now lack a required value` : '';
+    return `${phrase} breaks nothing the crawl can see${but}.`;
+  }
+  const projects = new Set(breaking.filter((i) => i.area !== 'data').flatMap((i) => i.projectKeys));
+  const valueProjects = new Set(dataRows.flatMap((i) => i.projectKeys));
+  const across = projects.size === 0 ? '' : ` across ${plural(projects.size, 'project')}`;
+  const values = dataRows.length === 0 ? '' : valueProjects.size > 0 ? ` (any values stored in ${plural(valueProjects.size, 'project')})` : ' (any stored values)';
+  const may = mayChange > 0
+    ? `; ${plural(mayChange, 'thing')} may change${missing.length > 0 ? ` (and any issues without a value ${missingWhere})` : ''}`
+    : missing.length > 0 ? `; any issues without a value ${missingWhere} now lack a required value` : '';
+  return `${phrase} breaks ${plural(breaking.length, 'thing')}${across}${values}${may}.`;
+}
+
+export function totalsOf(items: readonly ImpactItem[]): Record<Effect, number> {
+  const totals: Record<Effect, number> = { BREAKS: 0, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 };
+  for (const item of items) totals[item.effect] += 1;
+  return totals;
+}
+
+const STAGE_LABEL: Record<Stage, string> = {
+  projects: 'Projects',
+  fields: 'Custom fields',
+  contexts: 'Field contexts',
+  screens: 'Screens and screen schemes',
+  fieldSchemes: 'Field schemes',
+  fieldConfigs: 'Field configurations',
+  workflows: 'Workflows',
+  filters: 'Filters',
+  boards: 'Boards',
+  requestTypes: 'Request types',
+};
+
+/** The stage was skipped because the site runs the other field model: not a gap in what was read. */
+function modelLine(snapshot: Snapshot, meta: StageMeta): string | null {
+  const model = fieldModelOf(snapshot);
+  if (meta.stage === 'fieldConfigs' && model === 'fieldSchemes' && meta.status === 'skipped') {
+    return "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead";
+  }
+  if (meta.stage === 'fieldSchemes' && model === 'fieldConfigurations') {
+    return 'Field schemes: not used on this site, which runs field configurations; those were read instead';
+  }
+  return null;
+}
+
+/** Product-managed fields with availability outside the field scheme (docs/field-schemes.md 2.5). */
+export const PRODUCT_MANAGED_CAVEAT =
+  "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only";
+export const REST_INTEGRATIONS_LINE =
+  "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)";
+export const WORKFLOW_WORK_TYPES_LINE =
+  "Which work type uses which workflow (a workflow scheme's work type mapping): not read; workflows are followed to projects, not to work types";
+export const CREATE_ACTIONS_LINE =
+  'Automation Create issue actions that do not mention the field (they fail once it is required): not read';
+export const TRANSITION_SCREENS_LINE =
+  "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed";
+
+/** How many of a done stage's gap warnings the "partly read" line quotes; the rest are counted. */
+export const PARTLY_READ_SHOWN = 3;
+
+/**
+ * The warnings of a done stage that say something was not read: a refused or missing call ("<stage>: <status> on
+ * <path>; ..."), something the app cannot see ("<stage>: no ... is visible to the app", such as a service-desk project
+ * whose desk is hidden from it), or a project whose field scheme could not be told. Info lines (such as the count of
+ * custom fields in no field scheme) say nothing was missed and are left out.
+ */
+export function gapWarnings(meta: StageMeta): string[] {
+  const call = new RegExp(`^${meta.stage}: \\d{3} on `);
+  const unseen = new RegExp(`^${meta.stage}: no [^;]* is visible to the app`);
+  return meta.warnings.filter(
+    (w) =>
+      call.test(w) ||
+      unseen.test(w) ||
+      /^fieldSchemes: project \S+ (has no field scheme|is listed on schemes)/.test(w) ||
+      BOARD_FILTER_UNREAD_RE.test(w) ||
+      FOLDED_CONTEXTS_RE.test(w) ||
+      FOLDED_SCREENS_RE.test(w),
+  );
+}
+
+/**
+ * src/crawl/shared.ts addWarning: past the warning cap, the last warning of the stage counts the warnings it did not
+ * keep (it has no stage prefix). Some of them may have been gaps, so the "partly read" line counts them apart from the
+ * gaps it knows of, and a stage that kept no gap but dropped warnings still gets a line.
+ */
+const OVERFLOW_RE = /^… and (\d+) more warnings? not kept$/;
+
+/** How many warnings the stage dropped past the cap (0 when it kept them all). */
+function droppedWarnings(meta: StageMeta): number {
+  const last = meta.warnings[meta.warnings.length - 1];
+  const m = last === undefined ? null : OVERFLOW_RE.exec(last);
+  return m ? Number(m[1]) : 0;
+}
+
+/** src/crawl/boards.ts: a board whose filter is not among the filters read (its fields are not in the reports). */
+const BOARD_FILTER_UNREAD_RE = /^boards: the filter \S+ .*is not among the filters read/;
+/** src/crawl/shared.ts addWarning: past the warning cap, one line lists every further field whose contexts were not read. */
+const FOLDED_CONTEXTS_RE = /^contexts: (the contexts of (\d+) more fields? could not be read(?: \([\d, ]+\))?)/;
+/** src/crawl/shared.ts addWarning: past the warning cap, one line lists every further field whose screens were not listed. */
+const FOLDED_SCREENS_RE = /^screens: (the screens of (\d+) more fields? could not be listed(?: \([\d, ]+\))?)/;
+
+/** How a gap warning is quoted and how many gaps it stands for (the folded contexts line stands for each field it lists). */
+function gapShown(stage: Stage, w: string): { text: string; weight: number } {
+  const folded = FOLDED_CONTEXTS_RE.exec(w) ?? FOLDED_SCREENS_RE.exec(w);
+  if (folded) return { text: folded[1] ?? w, weight: Math.max(1, Number(folded[2] ?? '1')) };
+  const prefix = `${stage}: `;
+  return { text: w.startsWith(prefix) ? w.slice(prefix.length) : w, weight: 1 };
+}
+
+function partlyReadLine(stage: Stage, gaps: readonly string[], dropped = 0): string {
+  const all = gaps.map((w) => gapShown(stage, w));
+  const shown = all.slice(0, PARTLY_READ_SHOWN);
+  const more = all.slice(PARTLY_READ_SHOWN).reduce((n, g) => n + g.weight, 0);
+  const notKept = dropped === 0 ? '' : `${dropped} more ${dropped === 1 ? 'warning was' : 'warnings were'} not kept, so other parts may not have been read either (see the crawl status)`;
+  if (all.length === 0) return `${STAGE_LABEL[stage]}: ${notKept}`;
+  return `${STAGE_LABEL[stage]}: partly read: ${shown.map((g) => g.text).join('; ')}${more > 0 ? `; and ${more} more (see the crawl status)` : ''}${notKept === '' ? '' : `; ${notKept}`}`;
+}
+
+/**
+ * Whether a "Make required" report makes the field required anywhere: it has the stored-values row, which is written
+ * only when some project of R gets the requirement now. Without the items (callers that list coverage only), assumed.
+ */
+function makesRequired(items: readonly ImpactItem[] | undefined): boolean {
+  return items === undefined || items.some((i) => i.area === 'data' && i.rule === 'F-26');
+}
+
+/**
+ * The "Not covered" lines. With the report's items, the lines about a change's consequences (unread Create issue
+ * actions, unrecorded transition screens) are left out when the change does nothing (a report that stops at once).
+ */
+export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: readonly ImpactItem[], opts: { wholeScheme?: boolean } = {}): string[] {
+  const lines: string[] = [];
+  const model = fieldModelOf(snapshot);
+  for (const meta of Object.values(snapshot.stages)) {
+    if (meta.status === 'done') {
+      const gaps = gapWarnings(meta);
+      const dropped = droppedWarnings(meta);
+      if (gaps.length > 0 || dropped > 0) lines.push(partlyReadLine(meta.stage, gaps, dropped));
+      continue;
+    }
+    if (meta.status !== 'failed' && meta.status !== 'skipped') continue;
+    const line = modelLine(snapshot, meta);
+    if (line !== null) {
+      lines.push(line);
+      continue;
+    }
+    const reason = meta.warnings.length > 0 ? meta.warnings.join('; ') : (meta.error ?? 'no reason was recorded');
+    lines.push(`${STAGE_LABEL[meta.stage]} were not read: ${reason}`);
+  }
+  const auto = snapshot.automation;
+  lines.push(
+    auto === null
+      ? 'Automation rules: not read (Forge cannot read them); import an export on the Automation page'
+      : `Automation rules: from the export imported ${auto.importedAt}, ${plural(auto.ruleCount, 'rule')}`,
+  );
+  lines.push('JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version');
+  lines.push('Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types');
+  lines.push('Board swimlanes, card colours, card layout and the detail view: not read by this version');
+  lines.push('Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version');
+  if (model === 'fieldSchemes') {
+    lines.push(PRODUCT_MANAGED_CAVEAT);
+    lines.push(REST_INTEGRATIONS_LINE);
+  }
+  // a change on some work types of a scheme reaches only the workflows of those work types, which the crawl cannot tell
+  // apart; a removal whose work types are all the field has in the scheme is a whole removal (opts.wholeScheme). With
+  // the report's items, a report with no workflow row has nothing that line qualifies, so it is left out
+  const partial = (change?.kind === 'removeFromFieldScheme' || change?.kind === 'setRequiredInFieldScheme') && (change.workTypeIds?.length ?? 0) > 0;
+  const workflowRows = items === undefined || items.some((i) => i.area === 'workflows');
+  if (partial && workflowRows && !(change?.kind === 'removeFromFieldScheme' && opts.wholeScheme === true)) {
+    lines.push(WORKFLOW_WORK_TYPES_LINE);
+  }
+  if (change?.kind === 'setRequiredInFieldScheme' && change.required && makesRequired(items)) {
+    const createActions = (auto as { createActions?: unknown } | null)?.createActions;
+    if (!Array.isArray(createActions)) lines.push(CREATE_ACTIONS_LINE);
+    lines.push(TRANSITION_SCREENS_LINE);
+  }
+  return lines;
+}

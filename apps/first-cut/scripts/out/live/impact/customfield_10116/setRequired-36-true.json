@@ -1,0 +1,119 @@
+{
+  "fieldId": "customfield_10116",
+  "fieldName": "Affected service",
+  "change": {
+    "kind": "setRequiredInFieldScheme",
+    "schemeId": "36",
+    "required": true
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 0,
+    "MAY_CHANGE": 3,
+    "COSMETIC": 1,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "data",
+          "rule": "F-26",
+          "objectKind": "issues",
+          "objectId": "customfield_10116",
+          "objectName": "Values of \"Affected service\"",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Issues in APPS without a value in \"Affected service\"",
+          "link": "/issues/?jql=project%20in%20(APPS)%20AND%20cf%5B10116%5D%20is%20EMPTY",
+          "evidence": "project in (APPS) AND cf[10116] is EMPTY",
+          "summary": "Editing issues without a value in APPS may now ask for one (not tested)",
+          "consequence": "Existing issues without a value are not blocked by an API edit of other fields or by a transition without a screen; the edit screen marks the field required, so an edit there may ask for a value (not tested)"
+        }
+      ]
+    },
+    {
+      "area": "workflows",
+      "title": "Workflows",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "workflows",
+          "rule": "F-26",
+          "objectKind": "transition",
+          "objectId": "c99cf0d4-1660-47ef-8f48-4573ce890500/21",
+          "objectName": "Start work (Quillbrook incident workflow)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Transition \"Start work\" (to \"In Progress\") in workflow \"Quillbrook incident workflow\" shows screen \"Quillbrook incident screen\", which holds \"Affected service\"",
+          "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=21",
+          "evidence": "transitionScreenId=10062 (recorded on a workflow rule of the transition)",
+          "summary": "Start work is expected to ask for Affected service on issues without one",
+          "consequence": "Transition \"Start work\" in APPS shows screen \"Quillbrook incident screen\", which holds \"Affected service\"; Jira marks a field the field scheme requires as required on a transition screen (seen in the transitions metadata), so completing \"Start work\" there is expected to ask for a value on issues without one (the transition itself was not run)"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "screens",
+          "rule": "F-26",
+          "objectKind": "project",
+          "objectId": "10036",
+          "objectName": "APPS (Quillbrook Apps)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "The create screen of APPS (\"Quillbrook incident screen\") shows \"Affected service\"",
+          "link": "/browse/APPS",
+          "evidence": "create screen \"Quillbrook incident screen\" via screen scheme \"Quillbrook incident screen scheme\" and issue type screen scheme \"Quillbrook incident issue type screen scheme\"",
+          "summary": "Creating issues in APPS now needs a value, and the create screen shows the field",
+          "consequence": "Creating issues in APPS now needs a value: Jira refuses a create without it with \"Affected service is required.\" (the wording Jira gave when a REST create left out a different required field; the UI create form was not tested)"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "FS-01",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Affected service\" (optional); used by APPS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Affected service becomes required in this scheme",
+          "consequence": "\"Affected service\" becomes required in \"Quillbrook Apps field scheme\""
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
+    "Automation Create issue actions that do not mention the field (they fail once it is required): not read",
+    "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed"
+  ],
+  "headline": "Making \"Affected service\" required in field scheme \"Quillbrook Apps field scheme\" breaks nothing the crawl can see, but 2 things may change (and any issues without a value in 1 project)."
+}

@@ -1,0 +1,95 @@
+{
+  "fieldId": "customfield_10114",
+  "fieldName": "Severity",
+  "change": {
+    "kind": "setRequiredInFieldScheme",
+    "schemeId": "36",
+    "required": false
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 0,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 2,
+    "NONE": 1
+  },
+  "groups": [
+    {
+      "area": "workflows",
+      "title": "Workflows",
+      "items": [
+        {
+          "effect": "NONE",
+          "area": "workflows",
+          "rule": "FS-02",
+          "objectKind": "transition",
+          "objectId": "c99cf0d4-1660-47ef-8f48-4573ce890500/21",
+          "objectName": "Start work (Quillbrook incident workflow)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Validator \"Field required\" on transition \"Start work\" (to \"In Progress\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
+          "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=21",
+          "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows a screen; workflow scheme \"Quillbrook incident workflow scheme\"",
+          "summary": "Start work still requires Severity, its screen stops marking it required",
+          "consequence": "The validator still requires the field on transition \"Start work\": making it optional in the scheme does not remove the validator; its screen \"Quillbrook incident screen\" stops marking the field required (seen in the transitions metadata), but the validator still asks for a value"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "screens",
+          "rule": "FS-02",
+          "objectKind": "project",
+          "objectId": "10036",
+          "objectName": "APPS (Quillbrook Apps)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "The create screen of APPS (\"Quillbrook incident screen\") shows \"Severity\"",
+          "link": "/browse/APPS",
+          "evidence": "create screen \"Quillbrook incident screen\" via screen scheme \"Quillbrook incident screen scheme\" and issue type screen scheme \"Quillbrook incident issue type screen scheme\"",
+          "summary": "Creating issues in APPS no longer needs a value",
+          "consequence": "Creating issues in APPS no longer needs a value: new issues can be created without \"Severity\", and the create screen and Jira's create metadata stop marking it required"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "FS-02",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Severity\" (required); used by APPS",
+          "link": null,
+          "evidence": "required=true; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Severity becomes optional in this scheme",
+          "consequence": "\"Severity\" becomes optional in \"Quillbrook Apps field scheme\""
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Making \"Severity\" optional in field scheme \"Quillbrook Apps field scheme\" breaks nothing the crawl can see."
+}

@@ -1,0 +1,89 @@
+{
+  "fieldId": "customfield_10117",
+  "fieldName": "Effort points",
+  "change": {
+    "kind": "rename",
+    "newName": "Effort points (renamed)"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 0,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 3,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-05",
+          "objectKind": "fieldScheme",
+          "objectId": "35",
+          "objectName": "Jira Service Management Field Configuration Scheme for Space ITS",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" holds \"Effort points\" (optional); used by ITS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Shows the new name, nothing stops working",
+          "consequence": "The scheme holds the field by id; it shows the new name"
+        },
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-05",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Effort points\" (optional); used by APPS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Shows the new name, nothing stops working",
+          "consequence": "The scheme holds the field by id; it shows the new name"
+        }
+      ]
+    },
+    {
+      "area": "contexts",
+      "title": "Contexts",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "contexts",
+          "rule": "F-05",
+          "objectKind": "context",
+          "objectId": "10240",
+          "objectName": "Default field context for Effort points",
+          "projectKeys": [
+            "APPS",
+            "ITS"
+          ],
+          "link": "/secure/admin/ConfigureCustomField!default.jspa?customFieldId=10117",
+          "evidence": "global=true; projects=-; issueTypes=any",
+          "what": "Context \"Default field context for Effort points\" holds the default-value setting of \"Effort points\" for every project, all issue types (field schemes decide where the field is available)",
+          "summary": "Nothing breaks, rename the context too if its name should match the field",
+          "consequence": "The context belongs to the field by id, so nothing breaks; its own name (\"Default field context for Effort points\") is stored apart from the field's name, so the rename is not expected to change it (not tested); rename the context too if its name should match"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Renaming \"Effort points\" to \"Effort points (renamed)\" breaks nothing the crawl can see."
+}

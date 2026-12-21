@@ -1,0 +1,94 @@
+{
+  "fieldId": "customfield_10116",
+  "fieldName": "Affected service",
+  "change": {
+    "kind": "removeFromFieldScheme",
+    "schemeId": "35"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 1,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 2,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "data",
+          "rule": "F-11",
+          "objectKind": "issues",
+          "objectId": "customfield_10116",
+          "objectName": "Values of \"Affected service\"",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Issues in ITS may hold values in \"Affected service\"",
+          "link": "/issues/?jql=project%20in%20(ITS)%20AND%20cf%5B10116%5D%20is%20not%20EMPTY",
+          "evidence": null,
+          "summary": "Values in ITS stay stored but are not accessible until the field is added back",
+          "consequence": "Values in ITS stay stored but are not accessible until the field is added back to \"Jira Service Management Field Configuration Scheme for Space ITS\"; adding it back brings every value back"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "screens",
+          "rule": "F-10",
+          "objectKind": "project",
+          "objectId": "10039",
+          "objectName": "ITS (IT Service Desk)",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Project ITS reaches screen \"Quillbrook incident screen\", which holds \"Affected service\"",
+          "link": "/browse/ITS",
+          "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project ITS",
+          "summary": "Users in ITS no longer see the field",
+          "consequence": "Users in ITS no longer see the field on \"Quillbrook incident screen\", although the screen still lists it"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "35",
+          "objectName": "Jira Service Management Field Configuration Scheme for Space ITS",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" holds \"Affected service\" (optional); used by ITS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "The field is no longer available in ITS",
+          "consequence": "The field leaves \"Jira Service Management Field Configuration Scheme for Space ITS\"; it is no longer available in ITS"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Removing \"Affected service\" from field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" breaks 1 thing (any values stored in 1 project)."
+}

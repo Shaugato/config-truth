@@ -1,0 +1,721 @@
+// Pure helpers for the page: labels, times, sorting, the crawl trace and the "not covered" list. No React, no DOM,
+// so test/ui/format.test.ts runs them in plain vitest.
+import type { AnswerOf, FieldOptions, FieldSummary } from '../../src/api';
+import type { ChangeSpec, Effect, ImpactItem, ImpactReport } from '../../src/impact/types';
+import type { FieldModel } from '../../src/impact/field-model';
+import { fieldModelOf } from '../../src/impact/field-model';
+import type { CrawlStatus, FieldRec, Stage, StageMeta } from '../../src/model/types';
+import { STAGES } from '../../src/model/types';
+
+export const STAGE_LABEL: Record<Stage, string> = {
+  projects: 'Projects',
+  fields: 'Custom fields',
+  contexts: 'Field contexts',
+  screens: 'Screens',
+  fieldSchemes: 'Field schemes',
+  fieldConfigs: 'Field configurations',
+  workflows: 'Workflows',
+  filters: 'Filters',
+  boards: 'Boards',
+  requestTypes: 'Request types',
+};
+
+/** One line per stage for the "How it reads your site" disclosure. */
+export const STAGE_EXPLAINER: Record<Stage, string> = {
+  projects: 'Lists every project (company- and team-managed), so later stages can name the projects a thing reaches.',
+  fields: 'Lists every custom field with its type, searcher, lock state and last-used date, plus the system fields so JQL names are never confused.',
+  contexts: 'Reads each field\u2019s contexts: which projects and issue types the field exists in (global or scoped).',
+  screens: 'Reads which screens hold the field, then screen schemes and issue type screen schemes down to the project.',
+  fieldSchemes: 'Reads every field scheme: the projects that use it, the custom fields it holds, where a field is required or limited to some work types, and each project\u2019s work types. On a site that still uses field configurations this stage is skipped.',
+  fieldConfigs: 'Reads the field configurations that hide or require the field, and the schemes that map them to projects. On a site that uses field schemes this stage is skipped: Jira no longer applies field configurations there.',
+  workflows: 'Reads every workflow and scans each transition\u2019s conditions, validators and post functions for the field id.',
+  filters: 'Reads every saved filter\u2019s JQL and finds the field by name, alias or cf[id], in the WHERE clause or ORDER BY.',
+  boards: 'Reads every board: its filter, estimation and ranking field, quick filters and kanban sub-filter.',
+  requestTypes: 'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal).',
+};
+
+/** What the app never reads, whatever the crawl did. Shown on every coverage list. */
+export const NEVER_READ: readonly string[] = [
+  'Automation rules: Forge cannot read them. Import the rules export on the Automation page to cover them.',
+  'Dashboards and gadgets that filter or group by the field.',
+  'Confluence pages with Jira macros or charts that name the field.',
+  'Settings of other Marketplace apps that store the field id.',
+  'Issue history and the values themselves, beyond the live count on the Field page.',
+];
+
+export const EFFECT_LABEL: Record<Effect, string> = { BREAKS: 'Breaks', MAY_CHANGE: 'May change', COSMETIC: 'Cosmetic', NONE: 'Unaffected' };
+export const EFFECT_CLASS: Record<Effect, string> = { BREAKS: 'breaks', MAY_CHANGE: 'may', COSMETIC: 'cosmetic', NONE: 'none' };
+export const EFFECTS: readonly Effect[] = ['BREAKS', 'MAY_CHANGE', 'COSMETIC', 'NONE'];
+
+const TYPE_WORDS: Record<string, string> = {
+  select: 'Select list (single)',
+  multiselect: 'Select list (multiple)',
+  cascadingselect: 'Select list (cascading)',
+  radiobuttons: 'Radio buttons',
+  multicheckboxes: 'Checkboxes',
+  float: 'Number',
+  textfield: 'Short text',
+  textarea: 'Paragraph',
+  readonlyfield: 'Read-only text',
+  datepicker: 'Date',
+  datetime: 'Date and time',
+  userpicker: 'User',
+  multiuserpicker: 'Users',
+  grouppicker: 'Group',
+  multigrouppicker: 'Groups',
+  labels: 'Labels',
+  url: 'URL',
+  version: 'Version',
+  multiversion: 'Versions',
+  project: 'Project',
+  importid: 'Import id',
+  'gh-sprint': 'Sprint',
+  'gh-lexo-rank': 'Rank',
+  'sd-request-participants': 'Request participants',
+  'sd-customer-organizations': 'Organizations',
+  // Atlassian-managed types seen on the live dev site (scripts/out/live/snapshot.json, 20 Dec 2026)
+  'atlassian-team': 'Team',
+  'atlas-project': 'Project (Atlassian Home)',
+  goals: 'Goals',
+  'focus-areas': 'Focus areas',
+  'agent-sessions': 'Agent sessions',
+  'jwm-category': 'Category',
+  firstresponsedate: 'Date of first response',
+  timeinstatus: 'Time in status',
+  'gh-epic-color': 'Epic colour',
+  'gh-epic-label': 'Epic name',
+  'gh-epic-link': 'Epic link',
+  'gh-epic-status': 'Epic status',
+  'jsw-issue-color': 'Issue colour',
+  'jsw-story-points': 'Story points',
+  'jpo-custom-field-parent': 'Parent link (Plans)',
+  'jpo-custom-field-baseline-start': 'Target start (Plans)',
+  'jpo-custom-field-baseline-end': 'Target end (Plans)',
+  'sd-sla-field': 'SLA',
+  'sd-approvals': 'Approvals',
+  'sd-sentiment': 'Sentiment',
+  'sd-request-language': 'Request language',
+  'sd-request-feedback': 'Satisfaction rating',
+  'sd-request-feedback-date': 'Satisfaction date',
+  'vp-origin': 'Request type',
+  'responders-entity-field-cftype': 'Responders',
+  'status-pages-entity-field-cftype': 'Status pages',
+  'proforma-forms-field-cftype': 'Forms',
+  'forms-total-field-cftype': 'Forms count (total)',
+  'forms-open-field-cftype': 'Forms count (open)',
+  'forms-submitted-field-cftype': 'Forms count (submitted)',
+  'forms-locked-field-cftype': 'Forms count (locked)',
+  'work-category-field-cftype': 'Work category',
+  designcf: 'Designs (development)',
+  devsummarycf: 'Development summary',
+  vulnerabilitycf: 'Vulnerabilities (development)',
+  'read-only-string-issue-field': 'Read-only text',
+};
+
+/**
+ * 'com.atlassian.jira.plugin.system.customfieldtypes:select' -> 'Select list (single)'. A type this app has no words for
+ * is named as such, with its key tail so it can still be looked up: 'Other type (weird-thing)'.
+ */
+export function fieldTypeLabel(field: Pick<FieldRec, 'typeKey' | 'schemaType'>): string {
+  if (field.typeKey) {
+    const tail = field.typeKey.slice(field.typeKey.lastIndexOf(':') + 1);
+    return TYPE_WORDS[tail] ?? `Other type (${tail})`;
+  }
+  return field.schemaType ?? 'Unknown type';
+}
+
+/**
+ * The Reach column of the fields list: the engine's FieldSummary.projectReach. On a field-schemes site the engine counts
+ * the projects whose field scheme holds the field (for the work types those projects use) and gives -1 when that is
+ * every project; elsewhere it counts the projects the field's contexts reach, -1 for a global context.
+ */
+export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfigurations'): string {
+  if (model === 'fieldSchemes') {
+    if (projectReach < 0) return 'All projects (field schemes)';
+    if (projectReach === 0) return 'No projects (in no field scheme)';
+    return `${plural(projectReach, 'project')} (field schemes)`;
+  }
+  if (projectReach < 0) return 'All projects (global context)';
+  if (projectReach === 0) return 'No projects';
+  return projectReach === 1 ? '1 project' : `${projectReach} projects`;
+}
+
+/** A project reach count without saying what decides it (used when the field model could not be read). */
+export function reachCountLabel(projectReach: number): string {
+  if (projectReach < 0) return 'All projects';
+  if (projectReach === 0) return 'No projects';
+  return plural(projectReach, 'project');
+}
+
+/** The site's field model from the coverage answer's stage list (null coverage: unknown). */
+export function fieldModelOfCoverage(coverage: AnswerOf<'snapshot.coverage'> | null): FieldModel {
+  if (!coverage) return 'unknown';
+  const stages = Object.fromEntries(coverage.stages.map((s) => [s.stage, s])) as Record<Stage, StageMeta>;
+  return fieldModelOf({ stages });
+}
+
+/** The crawl's marker for a stage whose Jira model the site does not use (src/crawl/shared.ts SKIP_MODEL_MARKER). */
+const MODEL_UNUSED = 'not used on this site';
+
+/**
+ * A stage skipped because the site runs the other field model: fieldConfigs on a field-schemes site, or fieldSchemes
+ * (404 on its first call) on a field-configuration site. That is the expected state, not a gap in coverage.
+ */
+export function isModelSkip(meta: Pick<StageMeta, 'stage' | 'status' | 'warnings'>): boolean {
+  if (meta.status !== 'skipped') return false;
+  if (meta.warnings.some((w) => w.startsWith(`${meta.stage}: ${MODEL_UNUSED}`))) return true;
+  return meta.stage === 'fieldSchemes' && meta.warnings.some((w) => w.startsWith('fieldSchemes: 404 on first call '));
+}
+
+/** The plain note shown for a model skip, in place of a warning. */
+export function modelSkipNote(meta: Pick<StageMeta, 'stage'>): string {
+  return meta.stage === 'fieldSchemes'
+    ? 'Not used on this site: it still uses field configurations, which the next stage reads.'
+    : 'Not used on this site: it uses field schemes, which the previous stage read. Jira no longer applies field configurations here.';
+}
+
+export function plural(n: number, word: string, pluralWord = `${word}s`): string {
+  return `${n} ${n === 1 ? word : pluralWord}`;
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return 'never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+const ISO_INSTANT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z\b/g;
+
+/** A report line with every ISO instant in it written as formatDateTime writes it (the Not covered automation line). */
+export function readableDates(line: string): string {
+  return line.replace(ISO_INSTANT, (iso) => formatDateTime(iso));
+}
+
+/** "A", "A and B", "A, B and C". */
+export function andList(items: readonly string[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+export function formatTime(iso: string | null | undefined): string {
+  if (!iso) return '--:--:--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--:--';
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+/** 'just now', '4 min ago', '3 h ago', 'yesterday', '12 days ago', or a date beyond 60 days. */
+export function relativeTime(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return 'never';
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  const s = Math.round((now.getTime() - t) / 1000);
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  if (d === 1) return 'yesterday';
+  if (d <= 60) return `${d} days ago`;
+  return formatDateTime(iso);
+}
+
+export function durationLabel(startIso: string | null, endIso: string | null, now: Date = new Date()): string {
+  if (!startIso) return '-';
+  const start = Date.parse(startIso);
+  const end = endIso ? Date.parse(endIso) : now.getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return '-';
+  const s = Math.max(0, Math.round((end - start) / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  const rest = s % 60;
+  return rest === 0 ? `${m} min` : `${m} min ${rest} s`;
+}
+
+export function lastUsedLabel(field: Pick<FieldRec, 'lastUsedType' | 'lastUsedAt'>, now: Date = new Date()): string {
+  if (field.lastUsedType === 'TRACKED') return field.lastUsedAt ? relativeTime(field.lastUsedAt, now) : 'tracked, no date';
+  if (field.lastUsedType === 'NOT_TRACKED') return 'not tracked';
+  if (field.lastUsedType === 'NO_INFORMATION') return 'no information';
+  return 'unknown';
+}
+
+export interface ChangeNames {
+  screens?: Map<string, string>;
+  configs?: Map<string, string>;
+  projects?: Map<string, string>;
+  schemes?: Map<string, string>;
+  workTypes?: Map<string, string>;
+}
+
+/**
+ * " for “Bug” and “Task”": each work type quoted, as field, scheme and screen names are, and joined with "and". A work
+ * type name can hold "or" or a comma (the service desk's "Submit a request or incident"), so unquoted names joined with
+ * commas read as more work types than the change names.
+ */
+function workTypesPart(ids: readonly string[] | undefined, names: ChangeNames): string {
+  if (!ids || ids.length === 0) return '';
+  return ` for ${andList(ids.map((id) => `\u201c${names.workTypes?.get(id) ?? id}\u201d`))}`;
+}
+
+/**
+ * The sentence under the Field scheme selector that says what the change does in the picked scheme, limited to the
+ * work types the change names (the same quoted list as the Evaluating line), or the whole scheme when it names none.
+ */
+export function schemeChangeSentence(kind: SchemeKind, makeRequired: boolean, workTypeIds: readonly string[] | undefined, workTypeNames: Map<string, string>): string {
+  const part = workTypesPart(workTypeIds, { workTypes: workTypeNames });
+  if (kind === 'setRequiredInFieldScheme') return `The change makes it ${makeRequired ? 'required' : 'optional'} there${part}.`;
+  return `The change takes it out of the scheme${part}.`;
+}
+
+/** How many project keys a sentence lists before it shortens the list to the first ones and "and N more projects". */
+export const KEY_LIST_MAX = 8;
+
+/**
+ * A project-key list for a sentence or a label: "all projects" when it covers every live project (`every`), the keys
+ * when there are at most KEY_LIST_MAX, else the first KEY_LIST_MAX and "and N more projects". `full` is every key, for a
+ * title, when the text does not list them all (null otherwise); `text` is '' for no key (the caller words that case).
+ */
+export function projectKeysText(keys: readonly string[], every = false): { text: string; full: string | null } {
+  const all = keys.join(', ');
+  if (keys.length === 0) return { text: '', full: null };
+  if (every) return { text: 'all projects', full: all };
+  if (keys.length <= KEY_LIST_MAX) return { text: all, full: null };
+  return { text: `${keys.slice(0, KEY_LIST_MAX).join(', ')} and ${plural(keys.length - KEY_LIST_MAX, 'more project', 'more projects')}`, full: all };
+}
+
+/**
+ * Whether a report row's project keys include every live project of the site (`liveProjectKeys` from field.options).
+ * Exact: each live key must be in the row; a row key Jira no longer knows (a project id the snapshot has no key for)
+ * never stands in for a live one. False when the live list is unknown or has fewer than two projects.
+ */
+export function keysCoverEveryProject(keys: readonly string[], liveProjectKeys: readonly string[] | null | undefined): boolean {
+  if (!liveProjectKeys || liveProjectKeys.length < 2) return false;
+  const have = new Set(keys);
+  return liveProjectKeys.every((k) => have.has(k));
+}
+
+/**
+ * A report row's Projects cell: projectKeysText of its keys, "all projects" when they include every live project.
+ * The cell shows `text`, with `full` (every key) in its title when the text does not list them all.
+ */
+export function rowKeysText(keys: readonly string[], liveProjectKeys: readonly string[] | null | undefined = null): { text: string; full: string | null } {
+  return projectKeysText(keys, keysCoverEveryProject(keys, liveProjectKeys));
+}
+
+/** Whether a scheme's live projects are every live project of the site (liveProjectCount from field.options). */
+export function schemeCoversEveryProject(s: Pick<SchemeOption, 'projectKeys'>, liveProjectCount: number | null | undefined): boolean {
+  return typeof liveProjectCount === 'number' && liveProjectCount > 1 && new Set(s.projectKeys).size >= liveProjectCount;
+}
+
+export function changeLabel(change: ChangeSpec, names: ChangeNames = {}): string {
+  switch (change.kind) {
+    case 'delete':
+      return 'Delete the field';
+    case 'rename':
+      return change.newName.trim() ? `Rename to \u201c${change.newName.trim()}\u201d` : 'Rename (type a new name)';
+    case 'removeFromScreen':
+      return `Remove from screen \u201c${names.screens?.get(change.screenId) ?? change.screenId}\u201d`;
+    case 'hide':
+      return `Hide in field configuration \u201c${names.configs?.get(change.configId) ?? change.configId}\u201d`;
+    case 'narrowContext': {
+      const keys = change.keepProjectIds.map((id) => names.projects?.get(id) ?? id);
+      return keys.length === 0 ? 'Restrict to no project' : `Restrict to ${keys.join(', ')}`;
+    }
+    case 'removeFromFieldScheme':
+      return `Remove from field scheme \u201c${names.schemes?.get(change.schemeId) ?? change.schemeId}\u201d${workTypesPart(change.workTypeIds, names)}`;
+    case 'setRequiredInFieldScheme':
+      return `Make ${change.required ? 'required' : 'optional'} in field scheme \u201c${names.schemes?.get(change.schemeId) ?? change.schemeId}\u201d${workTypesPart(change.workTypeIds, names)}`;
+  }
+}
+
+// ---------- the Field page's change chips and field scheme selector ----------
+
+export type SchemeOption = FieldOptions['fieldSchemes'][number];
+export type SchemeKind = 'removeFromFieldScheme' | 'setRequiredInFieldScheme';
+
+const COMMON_KINDS: readonly ChangeSpec['kind'][] = ['delete', 'rename', 'removeFromScreen'];
+/** The changes the Field page offers on each field model. */
+export const KINDS_BY_MODEL: Record<FieldModel, readonly ChangeSpec['kind'][]> = {
+  fieldSchemes: [...COMMON_KINDS, 'removeFromFieldScheme', 'setRequiredInFieldScheme'],
+  fieldConfigurations: [...COMMON_KINDS, 'hide', 'narrowContext'],
+  unknown: COMMON_KINDS,
+};
+const KIND_LABEL: Record<Exclude<ChangeSpec['kind'], 'setRequiredInFieldScheme'>, string> = {
+  delete: 'Delete',
+  rename: 'Rename',
+  removeFromScreen: 'Remove from screen',
+  hide: 'Hide in field configuration',
+  narrowContext: 'Restrict to projects',
+  removeFromFieldScheme: 'Remove from field scheme',
+};
+
+/** Why a scheme cannot take this change, or null when it can. */
+export function schemeBlock(s: SchemeOption, kind: SchemeKind): string | null {
+  if (!s.holdsField) return 'does not hold the field';
+  if (kind === 'removeFromFieldScheme' && !s.canRemove) return 'Jira does not allow removing this field from it';
+  if (kind === 'setRequiredInFieldScheme' && !s.canChangeRequired) return 'Jira does not allow changing whether this field is required in it';
+  return null;
+}
+
+/** The field's per-work-type requirement flags in one scheme (FieldOptionsAnswer.workTypeRequiredByScheme). */
+export type WorkTypeFlags = readonly { workTypeId: string; isRequired: boolean }[];
+
+/**
+ * Whether the scheme makes the field required for one work type: the work type's own flag wins over the scheme-wide
+ * setting, exactly as the engine reads it (requiredForWorkType in src/impact/index.ts).
+ */
+export function requiredFor(s: Pick<SchemeOption, 'isRequired'>, flags: WorkTypeFlags, workTypeId: string): boolean {
+  const own = flags.find((f) => f.workTypeId === workTypeId);
+  return own ? own.isRequired : s.isRequired === true;
+}
+
+/** The requirement in words, from the same data the engine reads: the scheme-wide setting and the per-work-type flags. */
+function requirementWords(s: SchemeOption, workTypeNames: Map<string, string>, flags: WorkTypeFlags): { only: string; words: string; mixed: boolean } {
+  const list = (ids: readonly string[]) => ids.map((id) => workTypeNames.get(id) ?? id).join(', ');
+  if (s.workTypeIds.length > 0) {
+    const req = s.workTypeIds.filter((id) => requiredFor(s, flags, id));
+    const opt = s.workTypeIds.filter((id) => !requiredFor(s, flags, id));
+    const only = ` for ${list(s.workTypeIds)} only`;
+    if (opt.length === 0) return { only, words: 'required', mixed: false };
+    if (req.length === 0) return { only, words: 'optional', mixed: false };
+    return { only, words: `required for ${list(req)}, optional for ${list(opt)}`, mixed: true };
+  }
+  const base = s.isRequired === true;
+  const others = flags.filter((f) => f.isRequired !== base).map((f) => f.workTypeId);
+  const extra = others.length > 0 ? `, ${base ? 'optional' : 'required'} for ${list(others)}` : '';
+  return { only: '', words: `${base ? 'required' : 'optional'}${extra}`, mixed: false };
+}
+
+/** How the scheme holds the field today, in words ("holds it for Epic, Story only, required"). */
+export function schemeState(s: SchemeOption, workTypeNames: Map<string, string>, flags: WorkTypeFlags = []): string {
+  if (!s.holdsField) return 'does not hold the field';
+  const r = requirementWords(s, workTypeNames, flags);
+  return r.mixed ? `holds it${r.only}: ${r.words}` : `holds it${r.only}, ${r.words}`;
+}
+
+/** "required", "optional", "required for Epic, Story only": the Field schemes row of the snapshot card. */
+export function schemeHoldDetail(s: SchemeOption, workTypeNames: Map<string, string>, flags: WorkTypeFlags = []): string {
+  const r = requirementWords(s, workTypeNames, flags);
+  return r.mixed ? `${r.only.trim()}: ${r.words}` : `${r.words}${r.only}`;
+}
+
+/** The work types a scheme holds the field for, split by whether the field is required for them today. */
+export interface RequirementSplit {
+  required: string[];
+  optional: string[];
+}
+
+export function requirementSplit(s: Pick<SchemeOption, 'isRequired'>, flags: WorkTypeFlags, offered: readonly string[]): RequirementSplit {
+  return { required: offered.filter((id) => requiredFor(s, flags, id)), optional: offered.filter((id) => !requiredFor(s, flags, id)) };
+}
+
+/**
+ * The directions "Make required/optional in field scheme" can go that change something: required when some offered work
+ * type is optional today, optional when some is required (both when it is mixed). With no work type known, the
+ * scheme-wide setting decides.
+ */
+export function requirementDirections(s: Pick<SchemeOption, 'isRequired'>, split: RequirementSplit): ('required' | 'optional')[] {
+  if (split.required.length === 0 && split.optional.length === 0) return [s.isRequired === true ? 'optional' : 'required'];
+  const out: ('required' | 'optional')[] = [];
+  if (split.optional.length > 0) out.push('required');
+  if (split.required.length > 0) out.push('optional');
+  return out;
+}
+
+/**
+ * "name · KEY, KEY · state", and the reason when the scheme cannot take the change. The keys are shortened as
+ * projectKeysText shortens them ("all projects" when `liveProjectCount` says the scheme's projects are every one).
+ */
+export function schemeOptionLabel(s: SchemeOption, kind: SchemeKind, workTypeNames: Map<string, string>, flags: WorkTypeFlags = [], liveProjectCount: number | null = null): string {
+  const keys = projectKeysText(s.projectKeys, schemeCoversEveryProject(s, liveProjectCount)).text || 'no live project';
+  const block = schemeBlock(s, kind);
+  const state = schemeState(s, workTypeNames, flags);
+  return `${s.name}${s.isDefault ? ' (default)' : ''} · ${keys} · ${block && block !== 'does not hold the field' ? `${state} · ${block}` : state}`;
+}
+
+/** The chip's reason when no scheme can take the change. */
+export function noSchemeReason(schemes: readonly SchemeOption[], kind: SchemeKind): string {
+  if (schemes.length === 0) return 'The snapshot lists no field scheme with a live project.';
+  if (!schemes.some((s) => s.holdsField)) return 'No field scheme holds this field.';
+  return kind === 'removeFromFieldScheme'
+    ? 'Jira does not allow removing this field from any field scheme that holds it.'
+    : 'Jira does not allow changing whether this field is required in any field scheme that holds it.';
+}
+
+/** The chip label of a change kind; the field-scheme requirement chip says which way it flips the setting. */
+export function kindLabel(kind: ChangeSpec['kind'], makeRequired: boolean): string {
+  if (kind === 'setRequiredInFieldScheme') return makeRequired ? 'Make required in field scheme' : 'Make optional in field scheme';
+  return KIND_LABEL[kind];
+}
+
+/**
+ * Why a report row's Open button is disabled: the row has no Jira address (the engine gives none, for example for a
+ * field scheme, whose admin page address is not confirmed), or it has one but the site URL is not known: still being
+ * read (`siteReading`), or not read (site.info failed or gave no URL; the page header offers Try again).
+ */
+export function noLinkReason(baseUrl: string | null, link: string | null, siteReading = false): string {
+  if (link && !baseUrl) return siteReading ? 'No link: the site URL is still being read.' : 'No link: the site URL could not be read. Try again from the page header.';
+  return 'No link: this app has no Jira address for this object.';
+}
+
+/** The app version for the page header: "v1.2.3" when it looks like a version (starts with a digit), else nothing. */
+export function versionLabel(appVersion: string | null): string | null {
+  return appVersion && /^\d/.test(appVersion) ? `v${appVersion}` : null;
+}
+
+/** `/secure/...` + base URL -> absolute; an absolute link stays; null when the base URL is unknown. */
+export function siteUrl(baseUrl: string | null, link: string | null): string | null {
+  if (!link) return null;
+  if (/^https?:\/\//i.test(link)) return link;
+  if (!baseUrl) return null;
+  return `${baseUrl.replace(/\/+$/, '')}${link.startsWith('/') ? '' : '/'}${link}`;
+}
+
+export type FieldSort = 'dependents' | 'name' | 'lastUsed';
+
+export function filterFields(fields: readonly FieldSummary[], query: string): FieldSummary[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...fields];
+  return fields.filter((f) => f.field.name.toLowerCase().includes(q) || f.field.id.toLowerCase().includes(q) || fieldTypeLabel(f.field).toLowerCase().includes(q));
+}
+
+export function sortFields(fields: readonly FieldSummary[], by: FieldSort): FieldSummary[] {
+  const out = [...fields];
+  const byName = (a: FieldSummary, b: FieldSummary) => a.field.name.localeCompare(b.field.name, undefined, { sensitivity: 'base' }) || a.field.id.localeCompare(b.field.id);
+  if (by === 'name') return out.sort(byName);
+  if (by === 'lastUsed') {
+    const t = (f: FieldSummary) => (f.field.lastUsedType === 'TRACKED' && f.field.lastUsedAt ? Date.parse(f.field.lastUsedAt) : -1);
+    return out.sort((a, b) => t(a) - t(b) || byName(a, b));
+  }
+  return out.sort((a, b) => b.dependents - a.dependents || byName(a, b));
+}
+
+export interface TraceLine {
+  at: string | null;
+  stage: Stage | null;
+  kind: 'run' | 'stage' | 'warning' | 'error' | 'end';
+  status: StageMeta['status'] | 'running' | 'done' | 'failed';
+  text: string;
+}
+
+/**
+ * What a failed run leaves, from crawl.status latestRunId: a failed run stores no snapshot (src/crawl/consumer.ts
+ * finish), so the one stored, if any, is an earlier run's. With none stored, nothing stays: the page says so and asks
+ * for a new crawl.
+ */
+export function failedRunOutcome(runId: string, latestRunId: string | null): string {
+  if (latestRunId === null) return 'no snapshot is stored yet. Start a new crawl.';
+  if (latestRunId === runId) return 'the stored snapshot is from this run.';
+  return 'the earlier snapshot stays.';
+}
+
+/**
+ * The activity trace of a crawl, oldest first (newest at the bottom), built only from the status record and, for a
+ * failed run's last line, the run the stored snapshot is from (crawl.status latestRunId).
+ */
+export function traceLines(status: CrawlStatus | null, latestRunId: string | null): TraceLine[] {
+  if (!status) return [];
+  const lines: TraceLine[] = [{ at: status.startedAt, stage: null, kind: 'run', status: 'running', text: `run ${status.runId} queued` }];
+  for (const stage of STAGES) {
+    const m = status.stages[stage];
+    if (m.status === 'pending') continue;
+    const label = STAGE_LABEL[stage];
+    if (m.status === 'running') {
+      lines.push({ at: m.startedAt, stage, kind: 'stage', status: 'running', text: `${label}: reading\u2026 ${m.calls} calls so far, ${m.count} records` });
+    } else if (m.status === 'done') {
+      lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'done', text: `${label}: done, ${plural(m.count, 'record')} in ${plural(m.calls, 'call')} (${durationLabel(m.startedAt, m.finishedAt)})` });
+    } else if (isModelSkip(m)) {
+      lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'skipped', text: `${label}: ${modelSkipNote(m).replace(/^Not used/, 'not used')}` });
+      continue;
+    } else if (m.status === 'skipped') {
+      lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'skipped', text: `${label}: skipped${m.error ? ` (${m.error})` : ''}` });
+    } else {
+      lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'error', status: 'failed', text: `${label}: failed${m.error ? ` (${m.error})` : ''}` });
+    }
+    for (const w of m.warnings) lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'warning', status: m.status, text: `${label}: ${warningText(stage, w)}` });
+  }
+  if (status.state === 'done') lines.push({ at: status.finishedAt, stage: null, kind: 'end', status: 'done', text: `run ${status.runId} finished; snapshot stored` });
+  if (status.state === 'failed') lines.push({ at: status.finishedAt, stage: null, kind: 'end', status: 'failed', text: `run ${status.runId} failed; ${failedRunOutcome(status.runId, latestRunId).replace(/\.$/, '')}` });
+  return lines;
+}
+
+/**
+ * The "Not covered" list for the Overview. With a snapshot: the engine's own lines (snapshot.coverage notCovered, from
+ * src/impact/text.ts notCovered with no change named), which every impact report lists before the lines that apply only
+ * to its change, with dates in words. Without a snapshot nothing has been read: what the app never reads, whatever the
+ * crawl does.
+ */
+export function notCoveredLines(coverage: AnswerOf<'snapshot.coverage'> | null): string[] {
+  if (!coverage) return [...NEVER_READ];
+  return coverage.notCovered.map(readableDates);
+}
+
+/**
+ * A stage warning without its leading "<stage>: " (the crawl writes every warning that way; the page already names the
+ * stage next to it, so it would read "Field schemes: fieldSchemes: ...").
+ */
+export function warningText(stage: Stage, warning: string): string {
+  const prefix = `${stage}: `;
+  return warning.startsWith(prefix) ? warning.slice(prefix.length) : warning;
+}
+
+/** Distinct (id, name) options of one object kind from a report, in report order. */
+export function optionsFromReport(report: ImpactReport | null, kind: ImpactItem['objectKind']): { id: string; name: string }[] {
+  if (!report) return [];
+  const seen = new Map<string, string>();
+  for (const g of report.groups) for (const it of g.items) if (it.objectKind === kind && !seen.has(it.objectId)) seen.set(it.objectId, it.objectName);
+  return [...seen].map(([id, name]) => ({ id, name }));
+}
+
+/**
+ * Projects the field reaches, with ids, out of a report: project rows when the engine emitted them, else the ids in
+ * context rows' evidence (`projects=10000,10001`) paired with their project keys. Empty when the report gives no ids
+ * (a global context names every project by key but none by id).
+ */
+export function projectOptionsFromReport(report: ImpactReport | null): { id: string; key: string }[] {
+  if (!report) return [];
+  const byId = new Map<string, string>();
+  for (const g of report.groups) {
+    for (const it of g.items) {
+      if (it.objectKind === 'project') {
+        const key = it.projectKeys[0] ?? it.objectName.split(' ')[0] ?? it.objectId;
+        if (!byId.has(it.objectId)) byId.set(it.objectId, key);
+      }
+    }
+  }
+  if (byId.size === 0) {
+    for (const g of report.groups) {
+      for (const it of g.items) {
+        if (it.objectKind !== 'context' || !it.evidence) continue;
+        const m = /projects=([^;]+)/.exec(it.evidence);
+        if (!m || !m[1] || m[1] === '-') continue;
+        const ids = m[1].split(',').map((s) => s.trim()).filter(Boolean);
+        ids.forEach((id, i) => {
+          if (!byId.has(id)) byId.set(id, it.projectKeys[i] ?? id);
+        });
+      }
+    }
+  }
+  return [...byId].map(([id, key]) => ({ id, key })).sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function countText(n: number | null): string {
+  if (n === null) return 'unknown';
+  return n.toLocaleString();
+}
+
+const COUNT_WORDS: { key: keyof FieldSummary['counts']; one: string; many: string }[] = [
+  { key: 'screens', one: 'screen', many: 'screens' },
+  { key: 'fieldConfigs', one: 'field configuration', many: 'field configurations' },
+  { key: 'workflowRules', one: 'workflow rule', many: 'workflow rules' },
+  { key: 'filters', one: 'filter', many: 'filters' },
+  { key: 'boards', one: 'board', many: 'boards' },
+  { key: 'requestTypes', one: 'request type', many: 'request types' },
+  { key: 'automationRules', one: 'automation rule', many: 'automation rules' },
+];
+
+/**
+ * What the fieldConfigs count slot holds (src/impact/engine.ts fieldSummaries): on a field-schemes snapshot the field
+ * schemes with a live project that hold the field, otherwise the field configurations that hide or require it. null =
+ * the field model is not known yet (its answer is still loading).
+ */
+function configWords(model: FieldModel | null): { one: string; many: string } {
+  if (model === 'fieldSchemes') return { one: 'field scheme', many: 'field schemes' };
+  if (model === null) return { one: 'field scheme or configuration', many: 'field schemes or configurations' };
+  return { one: 'field configuration', many: 'field configurations' };
+}
+
+/**
+ * "2 screens · 1 field configuration · 2 workflow rules" from the non-zero counts; "nothing in the snapshot" when all are
+ * zero. The fieldConfigs slot is worded by the field model (see configWords).
+ */
+export function countsSummary(counts: FieldSummary['counts'], model: FieldModel | null = 'fieldConfigurations'): string {
+  const parts = COUNT_WORDS.filter((c) => counts[c.key] > 0).map((c) => {
+    const w = c.key === 'fieldConfigs' ? configWords(model) : c;
+    return plural(counts[c.key], w.one, w.many);
+  });
+  return parts.length === 0 ? 'nothing in the snapshot' : parts.join(' · ');
+}
+
+/**
+ * The parts of a report sentence, split on Markdown inline-code backticks: `code` parts are the backticked runs. The page
+ * shows report text as plain text, so a sentence written with `~` or `is EMPTY` in backticks would show the backticks
+ * themselves; the page renders these parts as inline code instead. Only balanced pairs count: a sentence with an odd
+ * number of backticks is one plain part, as written.
+ */
+export function inlineCodeParts(text: string): { code: boolean; text: string }[] {
+  const parts = text.split('`');
+  if (parts.length < 3 || parts.length % 2 === 0) return [{ code: false, text }];
+  return parts.map((t, i) => ({ code: i % 2 === 1, text: t })).filter((p) => p.text !== '');
+}
+
+/**
+ * The JQL of a row's issue-search link (`/issues/?jql=...`, as src/impact/links.ts builds it), or null when the link
+ * is not an issue search. A row with no evidence of its own (the "Issues may hold values" rows) shows this in Details,
+ * labelled as the link's search, so Details never opens on the consequence alone when the row rests on a search.
+ */
+export function searchOfLink(link: string | null): string | null {
+  if (link === null) return null;
+  const m = /^\/issues\/\?jql=([^&#]*)$/.exec(link);
+  if (!m) return null;
+  try {
+    const jql = decodeURIComponent(m[1]!).trim();
+    return jql === '' ? null : jql;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A request type row's evidence names its work type by id ("work type 10050"); with the snapshot's work type names
+ * this reads 'work type "Ask a question" (10050)'. An id with no known name, and evidence that already gives the name,
+ * stay as written.
+ */
+export function withWorkTypeNames(evidence: string, names: ReadonlyMap<string, string>): string {
+  return evidence.replace(/\bwork type (\d+)\b/g, (whole, id: string) => {
+    const name = names.get(id);
+    return name ? `work type "${name}" (${id})` : whole;
+  });
+}
+
+/**
+ * The "Make required" report's row for the issues without a value (MAY_CHANGE F-26, area data). The engine's headline
+ * leaves these rows out of its "N things may change" and adds "(and any issues without a value in M projects)" instead
+ * (src/impact/text.ts headline), since the snapshot cannot tell whether any issue lacks a value.
+ */
+export function isWithoutValueRow(it: Pick<ImpactItem, 'effect' | 'area' | 'rule'>): boolean {
+  return it.effect === 'MAY_CHANGE' && it.area === 'data' && it.rule === 'F-26';
+}
+
+/**
+ * The numbers on the report's four tiles, counted as the headline counts them: the May change tile leaves out the
+ * issues-without-a-value rows (`withoutValue` says how many there are, for the tile's caption), so the tile under the
+ * headline never shows a different number from the headline.
+ */
+export function reportTiles(report: Pick<ImpactReport, 'groups'>): { counts: Record<Effect, number>; withoutValue: number } {
+  const counts: Record<Effect, number> = { BREAKS: 0, MAY_CHANGE: 0, COSMETIC: 0, NONE: 0 };
+  let withoutValue = 0;
+  for (const g of report.groups) {
+    for (const it of g.items) {
+      if (isWithoutValueRow(it)) withoutValue += 1;
+      else counts[it.effect] += 1;
+    }
+  }
+  return { counts, withoutValue };
+}
+
+/**
+ * The width class of an impact report's Projects column, shared by every group's table so the columns line up from one
+ * group to the next. It follows the longest project list in the whole report (its keys joined with ", "): up to 10
+ * characters (one key, or "APPS, ITS") -> report--keys-s (7em, one line); up to 32 -> report--keys-m (10em, 16
+ * characters a line, so at most two lines, as many as 12em gives such a list); longer -> the default 12em, where a list
+ * of every project wraps between keys. What was found gets the width the Projects column does not need. The list
+ * measured is the one the cell shows (rowKeysText): at most KEY_LIST_MAX keys and "and N more projects", or "all projects".
+ */
+export function keysColumnClass(report: Pick<ImpactReport, 'groups'>, liveProjectKeys: readonly string[] | null = null): '' | 'report--keys-s' | 'report--keys-m' {
+  let longest = 0;
+  for (const g of report.groups) for (const it of g.items) longest = Math.max(longest, rowKeysText(it.projectKeys, liveProjectKeys).text.length);
+  return longest <= 10 ? 'report--keys-s' : longest <= 32 ? 'report--keys-m' : '';
+}

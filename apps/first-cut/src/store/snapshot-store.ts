@@ -1,0 +1,828 @@
+// Where a crawl's output lives in KVS, and how the impact engine reads it back as one Snapshot.
+//
+// Keys (all under `ct:`):
+//   ct:crawl:current                 CrawlStatus of the running or last run
+//   ct:crawl:next                    { runId, stage, cursor } of the one queue event the crawl chain expects next,
+//                                    written before the consumer pushes it and removed when an invocation takes it up,
+//                                    so a re-delivered or stale event finds no match and does nothing
+//   ct:snap:latest                   { runId, asOf } of the last completed run
+//   ct:snap:<runId>:status           the CrawlStatus a run finished with, written before ct:snap:latest names it, so the
+//                                    latest snapshot keeps its stage metas (and so its field model) while another run is
+//                                    current (a re-crawl that is running, or one that failed)
+//   ct:snap:<runId>:<arrayKey>:meta  { chunks: number, count: number, parts?: { [n]: k }, gen?: g }
+//   ct:snap:<runId>:<arrayKey>:g<g>:<n>  one chunk of write generation g: an array of records, kept under CHUNK_BYTES
+//                                    when serialised (generation 0, a meta without `gen`, is a value stored before
+//                                    generations: its chunks are ct:snap:<runId>:<arrayKey>:<n>)
+//   ct:snap:<runId>:<arrayKey>:g<g>:<n>.<j>  part j of chunk n when that chunk is one record too big for one value (a
+//                                    field scheme holding ~12,000 fields): the chunk's JSON text cut into k pieces of
+//                                    { part: string }, each under CHUNK_BYTES; the meta's `parts` names such chunks
+//   ct:snap:<runId>:warnings:<stage>(:meta, :g<g>:<n>)  the full warnings of a stage of the status the run finished
+//                                    with, when ct:snap:<runId>:status is too big to hold them (see STATUS_INLINE_BYTES)
+//   ct:crawl:current:warnings:<stage>(:meta, :g<g>:<n>)  the same for ct:crawl:current (outside ct:snap:, so removing
+//                                    a failed run's keys leaves the status page its warnings)
+//   ct:auto:import                   AutomationImport without its refs and rule ids, plus { chunks, refCount, parts?,
+//                                    gen?, ids: { chunks, count, parts?, gen } } (independent of runs): one meta naming
+//                                    both the refs' and the rule ids' chunks, so the two are swapped by one set
+//   ct:auto:import:g<g>:<n>          one chunk of the import's refs (split into <n>.<j> parts the same way)
+//   ct:auto:import:ids:g<g>:<n>      one chunk of the rule ids (an export of ~6,300 rules has more ids than one value
+//                                    holds)
+//   ct:auto:import:ids               only in an import stored by an earlier version: { chunks, count, parts?, gen? } of the
+//                                    rule ids; read when ct:auto:import has no `ids`, removed by the next write
+// Every chunked value is written atomically: the chunks of a new generation go under new keys, then one set of the meta
+// names that generation, and only then are the old generation's keys removed. A write that fails part way leaves the
+// meta naming the old generation, whose keys it never touched, so a reader gets the previous value whole, never a mix.
+// A reader that took the old meta just before the swap can find the old keys gone: it reads the meta again and the
+// value it now names (readConsistent); a chunk missing under a meta that did not change throws, never a shorter value.
+// A delete removes the meta before the chunks, so no meta is ever left naming chunks that are gone.
+//   ct:site:baseUrl                  { baseUrl } of the site, from GET /rest/api/3/serverInfo (independent of runs)
+// Chunk size is measured in UTF-8 bytes (what Forge's 240 KiB value limit counts), not in UTF-16 code units.
+// Personal data: the app stores none. Versions up to 3.3.0 stored each saved filter's owner (ownerAccountId,
+// ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses). Every array read
+// goes through scrubStoredRecords, so such a record is never served. Reads never write (overlapping writers of one
+// array could leave its meta naming chunks another one deleted): the consumer rewrites a published run's arrays scrubbed
+// (scrubRun), and a finished crawl deletes every other run, so what an earlier version stored leaves KVS when the first
+// crawl after the upgrade finishes.
+import type { AutomationImport, AutomationRef, CrawlStatus, Snapshot, Stage, StageMeta } from '../model/types';
+import { STAGES, STAGE_OUTPUTS, emptySnapshot } from '../model/types';
+import { hasAccountIdOrEmail, redactJqlUsers } from '../crawl/jql-redact';
+import type { KvsLike } from './kvs';
+
+export const CHUNK_BYTES = 150_000;
+const KEY_CURRENT = 'ct:crawl:current';
+const KEY_NEXT_EVENT = 'ct:crawl:next';
+
+/** The queue event the crawl chain expects next (see ct:crawl:next above). */
+export interface ExpectedEvent {
+  runId: string;
+  stage: Stage;
+  cursor: string | null;
+}
+const KEY_LATEST = 'ct:snap:latest';
+const KEY_AUTO = 'ct:auto:import';
+const KEY_BASE_URL = 'ct:site:baseUrl';
+
+export type ArrayKey = Exclude<keyof Snapshot, 'runId' | 'asOf' | 'stages' | 'automation'>;
+
+/** Every array key any stage writes. */
+export const ARRAY_KEYS: readonly ArrayKey[] = [...new Set(STAGES.flatMap((s) => STAGE_OUTPUTS[s] as readonly ArrayKey[]))];
+
+export function snapKey(runId: string, arrayKey: ArrayKey, part: number | 'meta'): string {
+  return `ct:snap:${runId}:${arrayKey}:${part}`;
+}
+
+/** The key of the CrawlStatus a completed run finished with. 'status' is not an ArrayKey, so it never meets a chunk key. */
+export function runStatusKey(runId: string): string {
+  return `ct:snap:${runId}:status`;
+}
+
+/** The key of chunk `part` of a run's array in write generation `gen` (0: a value stored before generations). */
+export function snapChunkKey(runId: string, arrayKey: ArrayKey, gen: number, part: number): string {
+  return gen === 0 ? snapKey(runId, arrayKey, part) : `ct:snap:${runId}:${arrayKey}:g${gen}:${part}`;
+}
+
+export function autoKey(part: number, gen = 0): string {
+  return gen === 0 ? `${KEY_AUTO}:${part}` : `${KEY_AUTO}:g${gen}:${part}`;
+}
+
+const KEY_AUTO_IDS = `${KEY_AUTO}:ids`;
+
+export function autoIdsKey(part: number, gen = 0): string {
+  return gen === 0 ? `${KEY_AUTO_IDS}:${part}` : `${KEY_AUTO_IDS}:g${gen}:${part}`;
+}
+
+/** The base key of the full warnings of a stage, kept outside a status too big to hold them (see setCurrent). */
+export function warningsKey(owner: 'current' | { runId: string }, stage: Stage): string {
+  return owner === 'current' ? `${KEY_CURRENT}:warnings:${stage}` : `ct:snap:${owner.runId}:warnings:${stage}`;
+}
+
+/** The UTF-8 size of one record's JSON plus its separating comma. */
+export function recordBytes(r: unknown): number {
+  return Buffer.byteLength(JSON.stringify(r), 'utf8') + 1;
+}
+
+/**
+ * Splits records into chunks whose JSON stays under `limit` bytes. A single oversized record gets its own chunk; the
+ * store then writes that chunk's JSON text in parts (splitText), so no record is ever too big to store.
+ */
+export function chunkRecords<T>(records: readonly T[], limit = CHUNK_BYTES): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let size = 2;
+  for (const r of records) {
+    const len = recordBytes(r);
+    if (current.length > 0 && size + len > limit) {
+      chunks.push(current);
+      current = [];
+      size = 2;
+    }
+    current.push(r);
+    size += len;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/** Bytes a part value adds around its text: `{"part":` and `}`. */
+const PART_OVERHEAD = Buffer.byteLength('{"part":}', 'utf8');
+
+/**
+ * Cuts a JSON text into pieces whose stored value ({ part: piece }, the piece JSON-escaped) stays under `limit` UTF-8
+ * bytes. Never cuts between the two halves of a surrogate pair. Joining the pieces gives the text back.
+ */
+export function splitText(text: string, limit = CHUNK_BYTES): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let len = Math.min(text.length - i, limit);
+    for (;;) {
+      let end = i + len;
+      const last = text.charCodeAt(end - 1);
+      if (end < text.length && last >= 0xd800 && last <= 0xdbff) end = end - 1 > i ? end - 1 : end + 1;
+      const piece = text.slice(i, end);
+      const bytes = Buffer.byteLength(JSON.stringify(piece), 'utf8') + PART_OVERHEAD;
+      if (bytes <= limit || end - i <= 2) {
+        out.push(piece);
+        i = end;
+        break;
+      }
+      len = Math.max(1, Math.floor(((end - i) * limit) / bytes) - 1);
+    }
+  }
+  return out;
+}
+
+/** The key of part j of a chunk stored in parts. */
+export function partKey(chunkKey: string, j: number): string {
+  return `${chunkKey}.${j}`;
+}
+
+/** chunk index -> number of parts, for the chunks stored in parts */
+type Parts = Record<string, number>;
+
+interface ChunkMeta {
+  chunks: number;
+  count: number;
+  parts?: Parts;
+  /** the write generation whose keys hold the chunks (absent: 0, a value stored before generations) */
+  gen?: number;
+}
+
+/** Where one chunked value's chunks are: how many, their write generation, and which are stored in parts. */
+interface ChunkDesc {
+  chunks: number;
+  gen: number;
+  parts?: Parts;
+}
+
+/** A chunk key for write generation `gen`. */
+type GenKey = (part: number, gen: number) => string;
+
+function genOf(meta: { gen?: unknown } | null | undefined): number {
+  const g = meta?.gen;
+  return typeof g === 'number' && Number.isInteger(g) && g > 0 ? g : 0;
+}
+
+function partsOf(meta: { parts?: unknown } | null | undefined): Parts {
+  const p = meta?.parts;
+  if (!p || typeof p !== 'object') return {};
+  const out: Parts = {};
+  for (const [k, v] of Object.entries(p as Record<string, unknown>)) if (typeof v === 'number' && v > 0) out[k] = v;
+  return out;
+}
+
+/** A status whose JSON is over this many UTF-8 bytes keeps the warnings of its biggest stages outside its own value. */
+export const STATUS_INLINE_BYTES = 160 * 1024;
+/** At most this many bytes of warnings stay inline for a stage whose full warnings are kept outside the status. */
+export const STAGE_INLINE_WARNING_BYTES = 4 * 1024;
+/** A warning longer than this is cut in the inline copy. */
+const INLINE_LINE_CHARS = 300;
+const OVERFLOW_RE = /^… and (\d+) more warnings? not kept$/;
+
+/** A status as stored: the stages named in warningsOutside hold a short copy; their full warnings are under warningsKey. */
+type StoredStatus = CrawlStatus & { warningsOutside?: unknown };
+type StatusOwner = 'current' | { runId: string };
+
+const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
+
+/** One warning cut for the inline copy: at a `;` when the line lists fields, never inside a surrogate pair. */
+function cutLine(w: string): string {
+  if (w.length <= INLINE_LINE_CHARS) return w;
+  let cut = w.slice(0, INLINE_LINE_CHARS);
+  const semi = cut.lastIndexOf(';');
+  if (semi > INLINE_LINE_CHARS / 2) cut = cut.slice(0, semi + 1);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return `${cut} …`;
+}
+
+/**
+ * The short copy of a stage's warnings that stays inline when the full list is kept outside the status: the first lines,
+ * each cut to INLINE_LINE_CHARS, within STAGE_INLINE_WARNING_BYTES, then a line counting what it left out (merged with
+ * the stage's own counting line). Only a reader that cannot get the full list back ever sees it.
+ */
+export function inlineWarnings(warnings: readonly string[]): string[] {
+  const lastLine = warnings[warnings.length - 1];
+  const overflow = lastLine === undefined ? null : OVERFLOW_RE.exec(lastLine);
+  const lines = overflow ? warnings.slice(0, -1) : warnings;
+  const out: string[] = [];
+  let used = 2 + 48; // the brackets, and room for the counting line
+  for (const w of lines) {
+    const line = cutLine(w);
+    const b = jsonBytes(line) + 1;
+    if (used + b > STAGE_INLINE_WARNING_BYTES) break;
+    out.push(line);
+    used += b;
+  }
+  const n = lines.length - out.length + (overflow ? Number(overflow[1]) : 0);
+  if (n > 0) out.push(`… and ${n} more warning${n === 1 ? '' : 's'} not kept`);
+  return out;
+}
+
+/** FNV-1a of a text, to tell whether the warnings kept outside already hold this list. */
+function textSig(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${text.length}:${h.toString(16)}`;
+}
+
+/**
+ * What ct:auto:import holds: the import without its refs (in ct:auto:import:<n>) and rule ids (in ct:auto:import:ids:<n>).
+ * An import stored before the ids moved out keeps `ruleIds` here (and one stored before the refs moved out, `refs`).
+ */
+type AutoMeta = Omit<AutomationImport, 'refs' | 'ruleIds'> & {
+  chunks: number;
+  refCount: number;
+  refs?: AutomationRef[];
+  ruleIds?: string[];
+  parts?: Parts;
+  gen?: number;
+  /** where the rule ids are; absent in an import stored before: then ct:auto:import:ids names them */
+  ids?: ChunkDesc & { count: number };
+};
+
+function isIdsDesc(v: unknown): v is ChunkDesc & { count: number } {
+  return !!v && typeof v === 'object' && typeof (v as { chunks?: unknown }).chunks === 'number';
+}
+
+/**
+ * A chunk or part that a meta names is not in KVS. In normal running this only happens to a read that took the meta
+ * just before a replace (or a delete) of the value removed the old generation's keys: the read is then repeated on the
+ * meta as it is now. It is never answered as a shorter value.
+ */
+export class StoredValueIncompleteError extends Error {
+  constructor(readonly key: string) {
+    super(`KVS: ${key} is missing; the stored value is incomplete`);
+    this.name = 'StoredValueIncompleteError';
+  }
+}
+
+/**
+ * The stage metas getCurrent answered with their short inline copy because their full warnings were not stored for the
+ * run. Kept in memory only: such a meta is never saved as the stage's warnings (packStatus) nor served as a snapshot.
+ */
+const shortCopies = new WeakSet<StageMeta>();
+
+/** Whether a stage meta read back by getCurrent holds only the short copy of its warnings (see readStatus). */
+export function hasShortWarnings(meta: StageMeta | undefined): boolean {
+  return !!meta && shortCopies.has(meta);
+}
+
+/** A save refused because a stage holds only the short copy of its warnings (see packStatus). */
+export class ShortWarningsSaveError extends Error {
+  constructor(readonly stages: readonly Stage[]) {
+    super(`the full warnings of the ${stages.join(', ')} stage${stages.length === 1 ? '' : 's'} could not be read back from storage, so the crawl status was not saved with only their first lines`);
+    this.name = 'ShortWarningsSaveError';
+  }
+}
+
+/** How many times one chunked value is read when its meta keeps changing under the read. */
+export const CHUNKED_READ_ATTEMPTS = 4;
+
+/** The keys a stored FilterRec may have; any other key (an owner stored by 3.3.0 or earlier) is dropped when read. */
+const FILTER_KEYS: readonly string[] = ['id', 'name', 'jql', 'sharing', 'sharedProjectIds', 'favouritedCount', 'subscriptionCount'];
+
+const redactText = (v: unknown): unknown => (typeof v === 'string' ? redactJqlUsers(v) : v);
+
+function scrubFilter(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of FILTER_KEYS) if (k in r) out[k] = k === 'jql' ? redactText(r[k]) : r[k];
+  return out;
+}
+
+function scrubBoard(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  // a board in a user's profile: 3.3.0 stored the user's location key and id as its project
+  for (const k of ['projectKey', 'projectId']) if (typeof out[k] === 'string' && hasAccountIdOrEmail(out[k] as string)) out[k] = null;
+  if (typeof out['subFilterJql'] === 'string') out['subFilterJql'] = redactText(out['subFilterJql']);
+  if (Array.isArray(out['quickFilters'])) {
+    out['quickFilters'] = out['quickFilters'].map((q: unknown) => (q && typeof q === 'object' && !Array.isArray(q) ? { ...(q as Record<string, unknown>), jql: redactText((q as Record<string, unknown>)['jql']) } : q));
+  }
+  return out;
+}
+
+/**
+ * The records of one array with the personal data an earlier version stored taken out: a filter keeps only the
+ * FilterRec keys (no owner), and filter, quick filter and sub-filter JQL go through redactJqlUsers (account ids, emails
+ * and system user clause values become "(user)"); a board's project key or id shaped like an account id becomes null.
+ * Other arrays are answered as they are. `changed`: whether any record differs from what was stored.
+ */
+export function scrubStoredRecords(arrayKey: ArrayKey, records: readonly unknown[]): { records: unknown[]; changed: boolean } {
+  const scrub = arrayKey === 'filters' ? scrubFilter : arrayKey === 'boards' ? scrubBoard : null;
+  if (scrub === null) return { records: [...records], changed: false };
+  let changed = false;
+  const out = records.map((r) => {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return r;
+    const s = scrub(r as Record<string, unknown>);
+    if (!changed && JSON.stringify(s) !== JSON.stringify(r)) changed = true;
+    return s;
+  });
+  return { records: out, changed };
+}
+
+/** The arrays an earlier version could have stored personal data in (scrubStoredRecords). */
+const SCRUBBED_KEYS: readonly ArrayKey[] = ['filters', 'boards'];
+
+/** How many times readSnapshot re-reads the latest run when the run it was reading is replaced (and deleted) under it. */
+const SNAPSHOT_RUN_ATTEMPTS = 3;
+
+export class SnapshotStore {
+  constructor(private readonly kvs: KvsLike) {}
+
+  /**
+   * The running or last run's status, with every stage's warnings whole (see setCurrent). A KVS error while reading the
+   * warnings kept outside is thrown, never answered as the short copy. Only when their meta is gone (or names another
+   * run) and the status did not change does a stage keep its short copy, marked (hasShortWarnings) so that no save
+   * stores it as the stage's warnings.
+   */
+  async getCurrent(): Promise<CrawlStatus | null> {
+    return this.readStatus(KEY_CURRENT, 'current', true);
+  }
+
+  /**
+   * Saves ct:crawl:current, one KVS value (Forge: 240 KiB). When the status is over STATUS_INLINE_BYTES (a stage's folded
+   * per-field warning line lists thousands of fields), the warnings of its biggest stages are first written as a
+   * chunked value of their own (warningsKey), and the status keeps a short copy of them; getCurrent puts the full lists
+   * back, so every reader sees the warnings whole.
+   */
+  async setCurrent(status: CrawlStatus): Promise<void> {
+    await this.kvs.set(KEY_CURRENT, await this.packStatus(status, 'current'));
+  }
+
+  /** The status to store: the status itself when small enough, else with the biggest stages' warnings kept outside. */
+  private async packStatus(status: CrawlStatus, owner: StatusOwner): Promise<StoredStatus> {
+    // a short copy is never stored as a stage's warnings: the per-field marks it cut off would read as "read". A failed
+    // run is never published, so its status may keep the short copy (with its counting line) and record why it failed.
+    const short = STAGES.filter((s) => hasShortWarnings(status.stages[s]));
+    if (short.length > 0 && status.state !== 'failed') throw new ShortWarningsSaveError(short);
+    let total = jsonBytes(status);
+    if (total <= STATUS_INLINE_BYTES) return status;
+    const stages = { ...status.stages };
+    const outside: Stage[] = [];
+    const bySize = STAGES.map((s) => [s, jsonBytes(status.stages[s]?.warnings ?? [])] as const).sort((a, b) => b[1] - a[1]);
+    for (const [stage, size] of bySize) {
+      if (total <= STATUS_INLINE_BYTES) break;
+      const meta = status.stages[stage];
+      if (!meta) continue;
+      const inline = inlineWarnings(meta.warnings);
+      const inlineSize = jsonBytes(inline);
+      if (inlineSize >= size) continue;
+      await this.writeWarnings(owner, status.runId, stage, meta.warnings);
+      stages[stage] = { ...meta, warnings: inline };
+      outside.push(stage);
+      total -= size - inlineSize;
+    }
+    return outside.length === 0 ? status : { ...status, stages, warningsOutside: outside };
+  }
+
+  /**
+   * The status under `key` with the full warnings of the stages kept outside put back. A KVS error is thrown. A stage
+   * whose full warnings are not there for this run (their meta is gone, or names another run) gets the status read
+   * again: a status that changed meanwhile is unpacked anew (up to CHUNKED_READ_ATTEMPTS reads). When it did not change,
+   * `shortCopyOk` (ct:crawl:current, for the status page) answers the stage's short copy, marked by hasShortWarnings;
+   * otherwise StoredValueIncompleteError is thrown (a run's own status: readSnapshot then re-reads the latest run).
+   */
+  private async readStatus(key: string, owner: StatusOwner, shortCopyOk: boolean): Promise<CrawlStatus | null> {
+    let lastJson: string | null = null;
+    for (let attempt = 0; ; attempt++) {
+      const stored = await this.kvs.get<StoredStatus>(key);
+      if (!stored) return null;
+      const json = JSON.stringify(stored);
+      const { status, missing } = await this.unpackStatus(stored, owner);
+      if (missing.length === 0) return status;
+      if (json !== lastJson && attempt + 1 < CHUNKED_READ_ATTEMPTS) {
+        lastJson = json;
+        continue;
+      }
+      const first = this.warningsKeyOf(owner, missing[0]!).metaKey;
+      if (!shortCopyOk) throw new StoredValueIncompleteError(first);
+      for (const s of missing) shortCopies.add(status.stages[s]);
+      return status;
+    }
+  }
+
+  /**
+   * A stored status with the full warnings of the stages kept outside put back; `missing` names the stages whose full
+   * warnings are not stored for this run (they keep the short copy). A KVS error, or a chunk gone under an unchanged meta
+   * (StoredValueIncompleteError), is thrown: it is never answered as the short copy.
+   */
+  private async unpackStatus(stored: StoredStatus, owner: StatusOwner): Promise<{ status: CrawlStatus; missing: Stage[] }> {
+    const { warningsOutside, ...status } = stored;
+    if (!Array.isArray(warningsOutside) || warningsOutside.length === 0) return { status, missing: [] };
+    const stages = { ...status.stages };
+    const missing: Stage[] = [];
+    await Promise.all(
+      warningsOutside.map(async (stage: unknown) => {
+        if (typeof stage !== 'string' || !(STAGES as readonly string[]).includes(stage)) return;
+        const s = stage as Stage;
+        if (!stages[s]) return;
+        const full = await this.readWarnings(owner, status.runId, s);
+        if (full) stages[s] = { ...stages[s], warnings: full };
+        else {
+          stages[s] = { ...stages[s], warnings: [...stages[s].warnings] };
+          missing.push(s);
+        }
+      }),
+    );
+    return { status: { ...status, stages }, missing: STAGES.filter((s) => missing.includes(s)) };
+  }
+
+  private warningsKeyOf(owner: StatusOwner, stage: Stage): { metaKey: string; keyOf: GenKey } {
+    const base = warningsKey(owner, stage);
+    return { metaKey: `${base}:meta`, keyOf: (i, g) => `${base}:g${g}:${i}` };
+  }
+
+  /** Writes a stage's full warnings outside the status, unless the value there already holds exactly this list. */
+  private async writeWarnings(owner: StatusOwner, runId: string, stage: Stage, warnings: readonly string[]): Promise<void> {
+    const { metaKey, keyOf } = this.warningsKeyOf(owner, stage);
+    const sig = textSig(JSON.stringify(warnings));
+    const old = await this.kvs.get<{ runId?: unknown; sig?: unknown }>(metaKey);
+    if (old && old.runId === runId && old.sig === sig) return;
+    await this.writeChunks(warnings, keyOf, metaKey, (n) => ({ chunks: n, count: warnings.length, runId, sig }));
+  }
+
+  /**
+   * A stage's full warnings kept outside the status of this run; null only when none are stored for this run (no meta,
+   * or a meta of another run). A read that overlaps a rewrite of them is repeated on the new meta (readConsistent); any
+   * other failure (a KVS error, a chunk gone under an unchanged meta) is thrown, never answered as null.
+   */
+  private async readWarnings(owner: StatusOwner, runId: string, stage: Stage): Promise<string[] | null> {
+    const { metaKey, keyOf } = this.warningsKeyOf(owner, stage);
+    return this.readConsistent<ChunkMeta & { runId?: unknown }, string[] | null>(
+      metaKey,
+      async (meta) => (meta.runId !== runId ? null : this.readChunks<string>(meta, keyOf)),
+      null,
+    );
+  }
+
+  async getExpectedEvent(): Promise<ExpectedEvent | null> {
+    return (await this.kvs.get<ExpectedEvent>(KEY_NEXT_EVENT)) ?? null;
+  }
+
+  async setExpectedEvent(event: ExpectedEvent): Promise<void> {
+    await this.kvs.set(KEY_NEXT_EVENT, { runId: event.runId, stage: event.stage, cursor: event.cursor });
+  }
+
+  async clearExpectedEvent(): Promise<void> {
+    await this.kvs.delete(KEY_NEXT_EVENT);
+  }
+
+  async getLatest(): Promise<{ runId: string; asOf: string } | null> {
+    return (await this.kvs.get<{ runId: string; asOf: string }>(KEY_LATEST)) ?? null;
+  }
+
+  async setLatest(runId: string, asOf: string): Promise<void> {
+    await this.kvs.set(KEY_LATEST, { runId, asOf });
+  }
+
+  /** Keeps the status a run finished with under the run's own keys (call it before setLatest names the run). */
+  async setRunStatus(status: CrawlStatus): Promise<void> {
+    await this.kvs.set(runStatusKey(status.runId), await this.packStatus(status, { runId: status.runId }));
+  }
+
+  /**
+   * The status a run finished with, with every stage's warnings whole (see setCurrent). Never the short copy: a KVS error
+   * is thrown, and full warnings that are not stored for the run throw StoredValueIncompleteError.
+   */
+  async getRunStatus(runId: string): Promise<CrawlStatus | null> {
+    return this.readStatus(runStatusKey(runId), { runId }, false);
+  }
+
+  /**
+   * Writes a chunked value atomically: the chunks under keyOf(i, g) of a new write generation g (one past the old
+   * meta's), then the meta naming g, then removes the old generation's keys. A chunk whose JSON is over CHUNK_BYTES (one
+   * record too big for a chunk) is written as parts under keyOf(i, g).<j>, and the meta's `parts` says so. When a set
+   * fails before the meta is written, the old meta still names the old generation, whose keys were not touched, so a
+   * reader gets the previous value whole; the new generation's keys written so far are left for the next write of the
+   * same generation (or deleteRun's listing) to replace.
+   */
+  private async writeChunks(records: readonly unknown[], keyOf: GenKey, metaKey: string, meta: (chunks: number) => object): Promise<number> {
+    const old = await this.kvs.get<{ chunks?: unknown; parts?: unknown; gen?: unknown }>(metaKey);
+    const oldKeys = old ? this.chunkKeys(old, keyOf) : [];
+    const gen = genOf(old) + 1;
+    const desc = await this.writeChunkData(records, keyOf, gen);
+    const m = { ...meta(desc.chunks), gen };
+    await this.kvs.set(metaKey, desc.parts ? { ...m, parts: desc.parts } : m);
+    for (const key of oldKeys) await this.kvs.delete(key);
+    return desc.chunks;
+  }
+
+  /**
+   * Writes the chunks (and parts) of one chunked value under generation `gen`, without any meta: the caller sets the
+   * meta that names them. Answers the descriptor a meta holds for them.
+   */
+  private async writeChunkData(records: readonly unknown[], keyOf: GenKey, gen: number): Promise<ChunkDesc> {
+    const chunks = chunkRecords(records);
+    const parts: Parts = {};
+    for (let i = 0; i < chunks.length; i++) {
+      const json = JSON.stringify(chunks[i]);
+      if (Buffer.byteLength(json, 'utf8') <= CHUNK_BYTES) {
+        await this.kvs.set(keyOf(i, gen), chunks[i]);
+        continue;
+      }
+      const pieces = splitText(json);
+      for (let j = 0; j < pieces.length; j++) await this.kvs.set(partKey(keyOf(i, gen), j), { part: pieces[j] });
+      parts[String(i)] = pieces.length;
+    }
+    return Object.keys(parts).length > 0 ? { chunks: chunks.length, gen, parts } : { chunks: chunks.length, gen };
+  }
+
+  /**
+   * The records of the chunks a meta names. Throws StoredValueIncompleteError when a chunk or a part it names is absent:
+   * a value is answered whole or not at all.
+   */
+  private async readChunks<T>(meta: { chunks?: unknown; parts?: unknown; gen?: unknown }, keyOf: GenKey): Promise<T[]> {
+    const count = typeof meta.chunks === 'number' ? meta.chunks : 0;
+    const parts = partsOf(meta);
+    const gen = genOf(meta);
+    const read = async (i: number): Promise<T[]> => {
+      const k = parts[String(i)];
+      if (!k) {
+        const chunk = await this.kvs.get<T[]>(keyOf(i, gen));
+        if (!Array.isArray(chunk)) throw new StoredValueIncompleteError(keyOf(i, gen));
+        return chunk;
+      }
+      const pieces = await Promise.all(Array.from({ length: k }, (_, j) => this.kvs.get<{ part?: unknown }>(partKey(keyOf(i, gen), j))));
+      const missing = pieces.findIndex((p) => typeof p?.part !== 'string');
+      if (missing >= 0) throw new StoredValueIncompleteError(partKey(keyOf(i, gen), missing));
+      return JSON.parse(pieces.map((p) => p!.part as string).join('')) as T[];
+    };
+    const chunks = await Promise.all(Array.from({ length: count }, (_, i) => read(i)));
+    return chunks.flat() as T[];
+  }
+
+  /**
+   * Reads the meta under metaKey and then the value it names (`read`). When a chunk it names is gone, the meta is read
+   * again: a meta that changed (the value was replaced, or removed, during the read) is read anew, up to
+   * CHUNKED_READ_ATTEMPTS times; a meta that did not change names a value that is truly incomplete, and the error is
+   * rethrown. Answers `absent` when there is no meta (any longer).
+   */
+  private async readConsistent<M, R>(metaKey: string, read: (meta: M) => Promise<R>, absent: R): Promise<R> {
+    let lastMeta: string | null = null;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < CHUNKED_READ_ATTEMPTS; attempt++) {
+      const meta = await this.kvs.get<M>(metaKey);
+      if (meta === undefined || meta === null) return absent;
+      const metaJson = JSON.stringify(meta);
+      if (lastMeta !== null && metaJson === lastMeta) throw lastError;
+      try {
+        return await read(meta);
+      } catch (e) {
+        if (!(e instanceof StoredValueIncompleteError)) throw e;
+        lastMeta = metaJson;
+        lastError = e;
+      }
+    }
+    throw lastError;
+  }
+
+  /** Every key a chunked value uses, from its meta: the chunks of its generation, and the parts of chunks stored in parts. */
+  private chunkKeys(meta: { chunks?: unknown; parts?: unknown; gen?: unknown } | null | undefined, keyOf: GenKey): string[] {
+    const count = typeof meta?.chunks === 'number' ? meta.chunks : 0;
+    const parts = partsOf(meta);
+    const gen = genOf(meta);
+    const keys: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const k = parts[String(i)] ?? 0;
+      if (k === 0) keys.push(keyOf(i, gen));
+      for (let j = 0; j < k; j++) keys.push(partKey(keyOf(i, gen), j));
+    }
+    return keys;
+  }
+
+  /** Writes one array of a run, replacing any earlier chunks of the same array. */
+  async writeArray<K extends ArrayKey>(runId: string, arrayKey: K, records: Snapshot[K]): Promise<{ chunks: number }> {
+    const chunks = await this.writeChunks(records as readonly unknown[], (i, g) => snapChunkKey(runId, arrayKey, g, i), snapKey(runId, arrayKey, 'meta'), (n) => ({ chunks: n, count: records.length }));
+    return { chunks };
+  }
+
+  /**
+   * One array of a run, whole: [] when it was never written (or was removed during the read). A read that overlaps a
+   * rewrite of the array is repeated on the new meta; a chunk missing under an unchanged meta throws
+   * StoredValueIncompleteError, never a shorter array.
+   */
+  async readArray<K extends ArrayKey>(runId: string, arrayKey: K): Promise<Snapshot[K]> {
+    return (await this.readArrayScrubbed(runId, arrayKey)).records as Snapshot[K];
+  }
+
+  /** readArray, and whether the stored records held personal data that scrubStoredRecords took out. */
+  private async readArrayScrubbed(runId: string, arrayKey: ArrayKey): Promise<{ records: unknown[]; changed: boolean }> {
+    const keyOf: GenKey = (i, g) => snapChunkKey(runId, arrayKey, g, i);
+    const records = await this.readConsistent<ChunkMeta, unknown[]>(snapKey(runId, arrayKey, 'meta'), (meta) => this.readChunks<unknown>(meta, keyOf), []);
+    return scrubStoredRecords(arrayKey, records);
+  }
+
+  /**
+   * Rewrites a run's filters and boards when they hold personal data an earlier version stored (scrubStoredRecords):
+   * the scrubbed records as a new generation, the old keys removed. An array never written is left alone. Answers the
+   * arrays rewritten. Only for a run no stage is writing (a published one): the consumer calls it when it publishes.
+   */
+  async scrubRun(runId: string): Promise<ArrayKey[]> {
+    const rewritten: ArrayKey[] = [];
+    for (const k of SCRUBBED_KEYS) {
+      if ((await this.kvs.get(snapKey(runId, k, 'meta'))) == null) continue;
+      const { records, changed } = await this.readArrayScrubbed(runId, k);
+      if (!changed) continue;
+      await this.writeArray(runId, k, records as never);
+      rewritten.push(k);
+    }
+    return rewritten;
+  }
+
+  /**
+   * Reads the completed snapshot named by ct:snap:latest (or a given run). Null when no crawl has completed. The stage
+   * metas come from the status the run finished with (ct:snap:<runId>:status); only when that is missing (a run still
+   * going, or one stored before that key existed) from ct:crawl:current, and only when that is the same run.
+   * A finishing crawl names its run in ct:snap:latest and then deletes the previous run's keys, so a read of the latest
+   * run can find a chunk gone (StoredValueIncompleteError) or an array removed (read as []): when ct:snap:latest names
+   * another run once the read is over, the read is repeated on that run (up to SNAPSHOT_RUN_ATTEMPTS reads; the last
+   * one is answered as read, and src/resolver.ts snapshotOrThrow checks ct:snap:latest again). A chunk gone while
+   * ct:snap:latest still names the run (or of a run given by id) throws, never a partial snapshot.
+   */
+  async readSnapshot(runId?: string): Promise<Snapshot | null> {
+    for (let attempt = 1; ; attempt++) {
+      const latest = runId ? { runId, asOf: '' } : await this.getLatest();
+      if (!latest) return null;
+      let snap: Snapshot;
+      try {
+        snap = await this.readSnapshotOf(latest);
+      } catch (e) {
+        if (runId || !(e instanceof StoredValueIncompleteError) || attempt >= SNAPSHOT_RUN_ATTEMPTS) throw e;
+        const now = await this.getLatest();
+        if (!now || now.runId === latest.runId) throw e;
+        continue;
+      }
+      if (runId || attempt >= SNAPSHOT_RUN_ATTEMPTS) return snap;
+      const now = await this.getLatest();
+      if (!now || now.runId === latest.runId) return snap;
+    }
+  }
+
+  /** One run's snapshot, as stored; it writes nothing (see the header: records are served scrubbed). */
+  private async readSnapshotOf(latest: { runId: string; asOf: string }): Promise<Snapshot> {
+    const [runStatus, automation, arrays] = await Promise.all([
+      this.getRunStatus(latest.runId),
+      this.getAutomation(),
+      Promise.all(ARRAY_KEYS.map(async (k) => [k, await this.readArrayScrubbed(latest.runId, k)] as const)),
+    ]);
+    // ct:crawl:current only when the run's own status is missing (a run stored before that key existed)
+    const current = runStatus && runStatus.runId === latest.runId ? null : await this.getCurrent();
+    const status = runStatus && runStatus.runId === latest.runId ? runStatus : current && current.runId === latest.runId ? current : null;
+    // a snapshot is never judged on the short copy of a stage's warnings
+    const short = status ? STAGES.find((s) => hasShortWarnings(status.stages[s])) : undefined;
+    if (short) throw new StoredValueIncompleteError(`${warningsKey('current', short)}:meta`);
+    const snap = emptySnapshot(latest.runId, latest.asOf);
+    if (status) snap.stages = status.stages;
+    if (!snap.asOf && status) snap.asOf = status.finishedAt ?? status.startedAt;
+    for (const [k, { records }] of arrays) (snap as unknown as Record<string, unknown>)[k] = records;
+    snap.automation = automation;
+    return snap;
+  }
+
+  /**
+   * Removes every key of a run: each array's meta, then the chunks it named (the same for the stage warnings its status
+   * kept outside), then (as the key listing is only eventually consistent) whatever a prefix listing still finds.
+   * The meta goes first, so a delete that stops part way never leaves a meta naming chunks that are gone (a reader would
+   * get StoredValueIncompleteError for good); the chunks it leaves are found by the prefix listing of a later delete.
+   * Answers how many keys were deleted.
+   */
+  async deleteRun(runId: string): Promise<number> {
+    let removed = 0;
+    for (const k of ARRAY_KEYS) {
+      const metaKey = snapKey(runId, k, 'meta');
+      const meta = await this.kvs.get<ChunkMeta>(metaKey);
+      if (!meta) continue;
+      const keys = this.chunkKeys(meta, (i, g) => snapChunkKey(runId, k, g, i));
+      await this.kvs.delete(metaKey);
+      for (const key of keys) await this.kvs.delete(key);
+      removed += keys.length + 1;
+    }
+    // the stage warnings its status kept outside (written before the status, so looked for whether or not it exists)
+    for (const stage of STAGES) {
+      const { metaKey, keyOf } = this.warningsKeyOf({ runId }, stage);
+      const meta = await this.kvs.get<ChunkMeta>(metaKey);
+      if (!meta) continue;
+      const keys = this.chunkKeys(meta, keyOf);
+      await this.kvs.delete(metaKey);
+      for (const key of keys) await this.kvs.delete(key);
+      removed += keys.length + 1;
+    }
+    if ((await this.kvs.get(runStatusKey(runId))) != null) {
+      await this.kvs.delete(runStatusKey(runId));
+      removed += 1;
+    }
+    const leftovers = await this.kvs.listKeys(`ct:snap:${runId}:`);
+    for (const key of leftovers) await this.kvs.delete(key);
+    return removed + leftovers.length;
+  }
+
+  /**
+   * Removes the keys of every run except `keep` (the latest snapshot, and the current run while it is wanted): a
+   * failed run, one replaced while it was stale, or one killed before it finished leaves its arrays behind, and no
+   * other call removes them. Finds the runs by listing `ct:snap:` (ct:snap:latest is not a run). Answers the runs
+   * removed and how many keys went.
+   */
+  async deleteRunsExcept(keep: readonly string[]): Promise<{ runIds: string[]; keys: number }> {
+    const keeping = new Set(keep);
+    const runIds = new Set<string>();
+    for (const key of await this.kvs.listKeys('ct:snap:')) {
+      const rest = key.slice('ct:snap:'.length);
+      const colon = rest.indexOf(':');
+      if (colon <= 0) continue;
+      const runId = rest.slice(0, colon);
+      if (!keeping.has(runId)) runIds.add(runId);
+    }
+    let keys = 0;
+    for (const runId of runIds) keys += await this.deleteRun(runId);
+    return { runIds: [...runIds], keys };
+  }
+
+  /**
+   * The stored import, whole: its summary, refs and rule ids all from the one meta that names them. A read that overlaps
+   * a replace (an automation.import part landing) is repeated on the new meta, so it answers the old import or the new
+   * one, never the old summary with refs or ids missing; a chunk missing under an unchanged meta throws
+   * StoredValueIncompleteError.
+   */
+  async getAutomation(): Promise<AutomationImport | null> {
+    return this.readConsistent<AutoMeta, AutomationImport | null>(KEY_AUTO, (meta) => this.readAutomation(meta), null);
+  }
+
+  private async readAutomation(meta: AutoMeta): Promise<AutomationImport> {
+    const { chunks, refCount: _refCount, refs: legacyRefs, ruleIds: legacyIds, parts, gen, ids: idsDesc, ...rest } = meta;
+    const refs = Array.isArray(legacyRefs) ? legacyRefs : await this.readChunks<AutomationRef>({ chunks, parts, gen }, autoKey);
+    let ruleIds: string[];
+    if (isIdsDesc(idsDesc)) ruleIds = await this.readChunks<string>(idsDesc, autoIdsKey);
+    else if (Array.isArray(legacyIds)) ruleIds = legacyIds;
+    else {
+      const ids = await this.kvs.get<ChunkMeta>(KEY_AUTO_IDS);
+      ruleIds = ids ? await this.readChunks<string>(ids, autoIdsKey) : [];
+    }
+    return { ...rest, ruleIds, refs };
+  }
+
+  /**
+   * Replaces the import atomically. The rule ids' chunks and the refs' chunks of a new write generation go under new keys,
+   * then one set of ct:auto:import names both (its own refs descriptor and `ids`), and only then are the previous
+   * import's keys removed. A write that fails part way leaves ct:auto:import naming the previous import, whose keys it
+   * never touched, so getAutomation answers the previous import whole: never new ids next to old refs.
+   * (An import stored by an earlier version names its ids in a separate ct:auto:import:ids meta; it is read, and removed by
+   * the next write.)
+   */
+  async setAutomation(value: AutomationImport | null): Promise<void> {
+    const old = await this.kvs.get<AutoMeta>(KEY_AUTO);
+    const legacyIds = isIdsDesc(old?.ids) ? undefined : await this.kvs.get<ChunkMeta>(KEY_AUTO_IDS);
+    const oldIds = isIdsDesc(old?.ids) ? old.ids : legacyIds;
+    const oldKeys = [...this.chunkKeys(Array.isArray(old?.refs) ? null : old, autoKey), ...this.chunkKeys(oldIds, autoIdsKey)];
+    if (value === null) {
+      // the meta first, so a clear that stops part way never leaves ct:auto:import naming chunks that are gone
+      await this.kvs.delete(KEY_AUTO);
+      await this.kvs.delete(KEY_AUTO_IDS);
+      for (const key of oldKeys) await this.kvs.delete(key);
+      for (const key of await this.kvs.listKeys(`${KEY_AUTO}:`)) await this.kvs.delete(key);
+      return;
+    }
+    const { refs, ruleIds, ...rest } = value;
+    // one generation past both old ones, so no new key is a key the previous import still uses
+    const gen = Math.max(genOf(old), genOf(oldIds)) + 1;
+    const ids = await this.writeChunkData(ruleIds, autoIdsKey, gen);
+    const refsDesc = await this.writeChunkData(refs, autoKey, gen);
+    const meta: AutoMeta = { ...rest, chunks: refsDesc.chunks, refCount: refs.length, gen, ...(refsDesc.parts ? { parts: refsDesc.parts } : {}), ids: { ...ids, count: ruleIds.length } };
+    await this.kvs.set(KEY_AUTO, meta);
+    for (const key of oldKeys) await this.kvs.delete(key);
+    if (legacyIds) await this.kvs.delete(KEY_AUTO_IDS);
+  }
+
+  /** The cached site base URL (https://<site>.atlassian.net), or null when never cached. */
+  async getSiteBaseUrl(): Promise<string | null> {
+    const v = await this.kvs.get<{ baseUrl?: unknown }>(KEY_BASE_URL);
+    return v && typeof v.baseUrl === 'string' && v.baseUrl.length > 0 ? v.baseUrl : null;
+  }
+
+  async setSiteBaseUrl(baseUrl: string): Promise<void> {
+    await this.kvs.set(KEY_BASE_URL, { baseUrl });
+  }
+}
+
+export type { Stage };

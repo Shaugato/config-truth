@@ -1,0 +1,139 @@
+{
+  "fieldId": "customfield_10115",
+  "fieldName": "Customer impact",
+  "change": {
+    "kind": "removeFromFieldScheme",
+    "schemeId": "36"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 1,
+    "MAY_CHANGE": 1,
+    "COSMETIC": 2,
+    "NONE": 1
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "data",
+          "rule": "F-11",
+          "objectKind": "issues",
+          "objectId": "customfield_10115",
+          "objectName": "Values of \"Customer impact\"",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Issues in APPS may hold values in \"Customer impact\"",
+          "link": "/issues/?jql=project%20in%20(APPS)%20AND%20cf%5B10115%5D%20is%20not%20EMPTY",
+          "evidence": null,
+          "summary": "Values in APPS stay stored but are not accessible until the field is added back",
+          "consequence": "Values in APPS stay stored but are not accessible until the field is added back to \"Quillbrook Apps field scheme\"; adding it back brings every value back"
+        }
+      ]
+    },
+    {
+      "area": "jql",
+      "title": "Filters and JQL",
+      "items": [
+        {
+          "effect": "NONE",
+          "area": "jql",
+          "rule": "F-29",
+          "objectKind": "filter",
+          "objectId": "10053",
+          "objectName": "Severity by customer impact",
+          "projectKeys": [
+            "APPS",
+            "ITS"
+          ],
+          "what": "Filter \"Severity by customer impact\" names \"Customer impact\" by name in its where clause as \"Customer impact\"",
+          "link": "/issues/?filter=10053",
+          "evidence": "cf[10114] is not EMPTY AND \"Customer impact\" in (\"Most customers\", \"All customers\") ORDER BY Severity ASC, created DESC",
+          "summary": "Not affected: the JQL stays valid and still matches any stored values",
+          "consequence": "The JQL stays valid and still matches any values stored in APPS, although the field is hidden there"
+        }
+      ]
+    },
+    {
+      "area": "workflows",
+      "title": "Workflows",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "workflows",
+          "rule": "F-09",
+          "objectKind": "transition",
+          "objectId": "c99cf0d4-1660-47ef-8f48-4573ce890500/31",
+          "objectName": "Resolve (Quillbrook incident workflow)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Validator \"Field required\" on transition \"Resolve\" (to \"Done\") in workflow \"Quillbrook incident workflow\" names \"Customer impact\"",
+          "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=31",
+          "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"",
+          "summary": "Resolve stops requiring Customer impact in APPS",
+          "consequence": "Transition \"Resolve\" in APPS no longer requires \"Customer impact\": Jira skips a field the project's field scheme does not hold, whatever ignoreContext says"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "screens",
+          "rule": "F-10",
+          "objectKind": "project",
+          "objectId": "10036",
+          "objectName": "APPS (Quillbrook Apps)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Project APPS reaches screen \"Quillbrook incident screen\", which holds \"Customer impact\"",
+          "link": "/browse/APPS",
+          "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project APPS",
+          "summary": "Users in APPS no longer see the field",
+          "consequence": "Users in APPS no longer see the field on \"Quillbrook incident screen\", although the screen still lists it"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Customer impact\" (optional); used by APPS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "The field is no longer available in APPS",
+          "consequence": "The field leaves \"Quillbrook Apps field scheme\"; it is no longer available in APPS"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Removing \"Customer impact\" from field scheme \"Quillbrook Apps field scheme\" breaks 1 thing (any values stored in 1 project); 1 thing may change."
+}

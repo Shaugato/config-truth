@@ -1,0 +1,6 @@
+packages:
+  - "apps/*"
+  - "tools/*"
+allowBuilds:
+  esbuild: true
+  iframe-resizer: false

@@ -1,0 +1,227 @@
+{
+  "siteBaseUrl": "https://example.atlassian.net",
+  "createdAt": "2026-12-20T03:20:51.440Z",
+  "fields": {
+    "severity": {
+      "id": "customfield_10114",
+      "contextId": "10237"
+    },
+    "impact": {
+      "id": "customfield_10115",
+      "contextId": "10238"
+    },
+    "service": {
+      "id": "customfield_10116",
+      "contextId": null
+    },
+    "effort": {
+      "id": "customfield_10117",
+      "contextId": null
+    },
+    "release": {
+      "id": "customfield_10118",
+      "contextId": null
+    },
+    "rootcause": {
+      "id": "customfield_10119",
+      "contextId": null
+    }
+  },
+  "projects": {
+    "APPS": {
+      "id": "10036",
+      "key": "APPS"
+    },
+    "PAPI": {
+      "id": "10037",
+      "key": "PAPI"
+    },
+    "PDASH": {
+      "id": "10038",
+      "key": "PDASH"
+    },
+    "ITS": {
+      "id": "10039",
+      "key": "ITS"
+    }
+  },
+  "roles": {
+    "ITS": {
+      "roleId": "10005",
+      "roleName": "Service Desk Team",
+      "accountId": "<account id>"
+    }
+  },
+  "associations": {
+    "severity": [
+      "10036",
+      "10039"
+    ],
+    "impact": [
+      "10036",
+      "10039"
+    ],
+    "service": [
+      "10036",
+      "10039"
+    ],
+    "effort": [
+      "10036",
+      "10039"
+    ],
+    "release": [
+      "10036",
+      "10037",
+      "10039"
+    ],
+    "rootcause": [
+      "10036",
+      "10039"
+    ]
+  },
+  "screens": {
+    "incident": {
+      "id": "10062",
+      "tabId": "10065"
+    }
+  },
+  "screenSchemes": {
+    "Quillbrook incident screen scheme": "10056"
+  },
+  "issueTypeScreenSchemes": {
+    "Quillbrook incident issue type screen scheme": "10044"
+  },
+  "workflows": {
+    "Quillbrook incident workflow": "c99cf0d4-1660-47ef-8f48-4573ce890500"
+  },
+  "workflowSchemes": {
+    "Quillbrook incident workflow scheme": "10041"
+  },
+  "fieldConfigs": {},
+  "fieldConfigSchemes": {},
+  "fieldSchemes": {
+    "apps": {
+      "id": "36",
+      "name": "Quillbrook Apps field scheme",
+      "clonedFrom": "1",
+      "projects": [
+        "10036"
+      ],
+      "fields": [
+        "customfield_10114",
+        "customfield_10115",
+        "customfield_10116",
+        "customfield_10117",
+        "customfield_10118",
+        "customfield_10119"
+      ],
+      "required": [
+        "customfield_10114"
+      ],
+      "prunedFrom": {
+        "1": [
+          "customfield_10114",
+          "customfield_10115",
+          "customfield_10116",
+          "customfield_10117",
+          "customfield_10119"
+        ]
+      },
+      "steps": [
+        "cloned scheme 1 -> 36 (HTTP 200)",
+        "projects 10036 associated",
+        "fields customfield_10114, customfield_10115, customfield_10116, customfield_10117, customfield_10118, customfield_10119 in scheme",
+        "required customfield_10114",
+        "removed customfield_10114, customfield_10115, customfield_10116, customfield_10117, customfield_10119 from scheme 1 (our projects still on it: PDASH, PAPI)"
+      ]
+    }
+  },
+  "assignments": {
+    "itss": [
+      "10036",
+      "10039"
+    ],
+    "workflowScheme": [
+      "10036",
+      "10039"
+    ],
+    "fieldConfigScheme": []
+  },
+  "filters": {
+    "open-s1": "10052",
+    "impact-review": "10053",
+    "apps-backlog": "10054",
+    "severity-mentions": "10055",
+    "release-plan": "10056"
+  },
+  "boards": {
+    "incident-board": "42",
+    "papi-board": "43"
+  },
+  "requestTypes": {
+    "Report an incident": {
+      "serviceDeskId": "34",
+      "id": "39"
+    }
+  },
+  "issues": [
+    "APPS-1",
+    "APPS-2",
+    "APPS-3",
+    "APPS-4",
+    "APPS-5",
+    "APPS-6",
+    "APPS-7",
+    "APPS-8",
+    "APPS-9",
+    "APPS-10",
+    "APPS-11",
+    "APPS-12",
+    "ITS-1",
+    "ITS-2",
+    "ITS-3",
+    "ITS-4",
+    "ITS-5",
+    "ITS-6",
+    "ITS-7",
+    "ITS-8",
+    "PAPI-1",
+    "PAPI-2",
+    "PDASH-1"
+  ],
+  "issuesBySummary": {
+    "Checkout page times out for cards issued in Germany": "APPS-1",
+    "Password reset email arrives twice": "APPS-2",
+    "Order history shows wrong currency symbol for AUD": "APPS-3",
+    "Mobile app crashes when opening a saved address": "APPS-4",
+    "Search returns no results for hyphenated product names": "APPS-5",
+    "Promo banner overlaps the cart icon on small screens": "APPS-6",
+    "Gift card balance not applied at checkout": "APPS-7",
+    "Wishlist sharing link expires after one hour": "APPS-8",
+    "Severity labels in the admin console are misaligned": "APPS-9",
+    "Returns portal rejects valid order numbers": "APPS-10",
+    "Invoice PDF missing company ABN": "APPS-11",
+    "Login with Apple fails on iOS 19 beta": "APPS-12",
+    "Sydney office Wi-Fi drops every afternoon": "ITS-1",
+    "Laptop for new starter in Berlin not provisioned": "ITS-2",
+    "Okta MFA push not arriving on Android": "ITS-3",
+    "Shared printer on level 3 offline": "ITS-4",
+    "Zoom rooms show wrong calendar": "ITS-5",
+    "VPN certificate expiring next week": "ITS-6",
+    "Payroll export folder permissions wrong": "ITS-7",
+    "Request for a second monitor": "ITS-8",
+    "Rate limit headers missing on 429 responses": "PAPI-1",
+    "Webhook retries stop after one attempt": "PAPI-2",
+    "Quarterly partner report template": "PDASH-1"
+  },
+  "automationRules": {
+    "Escalate S1 incidents": {
+      "uuid": "01900000-0000-7000-8000-00000000a001",
+      "cloudId": "c0ffee00-0000-4000-8000-000000000042",
+      "projectId": "10036"
+    }
+  },
+  "notes": [
+    "HAND STEP: on https://example.atlassian.net/jira/servicedesk/projects/ITS/settings/request-types/request-type/39 add \"Severity\" and \"Affected service\" to the request form (Severity required). JSM has no write API for form fields."
+  ]
+}

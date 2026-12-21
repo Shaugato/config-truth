@@ -1,0 +1,173 @@
+{
+  "projects": [
+    {
+      "id": "10036",
+      "key": "APPS",
+      "name": "Quillbrook Apps"
+    },
+    {
+      "id": "10039",
+      "key": "ITS",
+      "name": "IT Service Desk"
+    }
+  ],
+  "screens": [
+    {
+      "id": "10062",
+      "name": "Quillbrook incident screen"
+    }
+  ],
+  "fieldConfigs": [],
+  "fieldModel": "fieldSchemes",
+  "fieldSchemes": [
+    {
+      "id": "35",
+      "name": "Jira Service Management Field Configuration Scheme for Space ITS",
+      "isDefault": false,
+      "projectKeys": [
+        "ITS"
+      ],
+      "holdsField": true,
+      "isRequired": false,
+      "workTypeIds": [],
+      "canRemove": true,
+      "canChangeRequired": true
+    },
+    {
+      "id": "36",
+      "name": "Quillbrook Apps field scheme",
+      "isDefault": false,
+      "projectKeys": [
+        "APPS"
+      ],
+      "holdsField": true,
+      "isRequired": false,
+      "workTypeIds": [],
+      "canRemove": true,
+      "canChangeRequired": true
+    },
+    {
+      "id": "1",
+      "name": "Default Field Scheme",
+      "isDefault": true,
+      "projectKeys": [
+        "PAPI",
+        "PDASH"
+      ],
+      "holdsField": false,
+      "isRequired": null,
+      "workTypeIds": [],
+      "canRemove": false,
+      "canChangeRequired": false
+    }
+  ],
+  "workTypes": [
+    {
+      "id": "10050",
+      "name": "Ask a question"
+    },
+    {
+      "id": "10015",
+      "name": "Bug"
+    },
+    {
+      "id": "10003",
+      "name": "ct-seed-access-request"
+    },
+    {
+      "id": "10008",
+      "name": "ct-seed-bug"
+    },
+    {
+      "id": "10002",
+      "name": "ct-seed-incident"
+    },
+    {
+      "id": "10005",
+      "name": "ct-seed-lab-incident"
+    },
+    {
+      "id": "10004",
+      "name": "ct-seed-lab-request"
+    },
+    {
+      "id": "10011",
+      "name": "ct-seed-m4-bug"
+    },
+    {
+      "id": "10010",
+      "name": "ct-seed-m4-task"
+    },
+    {
+      "id": "10001",
+      "name": "ct-seed-service-request"
+    },
+    {
+      "id": "10006",
+      "name": "ct-seed-story"
+    },
+    {
+      "id": "10007",
+      "name": "ct-seed-task"
+    },
+    {
+      "id": "10051",
+      "name": "Emailed request"
+    },
+    {
+      "id": "10000",
+      "name": "Epic"
+    },
+    {
+      "id": "10016",
+      "name": "General request"
+    },
+    {
+      "id": "10014",
+      "name": "Story"
+    },
+    {
+      "id": "10013",
+      "name": "Sub-task"
+    },
+    {
+      "id": "10049",
+      "name": "Submit a request or incident"
+    },
+    {
+      "id": "10012",
+      "name": "Task"
+    }
+  ],
+  "workTypesByScheme": {
+    "1": [
+      "10013",
+      "10012",
+      "10014",
+      "10015",
+      "10000"
+    ],
+    "35": [
+      "10013",
+      "10049",
+      "10012",
+      "10050",
+      "10051"
+    ],
+    "36": [
+      "10013",
+      "10012",
+      "10014",
+      "10015",
+      "10000"
+    ]
+  },
+  "workTypeRequiredByScheme": {},
+  "liveProjectCount": 4,
+  "liveProjectKeys": [
+    "APPS",
+    "ITS",
+    "PAPI",
+    "PDASH"
+  ]
+}

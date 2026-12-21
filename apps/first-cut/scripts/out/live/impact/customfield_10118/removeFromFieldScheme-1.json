@@ -1,0 +1,124 @@
+{
+  "fieldId": "customfield_10118",
+  "fieldName": "Target release date",
+  "change": {
+    "kind": "removeFromFieldScheme",
+    "schemeId": "1"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 1,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 1,
+    "NONE": 2
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "data",
+          "rule": "F-11",
+          "objectKind": "issues",
+          "objectId": "customfield_10118",
+          "objectName": "Values of \"Target release date\"",
+          "projectKeys": [
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Issues in PAPI, PDASH may hold values in \"Target release date\"",
+          "link": "/issues/?jql=project%20in%20(PAPI%2C%20PDASH)%20AND%20cf%5B10118%5D%20is%20not%20EMPTY",
+          "evidence": null,
+          "summary": "Values in PAPI, PDASH stay stored but are not accessible until the field is added back",
+          "consequence": "Values in PAPI, PDASH stay stored but are not accessible until the field is added back to \"Default Field Scheme\"; adding it back brings every value back"
+        }
+      ]
+    },
+    {
+      "area": "jql",
+      "title": "Filters and JQL",
+      "items": [
+        {
+          "effect": "NONE",
+          "area": "jql",
+          "rule": "F-29",
+          "objectKind": "filter",
+          "objectId": "10056",
+          "objectName": "Next release plan",
+          "projectKeys": [
+            "APPS",
+            "ITS",
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Filter \"Next release plan\" names \"Target release date\" by name in its where clause as \"Target release date\" and by name in its ORDER BY as \"Target release date\"",
+          "link": "/issues/?filter=10056",
+          "evidence": "\"Target release date\" <= endOfMonth(1) AND statusCategory != Done ORDER BY \"Target release date\" ASC",
+          "summary": "Not affected: the JQL stays valid and still matches any stored values",
+          "consequence": "The JQL stays valid and still matches any values stored in PAPI, PDASH, although the field is hidden there"
+        }
+      ]
+    },
+    {
+      "area": "boards",
+      "title": "Boards",
+      "items": [
+        {
+          "effect": "NONE",
+          "area": "boards",
+          "rule": "F-29",
+          "objectKind": "board",
+          "objectId": "43",
+          "objectName": "Platform API board",
+          "projectKeys": [
+            "APPS",
+            "ITS",
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Board \"Platform API board\" is built on filter \"Next release plan\", which names \"Target release date\"; its filter does not limit the projects, so the board can show issues from every project",
+          "link": "/secure/RapidBoard.jspa?rapidView=43",
+          "evidence": "\"Target release date\" <= endOfMonth(1) AND statusCategory != Done ORDER BY \"Target release date\" ASC",
+          "summary": "Not affected: the board's JQL stays valid and still matches any stored values",
+          "consequence": "The board shows what its JQL returns: the JQL stays valid and still matches any values stored in PAPI, PDASH, although the field is hidden there"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "1",
+          "objectName": "Default Field Scheme",
+          "projectKeys": [
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Field scheme \"Default Field Scheme\" holds \"Target release date\" (optional); used by PAPI, PDASH",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "The field is no longer available in PAPI, PDASH",
+          "consequence": "The field leaves \"Default Field Scheme\"; it is no longer available in PAPI, PDASH"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Removing \"Target release date\" from field scheme \"Default Field Scheme\" breaks 1 thing (any values stored in 2 projects)."
+}

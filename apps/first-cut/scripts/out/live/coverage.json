@@ -1,0 +1,138 @@
+{
+  "runner": "scripts/crawl-local.ts (plain Node, Basic auth with a user API token; Forge runs asApp)",
+  "baseUrl": "https://example.atlassian.net",
+  "runId": "20261221T055305Z-urrc",
+  "state": "done",
+  "startedAt": "2026-12-21T05:53:05.791Z",
+  "finishedAt": "2026-12-21T05:53:32.508Z",
+  "budgetMs": 1800000,
+  "reserveMs": 0,
+  "events": 1,
+  "handOvers": 0,
+  "checkpoints": 0,
+  "crawlCalls": 236,
+  "wallMs": 26719,
+  "siteInfo": {
+    "baseUrl": "https://example.atlassian.net",
+    "appVersion": "local",
+    "environment": "local"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "stages": [
+    {
+      "stage": "projects",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:05.793Z",
+      "finishedAt": "2026-12-21T05:53:06.095Z",
+      "count": 4,
+      "calls": 1,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "fields",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:06.095Z",
+      "finishedAt": "2026-12-21T05:53:06.643Z",
+      "count": 70,
+      "calls": 3,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "contexts",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:06.644Z",
+      "finishedAt": "2026-12-21T05:53:14.307Z",
+      "count": 73,
+      "calls": 72,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "screens",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:14.308Z",
+      "finishedAt": "2026-12-21T05:53:21.061Z",
+      "count": 45,
+      "calls": 74,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "fieldSchemes",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:21.061Z",
+      "finishedAt": "2026-12-21T05:53:22.493Z",
+      "count": 5,
+      "calls": 16,
+      "warnings": [
+        "fieldSchemes: 2 custom fields are in no field scheme and are available in no company-managed project: Design (customfield_10040), Vulnerability (customfield_10041)"
+      ],
+      "error": null
+    },
+    {
+      "stage": "fieldConfigs",
+      "status": "skipped",
+      "startedAt": "2026-12-21T05:53:22.493Z",
+      "finishedAt": "2026-12-21T05:53:22.494Z",
+      "count": 0,
+      "calls": 0,
+      "warnings": [
+        "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)"
+      ],
+      "error": null
+    },
+    {
+      "stage": "workflows",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:22.494Z",
+      "finishedAt": "2026-12-21T05:53:29.053Z",
+      "count": 22,
+      "calls": 46,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "filters",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:29.053Z",
+      "finishedAt": "2026-12-21T05:53:29.301Z",
+      "count": 15,
+      "calls": 1,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "boards",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:29.301Z",
+      "finishedAt": "2026-12-21T05:53:31.686Z",
+      "count": 5,
+      "calls": 17,
+      "warnings": [],
+      "error": null
+    },
+    {
+      "stage": "requestTypes",
+      "status": "done",
+      "startedAt": "2026-12-21T05:53:31.686Z",
+      "finishedAt": "2026-12-21T05:53:32.507Z",
+      "count": 4,
+      "calls": 6,
+      "warnings": [],
+      "error": null
+    }
+  ],
+  "automation": null,
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ]
+}

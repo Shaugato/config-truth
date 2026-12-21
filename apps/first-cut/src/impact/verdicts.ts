@@ -1,0 +1,1243 @@
+// Verdicts whose effect or wording rests on how Jira behaves after a change, each settled (or bounded) by a controlled
+// write on a test site, or a read-only probe: docs/jira-behaviour-evidence.md, sections E1 to E7, P1 and P2, cited on
+// every entry as [E1] and so on.
+// [D] marks Jira's own documentation where no write settled it. Each verdict is one entry here, so a later experiment
+// changes the effect or the sentence in one place; the evaluators read nothing else for these cases.
+//
+// Rules applied: what was observed beats documentation and inference; where nothing failed that a user can see, the
+// effect is not BREAKS; where Jira gave an error, refused or hid a transition, or emptied a board, it is BREAKS and the
+// sentence quotes Jira's text; where nothing settled it, MAY_CHANGE and the sentence says what was not tested.
+import type { WorkflowRuleRef } from '../model/types';
+import { isRequiredFieldValidator } from '../crawl/rule-scan';
+import type { Effect } from './types';
+import { fit, lowerLead, named } from './summary';
+
+/**
+ * One verdict: its effect and rule, its sentence, and its one-line summary (ImpactItem.summary), built side by side so
+ * they cannot drift. The summary never claims more than the sentence; by default it takes the field's name.
+ */
+export interface OpenVerdict<Args extends unknown[], S extends unknown[] = [field: string]> {
+  effect: Effect;
+  rule: string;
+  consequence: (...args: Args) => string;
+  summary: (...args: S) => string;
+}
+
+/** Jira's JQL validation error for a clause it does not know, as `POST /jql/parse?validation=strict` wrote it [E1, E3, E4]. */
+export const jqlUnknownFieldError = (clause: string): string =>
+  `"Field '${clause}' does not exist or you do not have permission to view it."`;
+
+/**
+ * Jira's JQL validation error for an ORDER BY field it cannot sort by, as `POST /jql/parse?validation=strict` wrote it
+ * [P1]: the same text for a never-existing name, a trashed field's name and a trashed field's cf[N].
+ */
+export const jqlUnknownSortError = (clause: string): string => `"Not able to sort using field '${clause}'."`;
+
+/**
+ * [P1] What search does with such a sort field: a read-only probe on the test site, 20 Dec 2026 (no write; README "Basis").
+ * `POST /search/jql` with filter 10053's where clause and `ORDER BY <field> ASC, created DESC` answered 200 with the
+ * same 5 issues, in the order `ORDER BY created DESC` gives, for a never-existing name, a trashed field's name and a
+ * trashed field's cf[N]; `ORDER BY Severity ASC, created DESC` gave another order. A renamed field's old name was not
+ * probed (no write was made).
+ */
+export const UNSORTABLE_SEARCH = 'search still returned the same issues, ordered by the remaining sort keys only (seen for a never-existing and a trashed field)';
+
+/** UNSORTABLE_SEARCH without its source, for a sentence that has already said where the sort error was seen [P1]. */
+export const UNSORTABLE_SEARCH_SHORT = 'for an unknown sort field, search returned the same issues sorted by the remaining sort keys only';
+
+/** Jira's error for a create without a field that is required [E5] (the `errors` entry for the field). */
+export const requiredFieldError = (fieldName: string): string => `"${fieldName} is required."`;
+
+/**
+ * [E5] Where Jira's "<F> is required." message was seen: only for Contract tier (customfield_10123, SUPON), in a REST
+ * create that left it out. For any other field the text follows that form; it was not seen for that field.
+ */
+export const REQUIRED_MESSAGE_SEEN = 'the wording Jira gave when a REST create left out a different required field';
+
+/** What E5 covered of a create refused for a missing required field: a REST create only, never the UI create form. */
+export const UI_CREATE_NOT_TESTED = `(${REQUIRED_MESSAGE_SEEN}; the UI create form was not tested)`;
+
+/** Jira's text for a create without the field, with where that wording was seen: '"F is required.", the wording Jira gave ...'. */
+export const requiredFieldAnswer = (fieldName: string): string => `${requiredFieldError(fieldName)}, ${REQUIRED_MESSAGE_SEEN}`;
+
+/** Appended to every automation sentence that says what a rule does: no experiment ran an automation rule. */
+export const RULE_NOT_RUN = '(an automation rule was not run)';
+
+/** Jira's text for a create without a required field, with what was tested: '"F is required." (the wording Jira gave ...; ...)'. */
+export const requiredFieldRefusal = (fieldName: string): string => `${requiredFieldError(fieldName)} ${UI_CREATE_NOT_TESTED}`;
+
+/**
+ * [E5] What was seen, first: 'Jira refuses to create Bug issues in APPS without "F" ("F is required.", the wording Jira
+ * gave when a REST create left out a different required field)'. A sentence about the UI create form follows it, hedged
+ * with UI_CREATE_EXPECTED_TO_FAIL.
+ */
+export const createRefused = (what: string, key: string, fieldName: string): string =>
+  `Jira refuses to create ${what} in ${key} without "${fieldName}" (${requiredFieldAnswer(fieldName)})`;
+
+/** [E5] The UI outcome that follows from a refused create and a create screen without the field: expected, not tested. */
+export const UI_CREATE_FAILS = (creating: string): string => `${creating} through the UI is expected to fail (the UI create form was not tested)`;
+
+/** UI_CREATE_FAILS as the end of a sentence that gave the reason: 'so creating them through the UI is expected to fail (...)'. */
+export const UI_CREATE_EXPECTED_TO_FAIL = (creating: string): string => `so ${UI_CREATE_FAILS(creating)}`;
+
+/**
+ * [E5] The REST create endpoint E5 exercised, and what it did not: requests raised through the JSM request API
+ * (POST /rest/servicedeskapi/request) were not tested.
+ */
+export const REST_CREATE_STILL_WORKS = 'Jira REST creates (POST /rest/api/3/issue) that set the field still work; the JSM request API was not tested';
+
+/** Jira's error for a REST edit or create that sets a field the project's field scheme does not hold [E2]. */
+export const cannotBeSetError = (fieldId: string): string =>
+  `"Field '${fieldId}' cannot be set. It is not on the appropriate screen, or unknown."`;
+
+/** Jira's error for a transition whose post function names a field in the trash [E4/E7]. */
+export const trashedRuleError = (fieldName: string): string =>
+  `"We can't perform this action because a rule in this work item's workflow references the ${fieldName} field, which is in the trash. Ask your Jira admin to restore the field or remove the rule from the workflow."`;
+
+/**
+ * [E4/E7] Where trashedRuleError's text was seen: only for Vendor reference (SUPON-4). For any other field the text
+ * follows that form with the field's name put in; it was not seen for that field.
+ */
+export const TRASHED_RULE_MESSAGE_SEEN = 'the wording Jira gave when a post function named a different field in the trash';
+
+/** How a workflow rule on the field is told apart for the verdicts below. */
+export type RuleCase = 'requiredValidator' | 'otherValidator' | 'postFunction' | 'condition';
+
+export function ruleCaseOf(ref: WorkflowRuleRef): RuleCase {
+  if (ref.ruleKind === 'validator') return isRequiredFieldValidator(ref.ruleKind, ref.ruleType, ref.ruleSubType) ? 'requiredValidator' : 'otherValidator';
+  return ref.ruleKind;
+}
+
+/**
+ * delete x workflow rules [E4, E7]. The rules keep naming the field while it is in the trash (Atlassian's "removed
+ * from ... advanced workflow functions" did not hold for these built-in rules), and restoring the field brings the
+ * old behaviour back. Observed: a required-field validator lets the transition through without a value (204 where the
+ * control gave 400); a condition hides its transition; a post function (Update field) makes the transition fail with
+ * 422. Other validator types were not tested.
+ * Args: the transition name quoted, the field name unquoted, and "workflow "W" is used in KEYS".
+ */
+export const DELETE_RULE_VERDICTS: Record<RuleCase, OpenVerdict<[t: string, field: string, used: string], [t: string, field: string]>> = {
+  requiredValidator: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Transition ${t} no longer requires "${field}" while the field is in the trash: Jira lets it complete without a value; ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} stops requiring ${f} while the field is in the trash`), 'The transition stops requiring the field while the field is in the trash'),
+  },
+  otherValidator: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Whether the validator on transition ${t} still checks "${field}" while the field is in the trash was not tested (a required-field validator stopped checking it); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `The validator on ${t} may stop checking ${f} (not tested)`), 'The validator may stop checking the field (not tested)'),
+  },
+  postFunction: {
+    effect: 'BREAKS',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Transition ${t} fails while the field is in the trash: Jira answers with a 422, ${trashedRuleError(field)} (${TRASHED_RULE_MESSAGE_SEEN}); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} fails while ${f} is in the trash`), 'The transition fails while the field is in the trash'),
+  },
+  condition: {
+    effect: 'BREAKS',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Transition ${t} is no longer offered while the field is in the trash: its condition on "${field}" does not pass; ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} is no longer offered while ${f} is in the trash`), 'The transition is no longer offered while the field is in the trash'),
+  },
+};
+
+/**
+ * delete x a post function or condition on a field-schemes snapshot whose every live workflow project lacks the field:
+ * the 422 and the hidden transition were seen in a project whose field scheme held the field [E4]; in a project where
+ * it is not available, what the rule does with a field in the trash was not tested, so MAY_CHANGE. Args: transition
+ * quoted, the field's name, where ('ITS, where the field is not available'), and which projects use the workflow.
+ * Summary args: transition, field name, the project keys.
+ */
+export const DELETE_RULE_OUTSIDE_VERDICTS: Record<'postFunction' | 'condition', OpenVerdict<[t: string, field: string, where: string, used: string], [t: string, field: string, keys: string]>> = {
+  postFunction: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, where, used) => `Transition ${t} may fail while the field is in the trash: in ${where}, whether it fails was not tested; in a project whose field scheme held the field, Jira answered with a 422, ${trashedRuleError(field)} (${TRASHED_RULE_MESSAGE_SEEN}); ${used}`,
+    summary: (t, field, keys) => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (not tested in ${keys})`),
+      ...named(field, (f) => `${t} may fail while ${f} is in the trash (not tested there)`), 'The transition may fail while the field is in the trash (not tested there)'),
+  },
+  condition: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, where, used) => `Transition ${t} may no longer be offered while the field is in the trash: in ${where}, whether its condition on "${field}" still passes was not tested; in a project whose field scheme held the field, the condition did not pass and the transition was not offered; ${used}`,
+    summary: (t, field, keys) => fit(...named(field, (f) => `${t} may no longer be offered while ${f} is in the trash (not tested in ${keys})`),
+      ...named(field, (f) => `${t} may no longer be offered while ${f} is in the trash (not tested there)`), 'The transition may no longer be offered while the field is in the trash (not tested there)'),
+  },
+};
+
+/**
+ * delete x any rule in a workflow whose projects are not known (workflowUsageUnreadWhy): whether any project runs the
+ * transition is not known, so MAY_CHANGE; the sentence is the rule's own, said as holding if a project uses the
+ * workflow. Summary args: transition, field name, and why ('failed': "(projects not read)"; 'maybe', the workflow lists
+ * no project and the stage dropped warnings: "(projects not known)", since the read may not have failed).
+ */
+export const DELETE_RULE_UNREAD_SUMMARIES: Record<RuleCase, (t: string, field: string, why?: 'failed' | 'maybe') => string> = {
+  requiredValidator: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may stop requiring ${f} while it is in the trash (${unreadMark(why)})`),
+    `The transition may stop requiring the field while it is in the trash (${unreadMark(why)})`),
+  otherValidator: (t, field) => DELETE_RULE_VERDICTS.otherValidator.summary(t, field),
+  postFunction: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (${unreadMark(why)})`),
+    `The transition may fail while the field is in the trash (${why === 'failed' ? 'its projects were not read' : 'its projects are not known'})`),
+  condition: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may no longer be offered while ${f} is in the trash (${unreadMark(why)})`),
+    `The transition may not be offered while the field is in the trash (${unreadMark(why)})`),
+};
+
+/** 'projects not read' when the crawl's read of the workflow's projects failed, 'projects not known' when it may not have. */
+function unreadMark(why: 'failed' | 'maybe'): string {
+  return why === 'failed' ? 'projects not read' : 'projects not known';
+}
+
+/** Evidence note on every workflow rule of a deleted field [E4]. */
+export const TRASHED_RULE_NOTE = 'tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back';
+
+/** How a JQL text names the field, for delete and rename: in a where clause by name, there only by id, or only in ORDER BY. */
+export type JqlFormCase = 'byName' | 'byId' | 'orderOnly';
+
+/**
+ * delete only: a where clause that names the field only by cf[N] is told apart by how it relies on an empty value
+ * (jql-scope.ts emptyClauseUse) [P3]: 'byIdEmpty' when every issue it matches must pass `cf[N] is EMPTY` (or `= EMPTY`,
+ * `in (EMPTY)`), 'byIdSomeEmpty' when such a clause is there but other issues can match without it; and, with no such
+ * clause, 'byIdNotEmpty' when every clause on the field only asks for a value (`cf[N] is not EMPTY`, `!= EMPTY`,
+ * `not in (EMPTY)`, `NOT cf[N] is EMPTY`: jql-scope.ts onlyNotEmptyClauses), which no experiment tried on a trashed
+ * field that held values. A where clause that names the field by name is 'byName' when every issue it matches must pass a
+ * clause on that name (AND-ed, on every side of an OR, or a NOT over that one clause), and 'byNameSome' when the clause
+ * sits beside others that can match without it (OR-ed): jql-scope.ts byNameClauseUse. 'byNameById': such a text whose
+ * every match needs the clause on the name or a clause on the same field by cf[N] (`Severity = x OR cf[10114] = y`):
+ * it may keep the cf[N] matches at first and later return none (jql-scope.ts ownIdClauseUse 'all'). 'byNameShared':
+ * every clause the text writes for the field is by a name another custom field also answers to (jql-scope.ts
+ * otherFieldsNamed): the name is expected to stay known, meaning the other field (not tested).
+ */
+export type DeleteJqlCase = JqlFormCase | 'byNameSome' | 'byIdEmpty' | 'byIdSomeEmpty' | 'byIdNotEmpty' | 'byNameById' | 'byNameShared';
+
+/**
+ * [read-only probe on the test site, 21 Dec 2026] A clause on a trashed
+ * field's name (ct-seed-affected-services) or on a never-existing name matched no issue: `project = APPS AND F ~ "a*"`,
+ * `AND NOT F ~ "a*"`, `AND F != x` and `AND F is EMPTY` all counted 0. OR-ed with another clause, the other clause still
+ * returned its issues: `project = APPS AND (F is not EMPTY OR issuetype is not EMPTY)` and `F ~ "a*" OR project = APPS`
+ * both returned APPS's 12 issues, with the unknown-field validation error.
+ */
+export const BY_NAME_OR_KEPT = 'a clause on that name matches no issue, but the clauses OR-ed with it still return their issues (seen for a trashed and a never-existing field)';
+
+/**
+ * [read-only probe on the test site, 21 Dec 2026] Under a NOT over
+ * a group, search treats a clause on a trashed or never-existing name as unknown, not as false (three-valued logic,
+ * jql-scope.ts nameTruths): `project = APPS AND NOT (F = "x" OR priority = Highest)` counted 0 where `NOT priority =
+ * Highest` counted 12, and `NOT (F = "x" AND priority = Highest)` counted 12. Said, in place of BY_NAME_OR_KEPT, of a
+ * text that still matches issues and whose clause on the name sits under a NOT over a group (byNameClauseUse
+ * underGroupNot); a text that can match nothing that way is a 'byName' text, which returns no issues.
+ */
+export const BY_NAME_NOT_GROUP = 'search treats a clause on that name as unknown, neither true nor false: a NOT over an OR group holding it matched no issue, and a NOT over an AND group holding it kept only the issues the other clauses of the group ruled out (seen for a trashed and a never-existing field)';
+
+/**
+ * delete or rename x a JQL text that names the field only by a name another custom field in the snapshot also answers
+ * to (jql-scope.ts otherFieldsNamed; the crawl notes that Jira resolves which one the query means). Not tested: no two
+ * custom fields on the test site share a name. E1, E4 and P3 cover only names no live field holds, so
+ * "does not exist" and "returns no issues" are not claimed: once this field is in the trash (or renamed) the name is
+ * expected to mean the other field only, so validation has no reason to call it unknown, and which field Jira matched
+ * for it before was not read. Args: the name as Jira reads it, the other fields ('"Severity" (customfield_10999)'),
+ * how many, and the change.
+ */
+export const sharedNameWords = (name: string, others: string, many: boolean, change: 'delete' | 'rename'): string =>
+  `"${name}" is also a JQL name of ${others}, so once this field is ${change === 'delete' ? 'in the trash' : 'renamed'} that name is expected to mean ${many ? 'those fields' : 'that field'} only, and the JQL to stay valid; which field Jira matched for the name before was not read, so what it returns may change (not tested: no two custom fields on the test site share a name)`;
+
+/** sharedNameWords for a text that also names the field in other ways: a clause added to its own sentence. */
+export const sharedNameNote = (name: string, others: string, many: boolean, change: 'delete' | 'rename'): string =>
+  `it also says "${name}", a JQL name ${others} ${many ? 'also have' : 'also has'}, which once this field is ${change === 'delete' ? 'in the trash' : 'renamed'} is expected to mean ${many ? 'those fields' : 'that field'} only (not tested)`;
+
+/**
+ * [P3] What search did with an EMPTY clause on a field in the trash: `project = APPS AND cf[10053] is EMPTY` gave 0 of
+ * APPS's 12 issues (read-only, 20 Dec 2026). That field had been in the trash for a month; E4 (+0 s, +30 s after the
+ * trash) did not try an EMPTY clause, so right after a delete it was not tested.
+ */
+export const TRASHED_EMPTY_MATCHES_NONE = 'an "is EMPTY" clause on a field in the trash matched no issue (seen for a field in the trash for a month, not right after a delete)';
+
+/** The board clause of a delete row whose filter or sub-filter matches only through such a clause (merged as a "shows none" clause). */
+export const TRASHED_EMPTY_BOARD_NONE = `${TRASHED_EMPTY_MATCHES_NONE}, so the board shows none`;
+
+/**
+ * [E4] What search by cf[N] did right after a delete: filter 10059 (`project = SUPON AND cf[10122] ~ "VND*"`) still
+ * counted and returned its 5 issues at +0 s and at +30 s after the trash. E4 checked nothing later, and tried no other
+ * clause by cf[N].
+ */
+export const TRASHED_BY_ID_AT_FIRST = 'a "~" clause by cf[N] still returned the stored values in the 30 s after the trash';
+
+/**
+ * [P3 and the P3b read-only probes] On the test site, every cf[N] clause tried on the 20 fields in the trash since
+ * 22 Nov 2026 matched no issue: `is EMPTY` and `is not EMPTY` (whole site), and `~` and `>=` value clauses. For a field
+ * search treats as usual, `is EMPTY` and `is not EMPTY` together match every issue. Those fields' issues were in
+ * projects since deleted, so whether stored values stop matching, or none were left to match, was not shown.
+ */
+export const TRASHED_BY_ID_LATER = 'on fields in the trash for a month, every cf[N] clause tried matched no issue, "is EMPTY" included';
+
+/**
+ * BY_NAME_OR_KEPT for a 'some' text whose OR-ed clauses include the field's own cf[N] clauses (jql-scope.ts
+ * ownIdClauseUse 'some'): those keep the stored values only at first [E4], and on fields in the trash for a month
+ * every cf[N] clause tried matched no issue [P3].
+ */
+export const BY_NAME_OR_KEPT_BY_ID = `a clause on that name matches no issue, but the clauses OR-ed with it on other fields still return their issues (seen for a trashed and a never-existing field); its clauses on the same field by cf[N] may keep matching at first (${TRASHED_BY_ID_AT_FIRST}) and later match nothing (${TRASHED_BY_ID_LATER})`;
+
+/**
+ * A 'byNameById' text (jql-scope.ts ownIdClauseUse 'all'): every issue it matches must pass the clause on the name,
+ * which matches nothing [P3 OR probe], or a clause on the same field by cf[N], which kept the stored values in the 30 s
+ * after the trash [E4] and matched no issue on fields in the trash for a month [P3].
+ */
+const BY_NAME_OR_OWN_ID = `a clause on that name matches no issue (seen for a trashed and a never-existing field), and every other issue it matches must pass a clause on the same field by cf[N]: ${TRASHED_BY_ID_AT_FIRST}, but ${TRASHED_BY_ID_LATER}`;
+
+/** What is known of an `is not EMPTY` clause by cf[N] on a trashed field holding values: nothing tested [E4, P3]. */
+const NOT_EMPTY_UNTESTED = `whether its "is not EMPTY" clause by cf[N] still matches the stored values while the field is in the trash was not tested (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER})`;
+
+/**
+ * delete x JQL [E4, P1]. Both forms fail strict validation, quoting the clause as written. By name, search returns no
+ * issues and gives no error (a board on such a filter showed 0 issues). By cf[N], search still returned the stored
+ * values in the 30 s after the trash (a `~` clause) [E4]; on fields in the trash for a month every cf[N] clause tried
+ * matched no issue [P3], so the sentence bounds both (byId). An `is not EMPTY` clause by cf[N] on a trashed field holding
+ * values was never tried, so that case says so (byIdNotEmpty). Only in ORDER BY: validation says "Not able to sort
+ * using field ..." and search returns the same issues without that sort [P1]. A cf[N] EMPTY clause matched no issue
+ * [P3], so a text that matches only through one gets none (byIdEmpty), and one with such a clause beside others loses
+ * what it matched through it (byIdSomeEmpty). Restoring the field repairs all of it.
+ * Args: Jira's validation sentence ("Jira's JQL validation reports ..."), the restore clause, and, for 'byNameSome', what
+ * search keeps (BY_NAME_OR_KEPT, or BY_NAME_NOT_GROUP for a clause under a NOT over a group).
+ */
+export const DELETE_JQL_VERDICTS: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', Record<DeleteJqlCase, OpenVerdict<[gone: string, restore: string, kept?: string]>>> = {
+  filter: {
+    byName: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names a field in the trash: ${gone}; search by that name returns no issues, so the filter and every board, dashboard gadget and subscription on it get none; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `Returns no issues once ${f} is in the trash`)),
+    },
+    // the clause on the name is OR-ed with others: Jira still returns what they match
+    byNameSome: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore, kept = BY_NAME_OR_KEPT) => `The filter's JQL names a field in the trash: ${gone}; ${kept}, so the filter loses the issues it matched only through that clause; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `JQL stops validating, issues matched only through ${f} drop out`)),
+    },
+    byNameById: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names a field in the trash: ${gone}; ${BY_NAME_OR_OWN_ID}, so the filter may keep those issues at first and later return none; ${restore}`,
+      summary: () => 'JQL stops validating, and it may later return no issues',
+    },
+    // gone: sharedNameWords (no validation error is expected)
+    byNameShared: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names the field only by a name another custom field also has: ${gone}; ${restore}`,
+      summary: () => 'The name is shared with another field: results may change (not tested)',
+    },
+    byId: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names a field in the trash: ${gone}; ${TRASHED_BY_ID_AT_FIRST}, so the results may look unchanged at first; ${TRASHED_BY_ID_LATER}, so later the issues it matched through the field may drop out; ${restore}`,
+      summary: () => 'JQL stops validating, results may look unchanged at first',
+    },
+    byIdNotEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names a field in the trash: ${gone}; ${NOT_EMPTY_UNTESTED}, so the issues it matches through that clause may still come back or drop out; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `JQL stops validating, its matches through ${f} may stay or drop out`)),
+    },
+    byIdEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names a field in the trash: ${gone}; it matches only issues without a value in the field, and ${TRASHED_EMPTY_MATCHES_NONE}, so the filter and every board, dashboard gadget and subscription on it get none; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `Returns no issues once ${f} is in the trash`)),
+    },
+    byIdSomeEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL names a field in the trash: ${gone}; ${TRASHED_EMPTY_MATCHES_NONE}, so the issues it matched through its EMPTY clause on the field drop out; what it matches through its other clauses may look unchanged at first (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); ${restore}`,
+      summary: () => 'JQL stops validating, issues matched through its EMPTY clause drop out',
+    },
+    orderOnly: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The filter's JQL sorts by a field in the trash: ${gone}; ${UNSORTABLE_SEARCH}, so the issues may come back in another order; ${restore}`,
+      summary: () => 'JQL stops validating, the same issues may come back in another order',
+    },
+  },
+  board_quick_filter: {
+    byName: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names a field in the trash: ${gone}; search by that name returns no issues, so the quick filter matches none; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `Matches no issues once ${f} is in the trash`)),
+    },
+    byNameSome: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore, kept = BY_NAME_OR_KEPT) => `The quick filter's JQL names a field in the trash: ${gone}; ${kept}, so the quick filter no longer matches the issues it matched only through that clause; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `JQL stops validating, issues matched only through ${f} drop out`)),
+    },
+    byNameById: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names a field in the trash: ${gone}; ${BY_NAME_OR_OWN_ID}, so the quick filter may match those issues at first and later match none; ${restore}`,
+      summary: () => 'JQL stops validating, and it may later match no issues',
+    },
+    byNameShared: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names the field only by a name another custom field also has: ${gone}; ${restore}`,
+      summary: () => 'The name is shared with another field: matches may change (not tested)',
+    },
+    byId: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names a field in the trash: ${gone}; ${TRASHED_BY_ID_AT_FIRST}, so the quick filter may still match them at first; ${TRASHED_BY_ID_LATER}, so later the issues it matched through the field may drop out; ${restore}`,
+      summary: () => 'JQL stops validating, results may look unchanged at first',
+    },
+    byIdNotEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names a field in the trash: ${gone}; ${NOT_EMPTY_UNTESTED}, so the issues it matches through that clause may still come back or drop out; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `JQL stops validating, its matches through ${f} may stay or drop out`)),
+    },
+    byIdEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names a field in the trash: ${gone}; it matches only issues without a value in the field, and ${TRASHED_EMPTY_MATCHES_NONE}, so the quick filter matches none; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `Matches no issues once ${f} is in the trash`)),
+    },
+    byIdSomeEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL names a field in the trash: ${gone}; ${TRASHED_EMPTY_MATCHES_NONE}, so the quick filter no longer matches the issues it matched through its EMPTY clause on the field; what it matches through its other clauses may look unchanged at first (${TRASHED_BY_ID_AT_FIRST}; ${TRASHED_BY_ID_LATER}); ${restore}`,
+      summary: () => 'JQL stops validating, issues matched through its EMPTY clause drop out',
+    },
+    orderOnly: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The quick filter's JQL sorts by a field in the trash: ${gone}; ${UNSORTABLE_SEARCH}, so the issues may come back in another order; ${restore}`,
+      summary: () => 'JQL stops validating, the same issues may come back in another order',
+    },
+  },
+  // a sub-filter's item is the board itself, so it follows DELETE_BOARD_VERDICTS: only an empty board is BREAKS
+  board_sub_filter: {
+    byName: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names a field in the trash: ${gone}; search by that name returns no issues, so the board shows none; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `The board shows no issues once ${f} is in the trash`)),
+    },
+    // the board still shows what the clauses OR-ed with the one on the name match: not an empty board, so MAY_CHANGE
+    byNameSome: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore, kept = BY_NAME_OR_KEPT) => `The sub-filter's JQL names a field in the trash: ${gone}; ${kept}, so the board may show fewer issues: those it showed only through that clause drop out; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `The board may show fewer issues: those shown only through ${f} drop out`)),
+    },
+    byNameById: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names a field in the trash: ${gone}; ${BY_NAME_OR_OWN_ID}, so the board may show those issues at first and later show none; ${restore}`,
+      summary: () => 'The board may look unchanged at first, later it may show no issues',
+    },
+    byNameShared: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names the field only by a name another custom field also has: ${gone}, so the board may show other issues; ${restore}`,
+      summary: () => 'The board may show other issues: the name is shared (not tested)',
+    },
+    byId: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names a field in the trash: ${gone}; ${TRASHED_BY_ID_AT_FIRST}, so the board may look unchanged at first; ${TRASHED_BY_ID_LATER}, so later the issues it shows through the field may drop out; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `The board may look unchanged at first, issues shown through ${f} may drop out`)),
+    },
+    byIdNotEmpty: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names a field in the trash: ${gone}; ${NOT_EMPTY_UNTESTED}, so the issues the board shows through that clause may stay or drop out; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `Issues the board shows through ${f} may stay or drop out (not tested)`)),
+    },
+    // an empty board is BREAKS (README); the clause is one of BOARD_SHOWS_NONE_CLAUSES, so a merged board item says it once
+    byIdEmpty: {
+      effect: 'BREAKS', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names a field in the trash: ${gone}; it matches only issues without a value in the field; ${TRASHED_EMPTY_BOARD_NONE}; ${restore}`,
+      summary: (field) => fit(...named(field, (f) => `The board shows no issues once ${f} is in the trash`)),
+    },
+    byIdSomeEmpty: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL names a field in the trash: ${gone}; ${TRASHED_EMPTY_MATCHES_NONE}, so the board may show fewer issues: those it showed through the sub-filter's EMPTY clause on the field drop out; ${restore}`,
+      summary: () => 'The board may show fewer issues: those shown through an EMPTY clause drop out',
+    },
+    // worded as the board's filter rows below, so a board whose filter and sub-filter both name the field says it once
+    orderOnly: {
+      effect: 'MAY_CHANGE', rule: 'F-06',
+      consequence: (gone, restore) => `The sub-filter's JQL sorts by a field in the trash: ${gone}; which issues it shows does not depend on the field, and ${UNSORTABLE_SEARCH}, so they may come back in another order; ${restore}`,
+      summary: () => 'The board shows the same issues, maybe in another order',
+    },
+  },
+};
+
+/**
+ * delete x a JQL text whose where clause may still match issues (by cf[N], or a clause on the name OR-ed with others)
+ * and whose ORDER BY names the field as well [E4, P1]: the sort field is dropped. P1 shows only that search drops a
+ * sort key it does not know; which issues such a text returns is said by its own sentence, so this clause says only
+ * the order. Args: Jira's sort error, quoted.
+ */
+export const DELETE_JQL_ALSO_SORTS = (sortError: string): string =>
+  `its ORDER BY names the field too, and validation also reports ${sortError}; for an unknown sort field, search dropped that sort key and sorted by the others (seen for a never-existing and a trashed field), so whatever it returns may come back in another order`;
+
+/**
+ * delete x a board built on a filter that names the field [E4, P1, P3]: by name the board showed 0 issues; by cf[N] search
+ * still returned the stored values in the 30 s after the trash, and matched no issue on fields in the trash for a
+ * month, so nothing a user sees was shown to fail (MAY_CHANGE); only in ORDER BY, search keeps the issues
+ * and drops that sort. A filter with a cf[N] where clause is byId (jqlFormOf), never orderOnly, so "does not depend on
+ * the field" holds wherever orderOnly is used. Args: Jira's validation sentence for the filter ("Jira's JQL validation
+ * reports ..."), and the restore clause.
+ */
+export const DELETE_BOARD_VERDICTS: Record<DeleteJqlCase, OpenVerdict<[gone: string, restore: string, kept?: string]>> = {
+  byName: {
+    effect: 'BREAKS', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names a field in the trash: ${gone}; search by that name returns no issues, so the board shows none; ${restore}`,
+    summary: (field) => fit(...named(field, (f) => `The board shows no issues once ${f} is in the trash`)),
+  },
+  // the clause on the name is OR-ed with others, which still return their issues: not an empty board, so MAY_CHANGE
+  byNameSome: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore, kept = BY_NAME_OR_KEPT) => `The board's filter names a field in the trash: ${gone}; ${kept}, so the board may show fewer issues: those it showed only through that clause drop out; ${restore}`,
+    summary: (field) => fit(...named(field, (f) => `The board may show fewer issues: those shown only through ${f} drop out`)),
+  },
+  byNameById: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names a field in the trash: ${gone}; ${BY_NAME_OR_OWN_ID}, so the board may show those issues at first and later show none; ${restore}`,
+    summary: () => 'The board may look unchanged at first, later it may show no issues',
+  },
+  byNameShared: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names the field only by a name another custom field also has: ${gone}, so the board may show other issues; ${restore}`,
+    summary: () => 'The board may show other issues: the name is shared (not tested)',
+  },
+  byId: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names a field in the trash: ${gone}; ${TRASHED_BY_ID_AT_FIRST}, so the board may look unchanged at first; ${TRASHED_BY_ID_LATER}, so later the issues it shows through the field may drop out; ${restore}`,
+    summary: (field) => fit(...named(field, (f) => `The board may look unchanged at first, issues shown through ${f} may drop out`)),
+  },
+  byIdNotEmpty: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names a field in the trash: ${gone}; ${NOT_EMPTY_UNTESTED}, so the issues the board shows through that clause may stay or drop out; ${restore}`,
+    summary: (field) => fit(...named(field, (f) => `Issues the board shows through ${f} may stay or drop out (not tested)`)),
+  },
+  // [P3] a filter that matches only issues without a value matched none: an empty board is BREAKS (README)
+  byIdEmpty: {
+    effect: 'BREAKS', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names a field in the trash: ${gone}; it matches only issues without a value in the field; ${TRASHED_EMPTY_BOARD_NONE}; ${restore}`,
+    summary: (field) => fit(...named(field, (f) => `The board shows no issues once ${f} is in the trash`)),
+  },
+  byIdSomeEmpty: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter names a field in the trash: ${gone}; ${TRASHED_EMPTY_MATCHES_NONE}, so the board may show fewer issues: those it showed through the filter's EMPTY clause on the field drop out; ${restore}`,
+    summary: () => 'The board may show fewer issues: those shown through an EMPTY clause drop out',
+  },
+  orderOnly: {
+    effect: 'MAY_CHANGE', rule: 'F-06',
+    consequence: (gone, restore) => `The board's filter sorts by a field in the trash: ${gone}; which issues it shows does not depend on the field, and ${UNSORTABLE_SEARCH}, so they may come back in another order; ${restore}`,
+    summary: () => 'The board shows the same issues, maybe in another order',
+  },
+};
+
+/**
+ * narrowContext x a required-field validator, by its ignoreContext flag (field-configuration sites only; the change is
+ * refused on field-schemes sites). [D] Jira's REST docs for system:validate-field-value: "When set to true, the
+ * validator doesn't check a required field if its context isn't configured for the current issue. When set to false,
+ * the validator requires a field even if its context is invalid." Not tested on a field-configuration site, so every
+ * case is MAY_CHANGE: the only run of the flag (E2e, E3, on a field-schemes site) found an ignoreContext-off validator
+ * did not block where the field was unavailable, against the documented behaviour.
+ * Args: the transition name quoted, the dropped project keys, the field name quoted.
+ */
+export const NARROW_VALIDATOR_VERDICTS: Record<'on' | 'off' | 'unknown', OpenVerdict<[t: string, keys: string, field: string], [t: string, keys: string, field: string]>> = {
+  on: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, keys, field) => `Transition ${t} no longer requires ${field} in ${keys}: with ignoreContext on, Jira documents that the validator skips a field whose context does not cover the issue`,
+    summary: (t, keys, field) => fit(...named(field, (f) => `${t} stops requiring ${f} in ${keys} (documented, not tested)`), 'The transition stops requiring the field there (documented, not tested)'),
+  },
+  // documented only, so MAY_CHANGE (README: what no experiment settled); the one run of an ignoreContext-off validator,
+  // on a field-schemes site, let the transition through where the project's field scheme did not hold the field [E2e, E3]
+  off: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, keys, field) => `Issues in ${keys} without a value in ${field} may no longer complete transition ${t}: with ignoreContext off, Jira documents that the validator requires the field even where its context does not apply (not tested on a field-configuration site; on a field-schemes site, such a validator let the transition through where the project's field scheme did not hold the field)`,
+    summary: (t, keys, field) => fit(...named(field, (f) => `${t} may block issues without ${f} in ${keys} (not tested)`), 'The transition may block issues without a value (not tested)'),
+  },
+  unknown: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, keys, field) => `The field is no longer available in ${keys}; the crawl could not read the validator's ignoreContext flag, so transition ${t} either stops requiring ${field} there (flag on) or blocks issues without a value (flag off)`,
+    summary: (t, _keys, field) => fit(...named(field, (f) => `${t} either stops requiring ${f} or blocks (flag not read)`), 'The transition either stops requiring the field or blocks (flag not read)'),
+  },
+};
+
+/**
+ * narrowContext x JQL while some project keeps the field. Not tested on a field-configuration site; on a field-schemes
+ * site, values hidden from a project kept matching [E2]. Args: the dropped project keys, joined; the field name.
+ */
+export const NARROW_JQL_VERDICT: OpenVerdict<[lostKeys: string, field: string], [lostKeys: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-20',
+  consequence: (lostKeys) => `Issues in ${lostKeys} may keep matching clauses on the field or stop matching: not tested on a field-configuration site (on a field-schemes site, values hidden from a project kept matching)`,
+  summary: (lostKeys) => fit(`Issues in ${lostKeys} may keep or stop matching (not tested)`, 'Issues in the dropped projects may keep or stop matching (not tested)'),
+};
+
+/**
+ * narrowContext keeping no project (every context removed). Not tested on a field-configuration site. On a
+ * field-schemes site a field available in no project fails strict JQL validation by name and by cf[N] [E3], so the
+ * old "The JQL stays valid" is not claimed. Args: the dropped project keys, joined; the field name.
+ */
+export const NARROW_JQL_KEEP_NONE_VERDICT: OpenVerdict<[lostKeys: string, field: string], [lostKeys: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-20',
+  consequence: (lostKeys, field) => `No project keeps the field, so issues in ${lostKeys} may stop matching; whether Jira still accepts JQL on a field with no context was not tested (on a field-schemes site, a field available in no project fails JQL validation: ${jqlUnknownFieldError(field)})`,
+  summary: () => 'Issues may stop matching, and the JQL may stop validating (not tested)',
+};
+
+/**
+ * rename x saved JQL that names the field [E1]. The saved JQL is never rewritten (read back at +0 s, +45 s, +600 s).
+ * Strict validation reports the old name as unknown at once, but search kept matching one old name for over 15
+ * minutes and dropped another within a minute. Args: Jira's validation sentence, and what follows for this source.
+ */
+export const RENAME_JQL_BY_NAME_VERDICT: OpenVerdict<[gone: string, then: string, who?: string], [kind: 'filter' | 'board_quick_filter' | 'board_sub_filter']> = {
+  effect: 'BREAKS',
+  rule: 'F-01',
+  consequence: (gone, then, who = 'The JQL') => `${who} still says the old name, and ${gone}; ${then}`,
+  // RENAME_THEN, shortened: validation fails at once, the results may follow later
+  summary: (kind) => ({
+    filter: 'JQL stops validating at once, and may return no issues later',
+    board_quick_filter: 'JQL stops validating at once, and may match no issues later',
+    board_sub_filter: 'The sub-filter stops validating, the board may later show no issues',
+  })[kind],
+};
+
+/**
+ * The screens crawl reads which work type uses which screen scheme (GET /issuetypescreenscheme/mapping, every row with
+ * its issueTypeId), but keeps only the link from screen scheme to issue type screen scheme: the snapshot has no work
+ * type there, so create screens are followed to projects, not to work types. Said wherever that limit decides a row.
+ */
+export const SCREEN_SCHEME_WORK_TYPES_NOT_KEPT = 'which work type uses which screen scheme is read by the crawl but not kept';
+
+/** Who a rename sentence opens on, by source kind: a sub-filter's item is its board, so it says whose JQL it is. */
+export const RENAME_WHO: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', string> = {
+  filter: 'The JQL',
+  board_quick_filter: 'The JQL',
+  board_sub_filter: "The sub-filter's JQL",
+};
+
+/**
+ * What follows a rename for a JQL text whose where clause names the field, by source kind [E1]. E1 saw search keep
+ * matching one old name for over 900 s unused and drop another within a minute, so coming back empty is only possible.
+ */
+export const RENAME_THEN: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', string> = {
+  filter: 'results may look unchanged for a while (Jira kept matching some old names for over 15 minutes, others for under a minute), then it may return no issues',
+  board_quick_filter: 'results may look unchanged for a while (Jira kept matching some old names for over 15 minutes, others for under a minute), then it may match no issues',
+  // worded as RENAME_BOARD_BY_NAME_VERDICT ends, so a board whose filter and sub-filter both say the name says it once
+  board_sub_filter: 'the board may keep showing its issues for a while (Jira kept matching some old names for over 15 minutes, others for under a minute), then it may show none',
+};
+
+/**
+ * What a JQL text whose ORDER BY says the name does in its where clause, from its own rows: 'names the field only by
+ * cf[10114], which a rename leaves alone' (the where clause's id row, as written), or 'does not name the field'.
+ */
+export const renameWhereClause = (whereById: string | null): string =>
+  whereById === null ? 'does not name the field' : `names the field only by ${whereById}, which a rename leaves alone`;
+
+/**
+ * What follows a rename for a JQL text that names the field by name only in its ORDER BY [P1, E1]: the where clause
+ * does not use the field's name (it names it by cf[N], given as written, or not at all), so the same issues come
+ * back; an unknown sort field is dropped by search [P1]. Args: the where clause's id row as written, or null.
+ */
+export const RENAME_THEN_ORDER_ONLY = (whereById: string | null): string =>
+  `the where clause ${renameWhereClause(whereById)}, so the same issues come back, but maybe in another order: ${UNSORTABLE_SEARCH_SHORT}`;
+
+/**
+ * What validation likely says of an old name in ORDER BY [P1, E1]. P1 saw "Not able to sort using field" for a trashed
+ * field and a never-existing name; E1 saw an old name in a where clause reported unknown at once. Sorting by a renamed
+ * field's old name itself was not tested (no write was made for it), so the text is "likely". Args: Jira's sort error.
+ */
+export const RENAME_SORT_LIKELY = (sortError: string): string =>
+  `Jira's JQL validation likely reports ${sortError} (seen for a trashed and a never-existing field; sorting by a renamed field's old name was not tested)`;
+
+/**
+ * rename x a JQL text whose where clause says the name and whose ORDER BY says it too [P1, E1]: validation reports the
+ * where clause at once (E1), and likely the sort as well (P1 saw both errors for a never-existing name in that shape;
+ * an old name was not probed). Args: Jira's sort error, quoted. Joined after Jira's where-clause error.
+ */
+export const RENAME_ALSO_SORTS_LIKELY = (sortError: string): string =>
+  `and likely also ${sortError} (seen for a trashed and a never-existing field; sorting by a renamed field's old name was not tested)`;
+
+/**
+ * rename x an automation component that runs JQL and says the old name [E1]: the rule's JQL is not rewritten, strict
+ * validation reports the old name at once, and search kept matching one old name for over 15 minutes and dropped another
+ * within a minute, as for a saved filter. The rule was not run. Args: the component(s) ('its condition
+ * "jira.jql.condition"'), whether there are several, and Jira's validation sentence.
+ */
+export const RENAME_AUTOMATION_JQL_VERDICT: OpenVerdict<[part: string, many: boolean, gone: string], []> = {
+  effect: 'BREAKS',
+  rule: 'F-04',
+  consequence: (part, many, gone) => `${part} still ${many ? 'say' : 'says'} the old name, and ${gone}; ${many ? 'their' : 'its'} search may keep matching for a while (Jira kept matching some old names for over 15 minutes, others for under a minute), then it may match no issues, so the rule may stop acting on them`,
+  summary: () => 'Its JQL stops validating, and may later match no issues',
+};
+
+/**
+ * rename x a JQL text that names the field by name only in its ORDER BY [P1, E1]: nothing a user sees was shown to
+ * fail, and the validation text for an old name is inferred, so MAY_CHANGE (README: what no experiment settled).
+ * Args: Jira's sort error, quoted; who the sentence opens on; the where clause's cf[N] row as written, or null.
+ */
+export const RENAME_JQL_ORDER_ONLY_VERDICT: OpenVerdict<[sortError: string, who?: string, whereById?: string | null], [board: boolean]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-01',
+  consequence: (sortError, who = 'The JQL', whereById = null) => `${who} still sorts by the old name, and ${RENAME_SORT_LIKELY(sortError)}; ${RENAME_THEN_ORDER_ONLY(whereById)}`,
+  summary: (board) => (board ? 'The board shows the same issues, maybe in another order' : 'The same issues come back, maybe in another order'),
+};
+
+/**
+ * rename x a JQL text whose where clause says the old name in a clause it can match issues without (OR-ed with others,
+ * or under a NOT over a group: jql-scope.ts byNameClauseUse 'some'). E1 saw an old name stop matching (dropped to 0) and
+ * strict validation call it unknown; a clause on a name Jira does not know matched no issue while the clauses OR-ed
+ * with it kept returning theirs (P3 OR probe, BY_NAME_OR_KEPT; under a NOT over a group, BY_NAME_NOT_GROUP), so once
+ * search stops matching the old name, the text loses only what it matched through that clause, never every issue. An
+ * old name itself was not probed in that shape. Args: what search keeps (BY_NAME_OR_KEPT or BY_NAME_NOT_GROUP).
+ */
+export const RENAME_THEN_SOME: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', (kept: string) => string> = {
+  filter: (kept) => `results may look unchanged for a while (${RENAME_KEPT_MATCHING}), then it may lose the issues it matched only through that clause (${renameKept(kept)})`,
+  board_quick_filter: (kept) => `results may look unchanged for a while (${RENAME_KEPT_MATCHING}), then it may stop matching the issues it matched only through that clause (${renameKept(kept)})`,
+  board_sub_filter: (kept) => `the board may keep showing its issues for a while (${RENAME_KEPT_MATCHING}), then it may show fewer: those it showed only through that clause drop out (${renameKept(kept)})`,
+};
+
+/** How long search kept matching an old name [E1]. */
+const RENAME_KEPT_MATCHING = 'Jira kept matching some old names for over 15 minutes, others for under a minute';
+
+/** What search keeps once an old name is unknown, said as seen for other names. */
+const renameKept = (kept: string): string => `once search no longer knows the old name: ${kept}; an old name was not probed in that shape`;
+
+/**
+ * rename x such a text ('some'), by source kind: validation fails at once as for every by-name text (BREAKS for a
+ * filter or quick filter, as delete's byNameSome rows); a sub-filter's item is its board, which may show fewer issues but
+ * not none (MAY_CHANGE: only an empty board is BREAKS). Args: Jira's validation sentence, what search keeps.
+ */
+export const RENAME_JQL_BY_NAME_SOME_VERDICTS: Record<'filter' | 'board_quick_filter' | 'board_sub_filter', OpenVerdict<[gone: string, kept: string], []>> = {
+  filter: {
+    effect: 'BREAKS', rule: 'F-01',
+    consequence: (gone, kept) => `The JQL still says the old name, and ${gone}; ${RENAME_THEN_SOME.filter(kept)}`,
+    summary: () => 'JQL stops validating at once, and may lose some issues later',
+  },
+  board_quick_filter: {
+    effect: 'BREAKS', rule: 'F-01',
+    consequence: (gone, kept) => `The JQL still says the old name, and ${gone}; ${RENAME_THEN_SOME.board_quick_filter(kept)}`,
+    summary: () => 'JQL stops validating at once, and may match fewer issues later',
+  },
+  board_sub_filter: {
+    effect: 'MAY_CHANGE', rule: 'F-01',
+    consequence: (gone, kept) => `The sub-filter's JQL still says the old name, and ${gone}; ${RENAME_THEN_SOME.board_sub_filter(kept)}`,
+    summary: () => 'The sub-filter stops validating, the board may later show fewer issues',
+  },
+};
+
+/** rename x a board built on a filter whose old name sits in a clause it can match issues without ('some'): MAY_CHANGE, as above. */
+export const RENAME_BOARD_BY_NAME_SOME_VERDICT: OpenVerdict<[gone: string, kept: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-01',
+  consequence: (gone, kept) => `The board's filter still says the old name, and ${gone}; ${RENAME_THEN_SOME.board_sub_filter(kept)}`,
+  summary: () => "The board's filter stops validating, the board may later show fewer issues",
+};
+
+/** rename x a board built on a filter that names the field [E1: board 45 kept its 5 issues for 10 minutes; no board was seen empty]. Args: Jira's validation sentence. */
+export const RENAME_BOARD_BY_NAME_VERDICT: OpenVerdict<[gone: string], []> = {
+  effect: 'BREAKS',
+  rule: 'F-01',
+  consequence: (gone) => `The board's filter still says the old name, and ${gone}; the board may keep showing its issues for a while (Jira kept matching some old names for over 15 minutes, others for under a minute), then it may show none`,
+  summary: () => "The board's filter stops validating, the board may later show no issues",
+};
+
+/**
+ * rename x a board whose filter names the field by name only in its ORDER BY [P1, E1]. Args: Jira's sort error, quoted;
+ * the filter's where-clause cf[N] row as written, or null.
+ */
+export const RENAME_BOARD_ORDER_ONLY_VERDICT: OpenVerdict<[sortError: string, whereById?: string | null], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-01',
+  consequence: (sortError, whereById = null) => `The board's filter still sorts by the old name, and ${RENAME_SORT_LIKELY(sortError)}; its where clause ${renameWhereClause(whereById)}, so the board shows the same issues, but maybe in another order: ${UNSORTABLE_SEARCH_SHORT}`,
+  summary: () => 'The board shows the same issues, maybe in another order',
+};
+
+/**
+ * rename x a JQL text that names the field by name only in its ORDER BY, when its where clause also says the new name,
+ * which another field already answers to (RENAME_NEW_NAME_CLASH): only the sort part, since "the same issues come
+ * back" is not known there. Args: Jira's sort error, quoted; who the sentence opens on.
+ */
+export const RENAME_ORDER_ONLY_SORT = (sortError: string, who: string): string => `${who} still sorts by the old name, and ${RENAME_SORT_LIKELY(sortError)}`;
+
+/**
+ * rename x a JQL text that says the old name only where another custom field also answers to it (sharedNameWords):
+ * not tested (no two custom fields on the test site share a name), so MAY_CHANGE. Args: who the sentence opens on, and
+ * sharedNameWords(..., 'rename').
+ */
+export const RENAME_JQL_SHARED_VERDICT: OpenVerdict<[who: string, shared: string], [board: boolean]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-01',
+  consequence: (who, shared) => `${who} still says the old name, but ${shared}`,
+  summary: (board) => (board ? 'The board may show other issues: the old name is shared (not tested)' : 'The old name is shared with another field: results may change (not tested)'),
+};
+
+/**
+ * rename x a JQL text that already says the new name, which another custom field answers to in JQL (one of its clause
+ * names): after the rename two custom fields answer to it. How Jira binds a name two custom fields share was not
+ * tested (no two custom fields on the test site share a name), so MAY_CHANGE, F-16. Args: who the
+ * sentence opens on, the name as written (unescaped), the other field ('"Customer impact" (customfield_10115)'), and
+ * what may change ('what it returns', 'what the board shows').
+ */
+export const RENAME_NEW_NAME_CLASH: OpenVerdict<[who: string, written: string, other: string, outcome: string], [kind: 'filter' | 'board_quick_filter' | 'board_sub_filter' | 'board']> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-16',
+  consequence: (who, written, other, outcome) => `${who} says "${written}", which today means ${other}; after the rename two custom fields answer to that name, and what Jira then matches (either field, or a validation error asking for cf[N]) was not tested, so ${outcome} may change`,
+  summary: (kind) => ({
+    filter: 'It says a name two fields will share: results may change (not tested)',
+    board_quick_filter: 'It says a name two fields will share: matches may change (not tested)',
+    board_sub_filter: 'Its JQL says a name two fields will share: the board may change (not tested)',
+    board: 'Its filter says a name two fields will share: the board may change (not tested)',
+  })[kind],
+};
+
+/**
+ * Every change x JQL that takes another saved filter's query through a saved-filter clause (`filter = 10052`) [P2]:
+ * Jira runs the included filter's query (`filter = 10053` returned 10053's issues, in 10053's own order), and strict
+ * validation gave no error for `filter = N` where filter N's own JQL fails it, but only for an unknown project value
+ * (filters 10000-10008); an unknown field inside an included filter, which delete and rename cause, was not tested (no
+ * filter on the test site names one, and making one is a write). What an including JQL returns after a change was not tested.
+ */
+export const INCLUSION_ERROR_NOT_TESTED =
+  "whether Jira's JQL validation of this JQL reports an unknown field inside that filter was not tested (it gave no error for \"filter = 10000\", although filter 10000's own JQL fails on an unknown project value)";
+
+/** [P2] Closes every inclusion sentence whose included filter is affected. */
+export const INCLUSION_RESULT_NOT_TESTED = 'what this JQL returns after the change was not tested';
+
+/** [P2, E1] Said of a rename when every row the text takes names the field by cf[N]. */
+export const INCLUSION_TAKES_BY_ID_ONLY = 'the rows it takes from that filter name the field by cf[N], an id a rename leaves alone';
+
+/** [P2] The opening of an inclusion sentence: 'The filter's JQL takes the query of filter "X" (10052), which takes ...'. */
+export const inclusionTakes = (who: string, head: string, inner: string | null): string =>
+  `${who} takes the query of ${head}${inner === null ? '' : `, which takes ${inner}`}, so what it returns depends on what that filter returns`;
+
+/** [P2] The summaries of the inclusion sentences (inclusions.ts inclusionConsequence), by case. */
+export const INCLUSION_SUMMARY = {
+  byIdOnly: 'Not affected: the filter it takes names the field by id',
+  unaffected: 'Follows the filter it takes, which this change does not break',
+  affected: 'Results may change: it takes the query of an affected filter (not tested)',
+} as const;
+
+/**
+ * Where a removeFromFieldScheme sentence says the field goes, from `on` (' on Bug issues', or '' for every work type)
+ * and whether it is located: when the projects named lose different work types, `on` names each project itself
+ * (' on Bug issues in APPS and on Ask a question issues in ITS') and the sentence leaves out its own place words.
+ */
+const placed = (on: string, located: boolean, place: string): string => (located ? on : `${on}${place}`);
+
+/**
+ * removeFromFieldScheme x JQL while another field scheme with a live project still holds the field [E2]: strict
+ * validation stays clean and counts are unchanged; issue reads omit the value. Args: the project keys of the scheme,
+ * ' on Bug issues' when the change names work types ('' otherwise), and whether that names each project (placed).
+ */
+export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean], []> = {
+  effect: 'NONE',
+  rule: 'F-29',
+  consequence: (keys, on = '', located = false) => `The JQL stays valid and still matches any values stored in ${keys}, although the field is hidden${placed(on, located, ' there')}`,
+  summary: () => 'Not affected: the JQL stays valid and still matches any stored values',
+};
+
+/**
+ * removeFromFieldScheme x a JQL text (or a board on one) whose project clause covers none of the projects of R [E2]: it
+ * stays valid, and the projects it returns issues from keep the field, so what it returns does not change. Args:
+ * whether the row is a board's, the projects it covers, and the keys of R.
+ */
+export const REMOVE_FS_JQL_OUTSIDE = (board: boolean, coverKeys: string, keys: string): string =>
+  `${board ? 'The board shows what its JQL returns: the JQL' : 'The JQL'} stays valid and covers only ${coverKeys}, not ${keys}, so what ${board ? 'the board shows' : 'it returns'} does not change`;
+
+/** The summary of REMOVE_FS_JQL_OUTSIDE. */
+export const REMOVE_FS_JQL_OUTSIDE_SUMMARY = (board: boolean): string =>
+  (board ? 'Not affected: the board covers none of the projects that lose the field' : 'Not affected: the JQL covers none of the projects that lose the field');
+
+/**
+ * What search did with a sort key Jira does not know [P1], and what is not settled for a field in no field scheme.
+ * Read-only probe P3 (20 Dec 2026): `ORDER BY cf[99999]`, a
+ * never-existing name and the trashed cf[10053] all answered search 200 with APPS's 12 issues. The only fields in no
+ * field scheme on the test site, Design (cf[10040]) and Vulnerability (cf[10041]), answer 400 "Your query couldn't be
+ * processed..." on ORDER BY, but so does the same plugin's "development" field (cf[10000]), which schemes 1 and 36 hold
+ * (strict parse: "Field 'cf[10000]' does not support sorting."): that 400 comes from the field type (development
+ * integration fields cannot be sorted), so it does not tell what search does with an ordinary field in no scheme.
+ * Strict parse of `ORDER BY cf[10040]` gave "Not able to sort using field 'cf[10040]'.", the text for a key Jira does
+ * not know (a known development field gives "does not support sorting").
+ */
+export const UNKNOWN_SORT_SEARCH_NOT_SETTLED = 'search dropped a sort key Jira does not know and sorted by the remaining keys (seen for a trashed and a never-existing field; not settled for a field in no field scheme)';
+
+/**
+ * removeFromFieldScheme (last live scheme) x a JQL text whose where clause names the field and whose ORDER BY names it
+ * too [P1, E3, P3 probe]: validation likely reports the sort key as well (that shape was not parsed for a field
+ * in no scheme; the sort error alone was, for Design cf[10040]). Args: Jira's sort error, quoted.
+ */
+export const REMOVE_FS_LAST_ALSO_SORTS = (sortError: string): string =>
+  `its ORDER BY names the field too, and validation likely also reports ${sortError} (seen for sort keys Jira does not know, a field in no field scheme among them); ${UNKNOWN_SORT_SEARCH_NOT_SETTLED}, so the issues may come back in another order`;
+
+/**
+ * removeFromFieldScheme x JQL when S is the last field scheme with a live project that holds the field [E3, E2d: a
+ * scheme no live project uses counts as no scheme after about 15 s]. Strict validation then fails by name and by
+ * cf[N]; search still returned the stored values in the minutes watched. Args: Jira's validation sentence, and Jira's
+ * sort error when the ORDER BY names the field too (REMOVE_FS_LAST_ALSO_SORTS).
+ */
+export const REMOVE_FS_JQL_LAST_VERDICT: OpenVerdict<[gone: string, sortError?: string | null], []> = {
+  effect: 'BREAKS',
+  rule: 'F-29',
+  consequence: (gone, sortError = null) => `No other field scheme with a live project holds the field, so it becomes unknown to JQL by name and by cf[N]: ${gone}; search still returned the stored values in the minutes after, so results may look unchanged at first${sortError === null ? '' : `; ${REMOVE_FS_LAST_ALSO_SORTS(sortError)}`}`,
+  summary: () => 'JQL stops validating, results may look unchanged at first',
+};
+
+/**
+ * removeFromFieldScheme (last live scheme) x a filter or quick filter that names the field only in its ORDER BY [P1,
+ * E3, P3 probe]: validation reports the sort key ("Not able to sort ...", seen for Design cf[10040], in no
+ * field scheme), as delete's orderOnly row does (BREAKS); the where clause does not use the field. Args: Jira's sort
+ * error sentence.
+ */
+export const REMOVE_FS_JQL_LAST_ORDER_ONLY_VERDICT: OpenVerdict<[gone: string], []> = {
+  effect: 'BREAKS',
+  rule: 'F-29',
+  consequence: (gone) => `No other field scheme with a live project holds the field, so JQL no longer knows it: ${gone}; the where clause does not name the field, and ${UNKNOWN_SORT_SEARCH_NOT_SETTLED}, so the issues may come back in another order`,
+  summary: () => 'JQL stops validating, the same issues may come back in another order',
+};
+
+/**
+ * removeFromFieldScheme x a board built on a filter that names the field (or whose sub-filter names it), while another
+ * field scheme with a live project holds the field [E2]: the board shows what its filter returns, and that JQL stays
+ * valid and keeps matching. Args: as REMOVE_FS_JQL_VERDICT.
+ */
+export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean], []> = {
+  effect: 'NONE',
+  rule: 'F-29',
+  consequence: (keys, on = '', located = false) => `The board shows what its JQL returns: the JQL stays valid and still matches any values stored in ${keys}, although the field is hidden${placed(on, located, ' there')}`,
+  summary: () => "Not affected: the board's JQL stays valid and still matches any stored values",
+};
+
+/**
+ * removeFromFieldScheme x a board built on such a filter (or with such a sub-filter), when S is the last field scheme
+ * with a live project that holds the field [E2d, E3]: validation fails, but search still returned the stored values in
+ * the minutes watched, and what a board shows was not tested; so not BREAKS (nothing a user sees was shown to fail).
+ * Args: Jira's validation sentence.
+ */
+export const REMOVE_FS_BOARD_LAST_VERDICT: OpenVerdict<[gone: string, sortError?: string | null], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-29',
+  consequence: (gone, sortError = null) => `No other field scheme with a live project holds the field, so the board's JQL names a field unknown to JQL by name and by cf[N]: ${gone}; search still returned the stored values in the minutes after, so the board may look unchanged at first; what it shows later was not tested${sortError === null ? '' : `; ${REMOVE_FS_LAST_ALSO_SORTS(sortError)}`}`,
+  summary: () => "The board's JQL stops validating, the board may look unchanged at first",
+};
+
+/**
+ * removeFromFieldScheme (last live scheme) x a board whose filter (or sub-filter) names the field only in its ORDER BY
+ * [P1, P3 probe]: which issues it shows does not depend on the field; the order may change. Args: Jira's sort
+ * error sentence.
+ */
+export const REMOVE_FS_BOARD_LAST_ORDER_ONLY_VERDICT: OpenVerdict<[gone: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-29',
+  consequence: (gone) => `No other field scheme with a live project holds the field, so the board's JQL sorts by a field JQL no longer knows: ${gone}; which issues it shows does not depend on the field, and ${UNKNOWN_SORT_SEARCH_NOT_SETTLED}, so they may come back in another order`,
+  summary: () => 'The board shows the same issues, maybe in another order',
+};
+
+/**
+ * removeFromFieldScheme x JQL when whether S is the last live scheme holding the field cannot be told: a project is
+ * listed on more than one field scheme, and the crawl cannot tell which one Jira uses. Args: why (that project), and
+ * the last-scheme sentence it would get, lower-cased.
+ */
+export const REMOVE_FS_LAST_UNSURE: OpenVerdict<[why: string, last: string], [lastSummary: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-29',
+  consequence: (why, last) => `Whether this is the last field scheme with a live project that holds the field is unknown: ${why}; if it is, ${last}`,
+  summary: (lastSummary) => fit(`If this is the last scheme holding the field: ${lowerLead(lastSummary)}`, 'May stop validating, if this is the last scheme holding the field'),
+};
+
+/**
+ * removeFromFieldScheme x an automation JQL condition [E2, E3]: JQL keeps matching the stored values while another
+ * field scheme with a live project holds the field; after the last one it fails validation. The rule was not run.
+ * Args: the component ('its condition "jira.jql.condition"'), the project keys, and Jira's validation sentence.
+ */
+export const REMOVE_FS_JQL_CONDITION: {
+  kept: (part: string, keys: string) => string; last: (part: string, gone: string) => string; keptSummary: string; lastSummary: string;
+} = {
+  kept: (part, keys) => `${part} still matches any values stored in ${keys} (JQL kept matching after a scheme removal while another live scheme held the field)`,
+  last: (part, gone) => `${part} names a field unknown to JQL once no field scheme with a live project holds it (${gone}); what the rule does then was not tested`,
+  keptSummary: 'Not affected: its JQL still matches any stored values',
+  lastSummary: 'Its JQL names a field JQL no longer knows (the rule was not run)',
+};
+
+/**
+ * removeFromFieldScheme x a required-field validator [E2, E3]: with the field outside the project's scheme (held by
+ * another live project's scheme, or by none), ignoreContext true and false both let the transition through without a
+ * value (204 where the control gave 400). Nothing fails, but the check is gone. Args: project keys, transition quoted,
+ * field name quoted, and ' on Bug issues' when the change names work types.
+ */
+export const REMOVE_FS_VALIDATOR_VERDICT: OpenVerdict<[keys: string, t: string, field: string, on?: string, located?: boolean], [keys: string, t: string, field: string, on?: string, located?: boolean]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-09',
+  consequence: (keys, t, field, on = '', located = false) => on === ''
+    ? `Transition ${t} in ${keys} no longer requires ${field}: Jira skips a field the project's field scheme does not hold, whatever ignoreContext says`
+    // [E2, E3] took the field out of the project's whole scheme; no experiment removed it from only some work types
+    : `Transition ${t}${located ? '' : ` in ${keys}`} is expected to stop requiring ${field}${on}: Jira skipped a field the project's field scheme did not hold, whatever ignoreContext said, when the field left a project's whole field scheme (a removal from some work types was not tested); on other work types it still requires it (which work type uses which workflow was not read)`,
+  summary: (keys, t, field, on = '', located = false) => (on === ''
+    ? fit(...named(field, (f) => `${t} stops requiring ${f} in ${keys}`), ...named(field, (f) => `${t} stops requiring ${f}`), 'The transition stops requiring the field there')
+    : fit(...named(field, (f) => `${t} may stop requiring ${f}${on}${located ? '' : ` in ${keys}`} (not tested)`),
+      // the projects stay named while they fit, as the other workflow rows' summaries keep them (otherRuleSummaries)
+      ...named(field, (f) => `${t} may stop requiring ${f} on some work types in ${keys} (not tested)`),
+      ...named(field, (f) => `${t} may stop requiring ${f} on some work types (not tested)`),
+      'The transition may stop requiring the field on some work types (not tested)')),
+};
+
+/**
+ * The places a removeFromFieldScheme workflow-rule summary names, most exact first, as its consequence says them: 'in
+ * APPS, ITS', or with work types ' on Bug issues in APPS' (located: the words already name each project), then 'on some
+ * work types in APPS'. Never a place wider than the consequence's.
+ */
+function otherRuleSummaries(build: (where: string) => string, keys: string, on: string, located: boolean): string[] {
+  if (on === '') return [build(`in ${keys}`)];
+  return [build(located ? on.trim() : `${on.trim()} in ${keys}`), build(`on some work types in ${keys}`)];
+}
+
+/**
+ * removeFromFieldScheme x any other workflow rule on the field: not tested for scheme removal. The trash results [E4]
+ * are named as the nearest evidence. Args: project keys, transition name quoted, and ' on Bug issues' when the change
+ * names work types.
+ */
+export const REMOVE_FS_OTHER_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], OpenVerdict<[keys: string, t: string, on?: string, located?: boolean], [t: string, keys: string, on?: string, located?: boolean]>> = {
+  validator: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; whether the validator on transition ${t} still checks it there was not tested (a required-field validator stops checking)`,
+    summary: (t, keys, on = '', located = false) => fit(...otherRuleSummaries((where) => `The validator on ${t} may stop checking the field ${where} (not tested)`, keys, on, located),
+      on === '' ? 'The validator may stop checking the field where it leaves (not tested)' : 'The validator may stop checking the field on some work types (not tested)'),
+  },
+  postFunction: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; what the post function on transition ${t} does there was not tested (with the field in the trash, Jira refused the transition)`,
+    summary: (t, keys, on = '', located = false) => fit(...otherRuleSummaries((where) => `${t} may fail ${where} once the field leaves (not tested)`, keys, on, located),
+      on === '' ? 'The transition may fail where the field leaves (not tested)' : 'The transition may fail on some work types once the field leaves (not tested)'),
+  },
+  condition: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; whether the condition on transition ${t} still passes there was not tested (with the field in the trash, Jira stopped offering the transition)`,
+    summary: (t, keys, on = '', located = false) => fit(...otherRuleSummaries((where) => `${t} may stop being offered ${where} once the field leaves (not tested)`, keys, on, located),
+      on === '' ? 'The transition may stop being offered where the field leaves (not tested)' : 'The transition may stop being offered on some work types (not tested)'),
+  },
+};
+
+/**
+ * removeFromFieldScheme x an Edit/Create issue action scoped to a project of R [E2]: REST edit and create as a user
+ * were refused with 400 (and overrideScreenSecurity with 403). An automation rule was not run. Args: project keys,
+ * field id, and the component ('its action "jira.issue.edit"').
+ */
+export const REMOVE_FS_SET_ACTION_VERDICT: OpenVerdict<[keys: string, fieldId: string, part?: string], [keys: string]> = {
+  effect: 'BREAKS',
+  rule: 'F-21',
+  consequence: (keys, fieldId, part = 'The action') => `${part} can no longer set the field in ${keys}: Jira refuses REST edits and creates of a field the project's field scheme does not hold with ${cannotBeSetError(fieldId)}`,
+  summary: (keys) => fit(`Its Edit/Create action can no longer set the field in ${keys}`, 'Its Edit/Create action can no longer set the field there'),
+};
+
+/**
+ * removeFromFieldScheme on some work types x an Edit/Create issue action scoped to a project that keeps the field on
+ * other work types [E2]: the action is refused only on issues of the removed work types, and the crawl does not read
+ * which work types a rule acts on. Args: project keys, field id, the component, and ' on Bug issues'.
+ */
+export const REMOVE_FS_SET_ACTION_SOME_TYPES_VERDICT: OpenVerdict<[keys: string, fieldId: string, part: string, on: string, located?: boolean], [keys: string, on: string, located?: boolean]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-21',
+  consequence: (keys, fieldId, part, on, located = false) => `${part} can no longer set the field${placed(on, located, ` in ${keys}`)}: Jira refuses REST edits and creates of a field the project's field scheme does not hold with ${cannotBeSetError(fieldId)}; the field stays on the other work types there, and which work types the rule acts on was not read`,
+  summary: (keys, on, located = false) => fit(`Its Edit/Create action can no longer set the field${placed(on, located, ` in ${keys}`)}`, 'Its Edit/Create action can no longer set the field on some work types'),
+};
+
+/**
+ * setRequiredInFieldScheme (true) x a transition whose screen holds the field. Observed (read-only, 20 Dec 2026):
+ * `GET /issue/APPS-4/transitions?expand=transitions.fields` gave Start work's screen fields
+ * with Severity `required: true` (scheme 36 requires it) and in ITS `required: false` (scheme 35 does not): the
+ * transition screen follows the field scheme's required flag. Completing such a transition without the field was not
+ * tried. Args: transition quoted, project keys, screen quoted, field quoted, and 'issues' or 'Bug or Task issues'.
+ */
+export const SET_REQUIRED_TRANSITION_SCREEN_VERDICT: OpenVerdict<[t: string, keys: string, screen: string, field: string, what: string], [t: string, field: string, what: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-26',
+  consequence: (t, keys, screen, field, what) => `Transition ${t} in ${keys} shows screen ${screen}, which holds ${field}; Jira marks a field the field scheme requires as required on a transition screen (seen in the transitions metadata), so completing ${t} there is expected to ask for a value on ${what} without one (the transition itself was not run)`,
+  summary: (t, field, what) => fit(
+    ...named(field, (f) => `${t} is expected to ask for ${f} on ${what} without one`),
+    ...named(field, (f) => `${t} is expected to ask for ${f} on some issues without one`),
+    what === 'issues' ? 'The transition is expected to ask for the field on issues without one' : 'The transition is expected to ask for the field on some issues without one'),
+};
+
+/**
+ * setRequiredInFieldScheme (true) x the stored values: how existing issues without a value fare [E5]: a REST edit of
+ * other fields and a transition without a screen were not refused. Followed by what the projects' edit screens do.
+ */
+export const SET_REQUIRED_DATA_LEAD = 'Existing issues without a value are not blocked by an API edit of other fields or by a transition without a screen';
+
+/**
+ * The summary of the data row SET_REQUIRED_DATA_LEAD opens: what may change for issues without a value, by what the
+ * projects' edit screens do (change-scheme.ts editAsks), never only what does not change. Args: the projects whose edit
+ * screen holds the field, and those where none does.
+ */
+export const SET_REQUIRED_DATA_SUMMARY = (withScreen: string, without: string): string => {
+  if (without === '') return fit(`Editing issues without a value in ${withScreen} may now ask for one (not tested)`, 'Editing issues without a value may now ask for one (not tested)');
+  // E5 shows a REST edit setting a field on no screen; no other channel was tested, so no summary says REST is the only one
+  if (withScreen === '') return fit(`Issues without a value in ${without}: no screen asks for one, a REST edit can set it`, 'Issues without a value: no screen asks for one, a REST edit can set it');
+  return fit(`Edits in ${withScreen} may ask for a value (not tested), in ${without} no screen asks for one`,
+    'Edits may ask for a value in some projects (not tested), in others no screen asks for one');
+};
+
+/**
+ * The crawl could not list which screens hold the field (src/crawl/screens.ts warned for /field/{id}/screens, or the
+ * screens stage did not finish; SnapshotIndex.screensReadFor): no screen row of the field proves it is off a screen.
+ */
+export const SCREENS_NOT_LISTED = 'the crawl could not list which screens hold the field';
+
+/** editCase (change-scheme.ts) when the field's screens were not listed: the data row's sentence and summary. */
+export const SET_REQUIRED_DATA_SCREENS_UNKNOWN = {
+  text: `${SCREENS_NOT_LISTED}, so whether an edit screen asks for a value is not known`,
+  summary: 'Whether edits ask for a value is not known: the field\'s screens were not listed',
+} as const;
+
+/**
+ * removeFromScreen when the field's screens were not listed and the snapshot has no row of it on this screen: whether
+ * it is there is not known, so nothing is claimed either way.
+ */
+export const REMOVE_FROM_SCREEN_UNKNOWN = {
+  consequence: `Not known: ${SCREENS_NOT_LISTED}, so whether it is on this screen, and what removing it changes, was not checked`,
+  summary: 'Not known: the field\'s screens were not listed, so this screen was not checked',
+} as const;
+
+/**
+ * setRequiredInFieldScheme (true) x a project of R whose create screens are known, when the field's screens were not
+ * listed: whether a create screen shows the field is not known. Args: what is created ('issues' or 'Bug issues'), key.
+ */
+export const SET_REQUIRED_CREATE_SCREENS_UNKNOWN = (what: string, key: string): { consequence: string; summary: string } => ({
+  consequence: `Creating ${what} in ${key} now needs a value; ${SCREENS_NOT_LISTED}, so whether the create screen shows it is not known`,
+  summary: fit(`Creating ${what} in ${key} now needs a value (create screen not checked)`,
+    ...(what === 'issues' ? ['Creating issues in the project now needs a value (create screen not checked)']
+      : [`Creates of some work types in ${key} now need a value (create screen not checked)`, 'Creates of some work types now need a value (create screen not checked)'])),
+});
+
+/**
+ * setRequiredInFieldScheme (true) x a transition with a recorded screen in a workflow of R, when the field's screens
+ * were not listed: whether that screen holds the field (and so marks it required, as SET_REQUIRED_TRANSITION_SCREEN_VERDICT
+ * says for one that does) is not known. Args: transition quoted, project keys, screen quoted, field quoted, and
+ * 'issues' or 'Bug or Task issues'.
+ */
+export const SET_REQUIRED_TRANSITION_SCREEN_UNKNOWN_VERDICT: OpenVerdict<[t: string, keys: string, screen: string, field: string, what: string], [t: string, field: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-26',
+  consequence: (t, keys, screen, field, what) => `Transition ${t} in ${keys} shows screen ${screen}; ${SCREENS_NOT_LISTED}, so whether that screen holds ${field}, and so whether completing ${t} will ask for a value on ${what} without one, is not known`,
+  summary: (t, field) => fit(...named(field, (f) => `Whether ${t} will ask for ${f} is not known (screens not listed)`), 'Whether the transition will ask for the field is not known (screens not listed)'),
+};
+
+/**
+ * The tail of the FS-01 / FS-02 validator rows when the field's screens were not listed and the transition has a
+ * recorded screen: whether that screen marks the field required (now, or no longer) is not known. Args: the screen
+ * quoted, and 'now also marks' or 'stops marking'.
+ */
+export const transitionScreenUnknownTail = (screen: string, marks: 'now also marks' | 'stops marking'): string =>
+  `whether its screen ${screen} ${marks} the field required is not known (${SCREENS_NOT_LISTED})`;
+
+/**
+ * setRequiredInFieldScheme (false) x a project of R whose create screens are known, when the field's screens were not
+ * listed: creates of the work types that stop being required no longer need a value; whether a create screen shows
+ * the field is not known. Args: what is created ('issues' or 'Bug issues'), the project key.
+ */
+export const SET_OPTIONAL_CREATE_SCREENS_UNKNOWN = (what: string, key: string): { consequence: string; summary: string } => ({
+  consequence: `Creating ${what} in ${key} no longer needs a value; ${SCREENS_NOT_LISTED}, so whether its create screens show the field, and stop marking it required, is not known`,
+  summary: fit(`Creating ${what} in ${key} no longer needs a value (create screen not checked)`,
+    ...(what === 'issues' ? ['Creating issues in the project no longer needs a value (create screen not checked)']
+      : [`Creates of some work types in ${key} no longer need a value (create screen not checked)`, 'Creates of some work types no longer need a value (create screen not checked)'])),
+});
+
+/**
+ * setRequiredInFieldScheme (true) x a request type whose form shows the field as optional (not required, not a hidden
+ * preset), its work type becoming required. A request type form is not expected to make optional a field the field
+ * scheme requires (not tested on the test site, where no form holds a seeded field), and E5 saw a
+ * REST create without a required field refused. The form itself was not tested, so MAY_CHANGE. Args: the request type quoted, its form
+ * ('portal form' or 'request form'), and the field quoted.
+ */
+export const SET_REQUIRED_OPTIONAL_ON_FORM_VERDICT: OpenVerdict<[rt: string, form: string, field: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-28',
+  consequence: (rt, form, field) => `The ${form} of ${rt} shows ${field} as optional; once the field scheme requires it, the form is expected to ask for it, and requests without a value are expected to be refused (Jira refused a REST create without a required field; the request type form was not tested)`,
+  summary: () => 'Its form is expected to require the field (not tested)',
+};
+
+/**
+ * setRequiredInFieldScheme (false) x a request type whose form shows the field as required, its work type stopping
+ * being required: whether the form required it because of the field scheme or through the request type's own
+ * setting was not read, so whether it stops asking was not tested. Args: the request type quoted, its form, the field.
+ */
+export const SET_OPTIONAL_REQUIRED_ON_FORM_VERDICT: OpenVerdict<[rt: string, form: string, field: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'FS-02',
+  consequence: (rt, form, field) => `The ${form} of ${rt} shows ${field} as required; if that comes from the field scheme, the form may stop requiring it, and if the request type sets it itself, it keeps requiring it (which one was not read, and the form was not tested)`,
+  summary: () => 'Its form may stop requiring the field (not tested)',
+};
+
+/**
+ * setRequiredInFieldScheme (true) x an Update field post function on the field in a workflow of R: the snapshot does
+ * not keep the value it sets, and no transition was run, so MAY_CHANGE (the seeded Reopen sets Severity to empty).
+ * Args: transition quoted, project keys, field quoted, what the projects' edit screens do with a missing value, and
+ * the issues that become required now: 'issues' (every work type) or 'Bug or Task issues' (the others stay optional,
+ * and which work type uses which workflow is not read).
+ */
+export const SET_REQUIRED_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: string, field: string, screens: string, what?: string], [t: string, field: string, what?: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-26',
+  // the issues named as the sentence names them: 'issues', or only the work types that become required ('Bug issues')
+  summary: (t, field, what = 'issues') => fit(
+    ...named(field, (f) => `If the post function on ${t} clears ${f}, ${what} lack a required value`),
+    ...(what === 'issues' ? [] : named(field, (f) => `If the post function on ${t} clears ${f}, some issues lack a required value`)),
+    `If the post function clears the field, ${what === 'issues' ? 'issues' : 'some issues'} lack a required value`),
+  consequence: (t, keys, field, screens, what = 'issues') => `Transition ${t} in ${keys} has an Update field post function on ${field} (the value it sets is not recorded, and the transition was not run): ${what === 'issues'
+    ? 'if it clears the field, which the field scheme now requires, the issues it moves end up without a required value'
+    : `if it clears the field, the ${what} it moves end up without a value the field scheme now requires for them (which work type uses which workflow was not read)`}; ${screens}`,
+};
+
+/**
+ * setRequiredInFieldScheme (true) x a request type with no request type group (not shown on the customer portal) in a
+ * project whose create screens all show the field. The request form does not show the field, so a request raised
+ * through it cannot supply it and is expected to be refused (E5 saw a REST create without a required field refused; the
+ * form itself was not tested), as for SET_REQUIRED_NO_GROUP_FORM_VERDICT. What is open is whether any channel (email,
+ * if one is set up) raises requests through that form, which was not read; a create on the project's create screen can
+ * still supply the field. So MAY_CHANGE, not BREAKS. Args: request type name quoted, Jira's refusal with what was seen
+ * ("Jira refuses a create without ..."), and what the project's create screens show, naming them ('the create screen
+ * of ITS ("Quillbrook incident screen") shows the field', or 'the create screens of KEY ("A", "B") all show the field').
+ */
+export const SET_REQUIRED_HIDDEN_FORM_VERDICT: OpenVerdict<[rt: string, refused: string, createScreens: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-28',
+  // the form lacks the field either way: what is open is whether any channel raises requests through it (the create
+  // screen is not part of that form, so it does not help a request raised there)
+  summary: () => 'If a channel uses its form, its requests are expected to be refused',
+  consequence: (rt, refused, createScreens) => `The request form of ${rt} does not show the field, which becomes required: ${refused}, so requests raised through that form cannot supply it and are expected to be refused (the form itself was not tested); the request type has no request type group, so customers never see that form; ${createScreens}, so a create there can still supply the field; which channels use this form (email, if one is set up) was not read`,
+};
+
+/**
+ * setRequiredInFieldScheme (true) x a request type with no request type group whose form does not show the field, in a
+ * project whose create screens do not all show it either. E5 saw a REST create without the field refused; the form
+ * itself, and which channels use it, were not tested or read. The form lacks the field whatever the create screens
+ * show (the create screen is not part of that form), so, as SET_REQUIRED_HIDDEN_FORM_VERDICT, what is open is whether
+ * any channel raises requests through it: MAY_CHANGE. The create screens that lack the field are the
+ * project's own BREAKS F-26 screens row, which counts that break. The sentence gives the form as the only reason a
+ * request raised through it cannot supply the field, as SET_REQUIRED_HIDDEN_FORM_VERDICT does, and says what the
+ * create screens show as a clause of its own. Args: request type name quoted, Jira's refusal with what was
+ * seen ("Jira refuses a create without ..."), and what the project's create screens show ('the create screen of ITS
+ * ("Quillbrook incident screen") does not show the field either').
+ */
+export const SET_REQUIRED_NO_GROUP_FORM_VERDICT: OpenVerdict<[rt: string, refused: string, createScreens: string], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-28',
+  summary: () => 'If a channel uses its form, its requests are expected to be refused',
+  consequence: (rt, refused, createScreens) => `The request form of ${rt} does not show the field, which becomes required: ${refused}, so requests raised through that form cannot supply it and are expected to be refused (the form itself was not tested); the request type has no request type group, so customers never see that form; ${createScreens}, as the project's create-screen row says; which channels use this form (email, if one is set up) was not read`,
+};
+
+/**
+ * setRequiredInFieldScheme (true) x a request type with no request type group whose form does not show the field, in a
+ * project for which the crawl recorded no create screen: whether the project's create screens show the field is not
+ * known, so not BREAKS (README: what is not known is MAY_CHANGE). Args: request type name quoted, Jira's refusal with
+ * what was seen ("Jira refuses a create without ..."), and the project key.
+ */
+export const SET_REQUIRED_NO_GROUP_UNRECORDED_VERDICT: OpenVerdict<[rt: string, refused: string, key: string, screensUnlisted?: boolean], []> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-28',
+  // as SET_REQUIRED_HIDDEN_FORM_VERDICT: the form lacks the field whatever the create screens show, so the doubt is
+  // whether a channel uses the form, not what the form can submit
+  summary: () => 'If a channel uses its form, its requests are expected to be refused',
+  // screensUnlisted: the project's create screens were recorded, but the field's own screens were not listed
+  consequence: (rt, refused, key, screensUnlisted = false) => `The request form of ${rt} does not show the field, which becomes required: ${refused}, so requests raised through that form cannot supply it and are expected to be refused (the form itself was not tested); the request type has no request type group, so customers never see that form; ${screensUnlisted ? SCREENS_NOT_LISTED : `the crawl recorded no create screen for ${key}`}, so whether its create screens show the field was not checked; which channels use this form (email, if one is set up) was not read`,
+};
+
+/**
+ * hide x a required-field validator in a project using the configuration (field-configuration sites). No experiment
+ * covered hiding a field. Args: transition quoted, project keys.
+ */
+export const HIDE_VALIDATOR_VERDICT: OpenVerdict<[t: string, keys: string], [t: string]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-09',
+  summary: (t) => fit(`${t} may block: the hidden field cannot be filled (not tested)`, 'The transition may block: the hidden field cannot be filled (not tested)'),
+  consequence: (t, keys) => `A required-field validator on a hidden field may block transition ${t} in ${keys}: the field cannot be filled there (not tested on a field-configuration site)`,
+};

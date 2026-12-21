@@ -1,0 +1,77 @@
+{
+  "rule": {
+    "name": "Escalate S1 incidents",
+    "state": "ENABLED",
+    "description": "When the Severity of an Apps ticket changes to S1 Critical, say so in a comment.",
+    "canOtherRuleTrigger": false,
+    "notifyOnError": "FIRSTERROR",
+    "authorAccountId": "<account id>",
+    "actor": {
+      "type": "ACCOUNT_ID",
+      "actor": "<account id>"
+    },
+    "trigger": {
+      "component": "TRIGGER",
+      "schemaVersion": 2,
+      "type": "jira.issue.field.changed",
+      "value": {
+        "eventFilters": [
+          "ari:cloud:jira:c0ffee00-0000-4000-8000-000000000042:project/10036"
+        ],
+        "changeType": "ANY_CHANGE",
+        "fields": [
+          {
+            "value": "customfield_10114",
+            "type": "field"
+          }
+        ],
+        "actions": []
+      },
+      "connectionId": null,
+      "conditions": [],
+      "id": "00000000-0000-4000-8000-00000000c001"
+    },
+    "components": [
+      {
+        "component": "CONDITION",
+        "schemaVersion": 1,
+        "type": "jira.jql.condition",
+        "value": "Severity = \"S1 Critical\"",
+        "connectionId": null,
+        "conditions": [],
+        "parentId": null,
+        "conditionParentId": null,
+        "children": [],
+        "id": "00000000-0000-4000-8000-00000000c002"
+      },
+      {
+        "component": "ACTION",
+        "schemaVersion": 2,
+        "type": "jira.issue.comment",
+        "value": {
+          "comment": "Severity is now {{issue.Severity}}",
+          "publicComment": false,
+          "commentVisibility": null,
+          "sendNotifications": false,
+          "addCommentOnce": false
+        },
+        "connectionId": null,
+        "conditions": [],
+        "parentId": null,
+        "conditionParentId": null,
+        "children": [],
+        "id": "00000000-0000-4000-8000-00000000c003"
+      }
+    ],
+    "ruleScopeARIs": [
+      "ari:cloud:jira:c0ffee00-0000-4000-8000-000000000042:project/10036"
+    ],
+    "labels": [],
+    "writeAccessType": "UNRESTRICTED",
+    "collaborators": [],
+    "uuid": "01900000-0000-7000-8000-00000000a001",
+    "created": 1797737667.326,
+    "updated": 1797737667.326
+  },
+  "connections": []
+}

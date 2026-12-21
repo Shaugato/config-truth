@@ -1,0 +1,72 @@
+{
+  "fieldId": "customfield_10117",
+  "fieldName": "Effort points",
+  "change": {
+    "kind": "removeFromFieldScheme",
+    "schemeId": "36"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 1,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 1,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "data",
+          "rule": "F-11",
+          "objectKind": "issues",
+          "objectId": "customfield_10117",
+          "objectName": "Values of \"Effort points\"",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Issues in APPS may hold values in \"Effort points\"",
+          "link": "/issues/?jql=project%20in%20(APPS)%20AND%20cf%5B10117%5D%20is%20not%20EMPTY",
+          "evidence": null,
+          "summary": "Values in APPS stay stored but are not accessible until the field is added back",
+          "consequence": "Values in APPS stay stored but are not accessible until the field is added back to \"Quillbrook Apps field scheme\"; adding it back brings every value back"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Effort points\" (optional); used by APPS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "The field is no longer available in APPS",
+          "consequence": "The field leaves \"Quillbrook Apps field scheme\"; it is no longer available in APPS"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Removing \"Effort points\" from field scheme \"Quillbrook Apps field scheme\" breaks 1 thing (any values stored in 1 project)."
+}

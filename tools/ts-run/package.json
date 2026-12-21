@@ -1,0 +1,7 @@
+{
+  "name": "@ct/ts-run",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Runs a TypeScript entry point with plain node: a resolve hook maps extensionless and .js relative specifiers to .ts, then calls the entry's main(argv)."
+}

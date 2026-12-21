@@ -1,0 +1,41 @@
+# Config Truth. Hand-written. app.id is the author's registered app: to deploy your own copy, run `forge register`
+# first, which gives it an id of your own.
+app:
+  id: ari:cloud:ecosystem::app/51bd12fd-3750-4add-846f-2520e642376d
+  runtime:
+    name: nodejs24.x
+permissions:
+  scopes:
+    - read:jira-work # projects, fields, filters, approximate-count
+    - manage:jira-configuration # contexts, field configurations, workflows, workflow schemes
+    - manage:jira-project # field/{id}/screens, screens, screen schemes
+    - read:board-scope:jira-software # board list
+    - read:board-scope.admin:jira-software # board configuration and quick filters
+    # Jira Software has no classic scopes: each agile endpoint needs all the granular scopes its OpenAPI security lists
+    - read:project:jira # agile board list, configuration and board projects
+    - read:jql:jira # agile quick filters
+    - read:servicedesk-request # service desks, request types and their fields
+    - storage:app # the snapshot in KVS
+  content:
+    styles:
+      - unsafe-inline
+modules:
+  jira:adminPage:
+    - key: ct-first-cut-admin
+      title: Config Truth
+      resource: admin-ui
+      resolver:
+        function: resolver
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: crawl-consumer
+      handler: index.crawlConsumer
+      timeoutSeconds: 900
+  consumer:
+    - key: crawl-queue-consumer
+      queue: crawl-queue
+      function: crawl-consumer
+resources:
+  - key: admin-ui
+    path: static/admin

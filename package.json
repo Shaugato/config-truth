@@ -1,0 +1,22 @@
+{
+  "name": "config-truth",
+  "private": true,
+  "description": "Config Truth for Jira: a Forge app that shows what a custom field change would break, row by row, before you make it.",
+  "packageManager": "pnpm@11.5.3",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm build:ui && vitest run",
+    "build:ui": "pnpm --filter @ct/first-cut build:ui",
+    "check:ui": "pnpm --filter @ct/first-cut check:ui",
+    "check": "pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,182 @@
+{
+  "fieldId": "customfield_10118",
+  "fieldName": "Target release date",
+  "change": {
+    "kind": "delete"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 3,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 4,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "data",
+          "rule": "F-11",
+          "objectKind": "issues",
+          "objectId": "customfield_10118",
+          "objectName": "Values of \"Target release date\"",
+          "projectKeys": [
+            "APPS",
+            "ITS",
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Issues may hold values in \"Target release date\"",
+          "link": "/issues/?jql=cf%5B10118%5D%20is%20not%20EMPTY",
+          "evidence": null,
+          "summary": "Values stop showing at once, and can be restored from the trash for 60 days",
+          "consequence": "Values stop showing and editing at once (a \"~\" clause by cf[N] still returned the stored values in the 30 s after the trash; on fields in the trash for a month, every cf[N] clause tried matched no issue, \"is EMPTY\" included); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good"
+        }
+      ]
+    },
+    {
+      "area": "jql",
+      "title": "Filters and JQL",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "jql",
+          "rule": "F-06",
+          "objectKind": "filter",
+          "objectId": "10056",
+          "objectName": "Next release plan",
+          "projectKeys": [
+            "APPS",
+            "ITS",
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Filter \"Next release plan\" names \"Target release date\" by name in its where clause as \"Target release date\" and by name in its ORDER BY as \"Target release date\"",
+          "link": "/issues/?filter=10056",
+          "evidence": "\"Target release date\" <= endOfMonth(1) AND statusCategory != Done ORDER BY \"Target release date\" ASC",
+          "summary": "Returns no issues once Target release date is in the trash",
+          "consequence": "The filter's JQL names a field in the trash: Jira's JQL validation reports \"Field 'Target release date' does not exist or you do not have permission to view it.\" and \"Not able to sort using field 'Target release date'.\"; search by that name returns no issues, so the filter and every board, dashboard gadget and subscription on it get none; restoring the field from the trash within 60 days repairs it"
+        }
+      ]
+    },
+    {
+      "area": "boards",
+      "title": "Boards",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "boards",
+          "rule": "F-06",
+          "objectKind": "board",
+          "objectId": "43",
+          "objectName": "Platform API board",
+          "projectKeys": [
+            "APPS",
+            "ITS",
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Board \"Platform API board\" is built on filter \"Next release plan\", which names \"Target release date\"; its filter does not limit the projects, so the board can show issues from every project",
+          "link": "/secure/RapidBoard.jspa?rapidView=43",
+          "evidence": "\"Target release date\" <= endOfMonth(1) AND statusCategory != Done ORDER BY \"Target release date\" ASC",
+          "summary": "The board shows no issues once Target release date is in the trash",
+          "consequence": "The board's filter names a field in the trash: Jira's JQL validation reports \"Field 'Target release date' does not exist or you do not have permission to view it.\" and \"Not able to sort using field 'Target release date'.\"; search by that name returns no issues, so the board shows none; restoring the field from the trash within 60 days repairs it"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "1",
+          "objectName": "Default Field Scheme",
+          "projectKeys": [
+            "PAPI",
+            "PDASH"
+          ],
+          "what": "Field scheme \"Default Field Scheme\" holds \"Target release date\" (optional); used by PAPI, PDASH",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Stays listed in the scheme while the field is in the trash",
+          "consequence": "\"Default Field Scheme\" keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was"
+        },
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "35",
+          "objectName": "Jira Service Management Field Configuration Scheme for Space ITS",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" holds \"Target release date\" (optional); used by ITS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Stays listed in the scheme while the field is in the trash",
+          "consequence": "\"Jira Service Management Field Configuration Scheme for Space ITS\" keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was"
+        },
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "F-10",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Target release date\" (optional); used by APPS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Stays listed in the scheme while the field is in the trash",
+          "consequence": "\"Quillbrook Apps field scheme\" keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was"
+        }
+      ]
+    },
+    {
+      "area": "contexts",
+      "title": "Contexts",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "contexts",
+          "rule": "F-10",
+          "objectKind": "context",
+          "objectId": "10241",
+          "objectName": "Default field context for Target release date",
+          "projectKeys": [
+            "APPS",
+            "ITS",
+            "PAPI",
+            "PDASH"
+          ],
+          "link": "/secure/admin/ConfigureCustomField!default.jspa?customFieldId=10118",
+          "evidence": "global=true; projects=-; issueTypes=any",
+          "what": "Context \"Default field context for Target release date\" holds the default-value setting of \"Target release date\" for every project, all issue types (field schemes decide where the field is available)",
+          "summary": "The context goes to the trash with the field",
+          "consequence": "The context goes to the trash with the field and is deleted for good after 60 days; restoring the field within that time should bring it back (not tested)"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Deleting \"Target release date\" breaks 3 things across 4 projects (any values stored in 4 projects)."
+}

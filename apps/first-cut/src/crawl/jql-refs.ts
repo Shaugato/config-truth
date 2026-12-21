@@ -1,0 +1,566 @@
+// Pure: finds the custom fields a JQL text refers to, by clause name (form NAME) or by cf[NNNNN]/customfield_NNNNN,
+// quoted or not (form ID), in field position only (clause starts and the ORDER BY list). Calls nothing, writes nothing.
+//
+// Tokeniser: quoted strings (single or double; backslash escapes \n \r \t \uXXXX and \<any> for the character itself),
+// cf[NNNNN], operators, parentheses, commas, words. One pass over the text: the cf[] regex is sticky, so no slicing.
+// Words read Jira's escapes too (`Customer\ impact`, `Customer\u0020impact`): a word's `value` is the unescaped text,
+// and every name or value match uses it; `raw` is kept as written.
+// Field position: the first token of a clause (query start, after a grouping `(`, after AND/OR/NOT and their symbol
+// forms) and every entry of the ORDER BY list. Parentheses that open after an operator (IN lists) or after a function
+// name hold values, never fields, so `summary ~ "Severity"` and `labels in ("Severity")` are not references.
+// Also here: findJqlFilterInclusions (saved-filter clauses `filter = X` and their aliases, which are never field
+// references; filter-inclusions.ts follows them), jqlHasOrderBy, and jqlProjectSet (the projects a JQL is guaranteed to
+// stay within, for a board's project set).
+
+export interface JqlNamedField {
+  id: string;
+  name: string;
+  clauseNames: readonly string[];
+}
+
+export interface JqlRefFound {
+  fieldId: string;
+  form: 'NAME' | 'ID';
+  asWritten: string;
+  place: 'where' | 'orderBy';
+  /** set when Jira itself has to resolve the written name (it belongs to several custom fields) */
+  note?: string;
+}
+
+/** `start`/`end`: the token's offsets in the JQL text (end exclusive) */
+type Token = { start: number; end: number } & (
+  | { kind: 'string'; raw: string; value: string }
+  /** numericId: the digits with leading zeros removed (Jira reads `cf[010114]` as cf[10114]); zeroPadded: they had some */
+  | { kind: 'cf'; raw: string; numericId: string; zeroPadded: boolean }
+  /** value: the word with Jira's escapes applied (`Customer\ impact` -> `Customer impact`); lower: value lower-cased */
+  | { kind: 'word'; raw: string; value: string; lower: string }
+  | { kind: 'op'; raw: string }
+  | { kind: 'lparen' | 'rparen' | 'comma'; raw: string }
+);
+
+const KEYWORDS = new Set([
+  'and', 'or', 'not', 'in', 'is', 'was', 'changed', 'empty', 'null', 'order', 'by', 'asc', 'desc',
+  'from', 'to', 'on', 'during', 'before', 'after', 'cf',
+]);
+const CONNECTIVES = new Set(['and', 'or', '&&', '||', '&', '|']);
+const NEGATIONS = new Set(['not', '!']);
+
+const CF_RE = /cf\s*\[\s*(\d+)\s*\]/iy;
+/**
+ * A quoted `"cf[10114]"` (or `'CF[10114]'`), which Jira reads as the field in WHERE and in ORDER BY. Strict jql/parse on
+ * the test site accepts only this exact text: `"cf[ 10114 ]"`, `"cf [10114]"` and `" cf[10114] "` answer "Field ... does not
+ * exist" (unquoted, `cf [ 10114 ]` is accepted, which CF_RE covers).
+ */
+const CF_QUOTED_RE = /^cf\[(\d+)\]$/i;
+const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+
+/** The escape at jql[j] (a backslash): the character it stands for and how many characters it spans. */
+function readEscape(jql: string, j: number): { value: string; length: number } {
+  const c = jql[j + 1] ?? '';
+  if (c === 'u' && /^[0-9a-fA-F]{4}$/.test(jql.slice(j + 2, j + 6))) return { value: String.fromCharCode(parseInt(jql.slice(j + 2, j + 6), 16)), length: 6 };
+  return { value: ESCAPES[c] ?? c, length: 2 };
+}
+/**
+ * True when jql[j] (a backslash) starts an escape Jira accepts outside quotes. Strict jql/parse on the test site (21 Dec 2026)
+ * lists them: \' \" \t \n \r \\ '\ ' and \uXXXX, and resolves `Customer\ impact`, `Customer\u0020impact` and
+ * `ORDER BY Target\ release\ date` to the fields (search/jql returns the same issues as the quoted name). Any other
+ * escape (`Severity\= x`) is refused by Jira as illegal, so the backslash is then kept as written.
+ */
+function isWordEscape(jql: string, j: number): boolean {
+  const c = jql[j + 1] ?? '';
+  if (c === 'u') return /^[0-9a-fA-F]{4}$/.test(jql.slice(j + 2, j + 6));
+  return c !== '' && `'"tnr\\ `.includes(c);
+}
+const OPS = ['!=', '!~', '<=', '>=', '~', '=', '<', '>', '&&', '||', '&', '|', '!'];
+
+export function tokeniseJql(jql: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < jql.length) {
+    const ch = jql[i] ?? '';
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      let value = '';
+      while (j < jql.length && jql[j] !== ch) {
+        if (jql[j] === '\\' && j + 1 < jql.length) {
+          const esc = readEscape(jql, j);
+          value += esc.value;
+          j += esc.length;
+        } else {
+          value += jql[j];
+          j += 1;
+        }
+      }
+      const end = Math.min(j + 1, jql.length);
+      tokens.push({ kind: 'string', raw: jql.slice(i, end), value, start: i, end });
+      i = end;
+      continue;
+    }
+    CF_RE.lastIndex = i;
+    const cf = CF_RE.exec(jql);
+    if (cf) {
+      const digits = cf[1] ?? '';
+      const numericId = digits.replace(/^0+(?=\d)/, '');
+      tokens.push({ kind: 'cf', raw: cf[0], numericId, zeroPadded: numericId !== digits, start: i, end: i + cf[0].length });
+      i += cf[0].length;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ kind: 'lparen', raw: ch, start: i, end: i + 1 });
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ kind: 'rparen', raw: ch, start: i, end: i + 1 });
+      i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      tokens.push({ kind: 'comma', raw: ch, start: i, end: i + 1 });
+      i += 1;
+      continue;
+    }
+    const op = OPS.find((o) => jql.startsWith(o, i));
+    if (op) {
+      tokens.push({ kind: 'op', raw: op, start: i, end: i + op.length });
+      i += op.length;
+      continue;
+    }
+    let j = i;
+    let value = '';
+    while (j < jql.length) {
+      if (jql[j] === '\\' && isWordEscape(jql, j)) {
+        const esc = readEscape(jql, j);
+        value += esc.value;
+        j += esc.length;
+        continue;
+      }
+      if (/[\s()=!~<>,"'&|]/.test(jql[j] ?? '')) break;
+      value += jql[j];
+      j += 1;
+    }
+    if (j === i) {
+      // an unexpected character: keep moving
+      j = i + 1;
+      value = jql.slice(i, j);
+    }
+    const raw = jql.slice(i, j);
+    tokens.push({ kind: 'word', raw, value, lower: value.toLowerCase(), start: i, end: j });
+    i = j;
+  }
+  return tokens;
+}
+
+interface NameIndex {
+  /** lower-cased name -> custom field ids that answer to it */
+  custom: Map<string, string[]>;
+  /** lower-cased JQL clause names of system fields (`project`, `status`, ...): Jira always reads these as the system field */
+  systemClauses: Set<string>;
+  /** lower-cased display names of system fields that are not also clause names (`Fix versions`, ...) */
+  systemNames: Set<string>;
+  /** lower-cased clause names each custom field itself lists (empty when Jira gave none) */
+  ownClauses: Map<string, Set<string>>;
+}
+
+/** An indexed name from Jira (GET /field clause names, system field names): trimmed and lower-cased. */
+const norm = (n: string) => n.trim().toLowerCase();
+/**
+ * A name as the JQL text writes it, lower-cased but not trimmed: Jira does not trim a written field name. Strict
+ * jql/parse on the test site (21 Dec 2026) answers "Field 'Severity ' does not exist" for `"Severity " = x` and
+ * `Severity\u0020 = x`, and the same for ' Severity', 'customfield_10114 ', 'cf[10114] ', 'filter ' and 'project '.
+ */
+const written = (n: string) => n.toLowerCase();
+
+/**
+ * A custom field is indexed under its JQL clause names (from GET /rest/api/3/field), which are exactly the names Jira's
+ * JQL accepts for it; the display name from field/search can differ (customfield_10042 is "Project" there, but its
+ * clause names are cf[10042] and Project[AtlassianProject]). A field with no clause names is not indexed at all: Jira
+ * gives none to the fields JQL cannot search (on the test site Design, Vulnerability, Responders; strict jql/parse answers
+ * "Field 'Design' does not exist ..."), so a name in JQL never refers to it.
+ */
+function indexNames(fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): NameIndex {
+  const custom = new Map<string, string[]>();
+  const ownClauses = new Map<string, Set<string>>();
+  for (const f of fields) {
+    ownClauses.set(f.id, new Set(f.clauseNames.map(norm)));
+    for (const n of f.clauseNames) {
+      const key = norm(n);
+      if (key === '' || /^cf\s*\[/.test(key) || /^customfield_\d+$/.test(key)) continue;
+      const ids = custom.get(key) ?? [];
+      if (!ids.includes(f.id)) ids.push(f.id);
+      custom.set(key, ids);
+    }
+  }
+  const systemClauses = new Set<string>();
+  const systemNames = new Set<string>();
+  for (const f of systemFields) for (const n of f.clauseNames) systemClauses.add(norm(n));
+  for (const f of systemFields) {
+    const key = norm(f.name);
+    if (key !== '' && !systemClauses.has(key)) systemNames.add(key);
+  }
+  return { custom, systemClauses, systemNames, ownClauses };
+}
+
+/**
+ * The references a field-position token makes; empty when it names nothing custom. A written name that is a system
+ * field's clause name is never a custom-field reference (Jira resolves the clash to the system field). One that is only
+ * a system field's display name counts for a custom field only when it is one of that field's own clause names.
+ */
+function refsOf(tok: Token, place: 'where' | 'orderBy', idx: NameIndex): JqlRefFound[] {
+  if (tok.kind === 'cf') {
+    // Jira refuses to sort by a zero-padded cf[] (strict jql/parse on the test site: "Not able to sort using field
+    // 'cf[010114]'."), so in ORDER BY it names no field; in a where clause it is the field (same 3 issues as cf[10114]).
+    if (tok.zeroPadded && place === 'orderBy') return [];
+    return [{ fieldId: `customfield_${tok.numericId}`, form: 'ID', asWritten: tok.raw, place }];
+  }
+  const text = tok.kind === 'string' || tok.kind === 'word' ? tok.value : null;
+  if (text === null) return [];
+  const quotedCf = tok.kind === 'string' ? CF_QUOTED_RE.exec(tok.value) : null;
+  if (quotedCf) return [{ fieldId: `customfield_${quotedCf[1]}`, form: 'ID', asWritten: tok.raw, place }];
+  const m = /^customfield_(\d+)$/i.exec(text);
+  if (m) return [{ fieldId: `customfield_${m[1]}`, form: 'ID', asWritten: tok.raw, place }];
+  const key = written(text);
+  if (idx.systemClauses.has(key) || FILTER_CLAUSES.has(key)) return [];
+  let ids = idx.custom.get(key);
+  if (!ids) return [];
+  if (idx.systemNames.has(key)) ids = ids.filter((id) => idx.ownClauses.get(id)?.has(key) === true);
+  if (ids.length === 0) return [];
+  const note = ids.length > 1 ? `the name belongs to ${ids.length} custom fields; Jira resolves which one the query means` : undefined;
+  return ids.map((fieldId) => (note ? { fieldId, form: 'NAME', asWritten: tok.raw, place, note } : { fieldId, form: 'NAME', asWritten: tok.raw, place }));
+}
+
+
+/**
+ * Jira's saved-filter clause and its aliases, lower-cased: `filter = 10052` (or `request`, `savedFilter`, `searchRequest`)
+ * runs saved filter 10052's query inside this one. Strict jql/parse on the test site accepts all four, quoted or not, with
+ * `=`, `!=`, `in` and `not in`, the value an id or a name in any letter case (20 Dec 2026). Never a custom field.
+ */
+export const FILTER_CLAUSES: ReadonlySet<string> = new Set(['filter', 'request', 'savedfilter', 'searchrequest']);
+
+const isOr = (t: Token | undefined) => (t?.kind === 'word' && t.lower === 'or') || (t?.kind === 'op' && (t.raw === '||' || t.raw === '|'));
+const isAnd = (t: Token | undefined) => (t?.kind === 'word' && t.lower === 'and') || (t?.kind === 'op' && (t.raw === '&&' || t.raw === '&'));
+
+/**
+ * Calls `onField` for every token in field position: the first token of a clause (query start, after a grouping `(`,
+ * after AND/OR/NOT and their symbol forms) and every entry of the ORDER BY list.
+ */
+function walkFieldPositions(tokens: readonly Token[], onField: (tok: Token, i: number, place: 'where' | 'orderBy') => void): void {
+  // paren stack: 'group' parens may start a clause inside; 'value' parens (IN lists, function arguments) never do
+  const stack: ('group' | 'value')[] = [];
+  let expectField = true;
+  let place: 'where' | 'orderBy' = 'where';
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok) continue;
+    const next = tokens[i + 1];
+
+    if (place === 'orderBy') {
+      if (tok.kind === 'word' && (tok.lower === 'asc' || tok.lower === 'desc')) continue;
+      if (tok.kind === 'comma') continue;
+      if (tok.kind === 'word' && KEYWORDS.has(tok.lower)) continue;
+      onField(tok, i, 'orderBy');
+      continue;
+    }
+
+    if (tok.kind === 'word' && tok.lower === 'order' && next?.kind === 'word' && next.lower === 'by' && stack.length === 0) {
+      place = 'orderBy';
+      i += 1;
+      continue;
+    }
+    if (tok.kind === 'lparen') {
+      stack.push(expectField ? 'group' : 'value');
+      continue;
+    }
+    if (tok.kind === 'rparen') {
+      stack.pop();
+      expectField = false;
+      continue;
+    }
+    if (stack[stack.length - 1] === 'value') continue;
+    if (tok.kind === 'op' && CONNECTIVES.has(tok.raw)) {
+      expectField = true;
+      continue;
+    }
+    if (tok.kind === 'op' && NEGATIONS.has(tok.raw)) continue; // `!` keeps whatever position we are in
+    if (tok.kind === 'word' && CONNECTIVES.has(tok.lower)) {
+      expectField = true;
+      continue;
+    }
+    if (tok.kind === 'word' && NEGATIONS.has(tok.lower)) continue; // NOT as clause prefix keeps field position
+    if (!expectField) continue;
+    if (tok.kind === 'word' && KEYWORDS.has(tok.lower)) continue;
+    if (tok.kind === 'op' || tok.kind === 'comma') continue;
+    onField(tok, i, 'where');
+    expectField = false;
+  }
+}
+
+/** The tokens in field position (see walkFieldPositions): token index -> where / orderBy. */
+export function jqlFieldPositions(tokens: readonly Token[]): Map<number, 'where' | 'orderBy'> {
+  const at = new Map<number, 'where' | 'orderBy'>();
+  walkFieldPositions(tokens, (_tok, i, place) => at.set(i, place));
+  return at;
+}
+
+export type JqlToken = Token;
+
+/**
+ * One row per field and place (where / orderBy). A by-name reference wins over a cf[N] one for the same field and place,
+ * whichever comes first: the impact engine decides from the stored rows, and by name is the form a rename or a delete
+ * hurts most (README "Verdict table": the worst reference decides). Strict jql/parse on the test site accepts
+ * `cf[10114] is not EMPTY AND Severity = "S1 Critical"` and reports both clauses. Otherwise the first spelling is kept.
+ */
+export function findJqlFieldRefs(jql: string, fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlRefFound[] {
+  const idx = indexNames(fields, systemFields);
+  const found: JqlRefFound[] = [];
+  const at = new Map<string, number>();
+  walkFieldPositions(tokeniseJql(jql), (tok, _i, place) => {
+    for (const r of refsOf(tok, place, idx)) {
+      const k = `${r.fieldId}|${r.place}`;
+      const i = at.get(k);
+      if (i === undefined) {
+        at.set(k, found.length);
+        found.push(r);
+      } else if (r.form === 'NAME' && found[i]?.form === 'ID') {
+        found[i] = r;
+      }
+    }
+  });
+  return found;
+}
+
+/** A saved-filter clause in a JQL text: `filter = 10052`, `savedFilter in (10052, "Open S1 incidents")`. */
+export interface JqlFilterInclusion {
+  /** the clause exactly as written, from the clause name to its last value */
+  asWritten: string;
+  /** the filter ids or names it names, quotes removed */
+  values: string[];
+}
+
+/** The literal value a token stands for (a word or a quoted string), or null (keywords such as EMPTY, operators). */
+function literalOf(t: Token | undefined, after: Token | undefined): string | null {
+  if (t?.kind === 'string') return t.value;
+  if (t?.kind === 'word' && !KEYWORDS.has(t.lower) && after?.kind !== 'lparen') return t.value;
+  return null;
+}
+
+/**
+ * The saved-filter clauses of a JQL text (where clause only: Jira refuses `ORDER BY filter`, "Field 'filter' does not
+ * support sorting."). Negated forms (`!=`, `not in`, `NOT filter = X`) are included: their result still follows the
+ * named filter's query.
+ */
+export function findJqlFilterInclusions(jql: string): JqlFilterInclusion[] {
+  const tokens = tokeniseJql(jql);
+  const out: JqlFilterInclusion[] = [];
+  walkFieldPositions(tokens, (tok, i, place) => {
+    if (place !== 'where') return;
+    const text = tok.kind === 'string' || tok.kind === 'word' ? tok.value : null;
+    if (text === null || !FILTER_CLAUSES.has(written(text))) return;
+    let j = i + 1;
+    const op = tokens[j];
+    const op2 = tokens[j + 1];
+    if (op?.kind === 'op' && (op.raw === '=' || op.raw === '!=')) j += 1;
+    else if (op?.kind === 'word' && op.lower === 'in') j += 1;
+    else if (op?.kind === 'word' && op.lower === 'not' && op2?.kind === 'word' && op2.lower === 'in') j += 2;
+    else return;
+    const values: string[] = [];
+    let last: Token | undefined;
+    const first = tokens[j];
+    if (first?.kind === 'lparen') {
+      let k = j + 1;
+      for (; k < tokens.length; k++) {
+        const t = tokens[k];
+        if (!t || t.kind === 'rparen') break;
+        if (t.kind === 'comma') continue;
+        const v = literalOf(t, tokens[k + 1]);
+        if (v !== null) values.push(v);
+      }
+      last = tokens[k] ?? tokens[k - 1];
+    } else {
+      const v = literalOf(first, tokens[j + 1]);
+      if (v === null) return;
+      values.push(v);
+      last = first;
+    }
+    if (!last || values.length === 0) return;
+    out.push({ asWritten: jql.slice(tok.start, last.end), values });
+  });
+  return out;
+}
+
+/** True when the JQL has its own ORDER BY (outside any parentheses). */
+export function jqlHasOrderBy(jql: string): boolean {
+  const tokens = tokeniseJql(jql);
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const next = tokens[i + 1];
+    if (t?.kind === 'lparen') depth += 1;
+    else if (t?.kind === 'rparen') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && t?.kind === 'word' && t.lower === 'order' && next?.kind === 'word' && next.lower === 'by') return true;
+  }
+  return false;
+}
+
+/** The index of the parenthesis that closes the one at `open`, or -1. */
+function closingParen(tokens: readonly Token[], open: number, end: number): number {
+  let depth = 0;
+  for (let k = open; k < end; k++) {
+    const t = tokens[k];
+    if (t?.kind === 'lparen') depth += 1;
+    else if (t?.kind === 'rparen') {
+      depth -= 1;
+      if (depth === 0) return k;
+    }
+  }
+  return -1;
+}
+
+/** Splits tokens[a, b) at the depth-0 tokens `at` accepts. */
+function splitTop(tokens: readonly Token[], a: number, b: number, at: (t: Token | undefined) => boolean): [number, number][] {
+  const parts: [number, number][] = [];
+  let depth = 0;
+  let from = a;
+  for (let k = a; k < b; k++) {
+    const t = tokens[k];
+    if (t?.kind === 'lparen') depth += 1;
+    else if (t?.kind === 'rparen') depth -= 1;
+    else if (depth === 0 && at(t)) {
+      parts.push([from, k]);
+      from = k + 1;
+    }
+  }
+  parts.push([from, b]);
+  return parts;
+}
+
+/** The literal values of a positive `<clause> = X` or `<clause> in (X, Y)` over tokens[a, b), with its lower-cased name; else null. */
+function positiveClause(tokens: readonly Token[], a: number, b: number): { name: string; values: string[] } | null {
+  const head = tokens[a];
+  const text = head?.kind === 'string' || head?.kind === 'word' ? head.value : null;
+  if (text === null) return null;
+  const op = tokens[a + 1];
+  const values: string[] = [];
+  if (op?.kind === 'op' && op.raw === '=' && b === a + 3) {
+    const v = literalOf(tokens[a + 2], undefined);
+    if (v === null) return null;
+    values.push(v);
+  } else if (op?.kind === 'word' && op.lower === 'in' && tokens[a + 2]?.kind === 'lparen' && closingParen(tokens, a + 2, b) === b - 1) {
+    for (let k = a + 3; k < b - 1; k++) {
+      const t = tokens[k];
+      if (t?.kind === 'comma') continue;
+      const v = literalOf(t, tokens[k + 1]);
+      if (v === null) return null; // a function such as projectsWhereUserHasRole(): the set is not known
+      values.push(v);
+    }
+  } else return null;
+  return values.length > 0 ? { name: written(text), values } : null;
+}
+
+/** The stored filters a saved-filter clause value names (by id, or by name in any letter case; a shared name names each). */
+export type IncludedFilters = (value: string) => readonly { id: string; jql: string }[];
+
+interface ProjectSetCtx {
+  resolve: (value: string) => string | null;
+  included: IncludedFilters | null;
+  /** the filters already being followed (a loop guard) */
+  seen: ReadonlySet<string>;
+}
+
+/**
+ * `project = X` / `project in (X, Y)` with literal values: the ids `resolve` gives for them. A positive saved-filter
+ * clause (`filter = 10052`, `filter in (...)`) runs the named filters' queries [P2], so it limits the projects as their
+ * where clauses do: the union over the named filters, when every one of them limits them. A value naming no stored
+ * filter, or a filter already being followed (a loop), limits nothing. Anything else: null.
+ */
+function clauseProjectIds(tokens: readonly Token[], a: number, b: number, ctx: ProjectSetCtx): Set<string> | null {
+  const clause = positiveClause(tokens, a, b);
+  if (clause === null) return null;
+  const ids = new Set<string>();
+  if (clause.name === 'project') {
+    for (const v of clause.values) {
+      const id = ctx.resolve(v);
+      if (id !== null) ids.add(id);
+    }
+    return ids;
+  }
+  if (!FILTER_CLAUSES.has(clause.name) || ctx.included === null) return null;
+  for (const v of clause.values) {
+    const named = ctx.included(v);
+    if (named.length === 0 || named.some((f) => ctx.seen.has(f.id))) return null;
+    for (const f of named) {
+      const inner = projectSetOf(f.jql, { ...ctx, seen: new Set([...ctx.seen, f.id]) });
+      if (inner === null) return null;
+      for (const id of inner) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+function guaranteedProjects(tokens: readonly Token[], a: number, b: number, ctx: ProjectSetCtx): Set<string> | null {
+  while (a < b && tokens[a]?.kind === 'lparen' && closingParen(tokens, a, b) === b - 1) {
+    a += 1;
+    b -= 1;
+  }
+  if (a >= b) return null;
+  const ors = splitTop(tokens, a, b, isOr);
+  if (ors.length > 1) {
+    const union = new Set<string>();
+    for (const [x, y] of ors) {
+      const s = guaranteedProjects(tokens, x, y, ctx);
+      if (s === null) return null;
+      for (const id of s) union.add(id);
+    }
+    return union;
+  }
+  const ands = splitTop(tokens, a, b, isAnd);
+  if (ands.length > 1) {
+    const sets: Set<string>[] = [];
+    for (const [x, y] of ands) {
+      const s = guaranteedProjects(tokens, x, y, ctx);
+      if (s !== null) sets.push(s);
+    }
+    const [head, ...rest] = sets;
+    if (!head) return null;
+    return new Set([...head].filter((id) => rest.every((s) => s.has(id))));
+  }
+  return clauseProjectIds(tokens, a, b, ctx);
+}
+
+function projectSetOf(jql: string, ctx: ProjectSetCtx): Set<string> | null {
+  const tokens = tokeniseJql(jql);
+  let end = tokens.length;
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t?.kind === 'lparen') depth += 1;
+    else if (t?.kind === 'rparen') depth -= 1;
+    else if (depth === 0 && t?.kind === 'word' && t.lower === 'order' && tokens[i + 1]?.kind === 'word' && (tokens[i + 1] as { lower?: string }).lower === 'by') {
+      end = i;
+      break;
+    }
+  }
+  return guaranteedProjects(tokens, 0, end, ctx);
+}
+
+/**
+ * The projects a JQL text restricts its results to, or null when it guarantees no project set. A set exists when the
+ * where clause, read with AND binding tighter than OR, can only match issues of named projects: a positive `project =`
+ * or `project in (...)` clause with literal values that is AND-ed at the top (or every OR branch has one). `project
+ * in (ABC, BCD) OR reporter = admin`, negations, `project in projectsWhereUserHasRole(...)` and no project clause at all
+ * give null (Jira's own example for GET /rest/agile/1.0/board/{boardId}/project). Values are resolved by `resolve`
+ * (id, key or name); one that resolves to nothing (a deleted project) adds nothing, so the set can be empty.
+ * With `included`, an AND-ed positive saved-filter clause (`filter = 10052 AND assignee is EMPTY`) limits the projects
+ * as the named filters' where clauses do, followed through further saved-filter clauses with a loop guard: the same
+ * rule as the impact engine's jqlProjectScope (src/impact/jql-scope.ts), so the boards stage and the engine agree on
+ * which boards are limited. Without it, a saved-filter clause limits nothing.
+ */
+export function jqlProjectSet(jql: string, resolve: (value: string) => string | null, included?: IncludedFilters): string[] | null {
+  const set = projectSetOf(jql, { resolve, included: included ?? null, seen: new Set() });
+  return set === null ? null : [...set];
+}

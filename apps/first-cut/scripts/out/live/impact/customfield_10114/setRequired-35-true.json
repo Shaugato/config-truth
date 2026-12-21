@@ -1,0 +1,205 @@
+{
+  "fieldId": "customfield_10114",
+  "fieldName": "Severity",
+  "change": {
+    "kind": "setRequiredInFieldScheme",
+    "schemeId": "35",
+    "required": true
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 2,
+    "MAY_CHANGE": 5,
+    "COSMETIC": 1,
+    "NONE": 1
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "data",
+          "rule": "F-26",
+          "objectKind": "issues",
+          "objectId": "customfield_10114",
+          "objectName": "Values of \"Severity\"",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Issues in ITS without a value in \"Severity\"",
+          "link": "/issues/?jql=project%20in%20(ITS)%20AND%20cf%5B10114%5D%20is%20EMPTY",
+          "evidence": "project in (ITS) AND cf[10114] is EMPTY",
+          "summary": "Editing issues without a value in ITS may now ask for one (not tested)",
+          "consequence": "Existing issues without a value are not blocked by an API edit of other fields or by a transition without a screen; the edit screen marks the field required, so an edit there may ask for a value (not tested)"
+        }
+      ]
+    },
+    {
+      "area": "workflows",
+      "title": "Workflows",
+      "items": [
+        {
+          "effect": "NONE",
+          "area": "workflows",
+          "rule": "FS-01",
+          "objectKind": "transition",
+          "objectId": "c99cf0d4-1660-47ef-8f48-4573ce890500/21",
+          "objectName": "Start work (Quillbrook incident workflow)",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Validator \"Field required\" on transition \"Start work\" (to \"In Progress\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
+          "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=21",
+          "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows a screen; workflow scheme \"Quillbrook incident workflow scheme\"",
+          "summary": "Start work still requires Severity, its screen now marks it required",
+          "consequence": "Transition \"Start work\" in ITS already requires \"Severity\" through its validator; its screen \"Quillbrook incident screen\" now also marks the field required (seen in the transitions metadata)"
+        },
+        {
+          "effect": "MAY_CHANGE",
+          "area": "workflows",
+          "rule": "F-26",
+          "objectKind": "transition",
+          "objectId": "c99cf0d4-1660-47ef-8f48-4573ce890500/41",
+          "objectName": "Reopen (Quillbrook incident workflow)",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Post function \"Update field\" on transition \"Reopen\" (to \"To Do\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
+          "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=41",
+          "evidence": "system:update-field at parameters.field; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"",
+          "summary": "If the post function on Reopen clears Severity, issues lack a required value",
+          "consequence": "Transition \"Reopen\" in ITS has an Update field post function on \"Severity\" (the value it sets is not recorded, and the transition was not run): if it clears the field, which the field scheme now requires, the issues it moves end up without a required value; the edit screen marks the field required, so an edit there may ask for a value (not tested)"
+        }
+      ]
+    },
+    {
+      "area": "portal",
+      "title": "Request types",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "portal",
+          "rule": "F-28",
+          "objectKind": "requestType",
+          "objectId": "37",
+          "objectName": "Ask a question",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Request type \"Ask a question\" in ITS does not have \"Severity\" on its portal form",
+          "link": "/jira/servicedesk/projects/ITS/settings/request-types/request-type/37",
+          "evidence": "portal form: not on it; work type \"Ask a question\" (10050)",
+          "summary": "Requests raised through its portal form are expected to be refused",
+          "consequence": "Jira refuses a create without \"Severity\" (\"Severity is required.\", the wording Jira gave when a REST create left out a different required field), and the portal form of \"Ask a question\" does not show the field, so requests raised through that form cannot supply it and are expected to be refused (the portal and email were not tested); Jira REST creates (POST /rest/api/3/issue) that set the field still work; the JSM request API was not tested"
+        },
+        {
+          "effect": "BREAKS",
+          "area": "portal",
+          "rule": "F-28",
+          "objectKind": "requestType",
+          "objectId": "36",
+          "objectName": "Submit a request or incident",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Request type \"Submit a request or incident\" in ITS does not have \"Severity\" on its portal form",
+          "link": "/jira/servicedesk/projects/ITS/settings/request-types/request-type/36",
+          "evidence": "portal form: not on it; work type \"Submit a request or incident\" (10049)",
+          "summary": "Requests raised through its portal form are expected to be refused",
+          "consequence": "Jira refuses a create without \"Severity\" (\"Severity is required.\", the wording Jira gave when a REST create left out a different required field), and the portal form of \"Submit a request or incident\" does not show the field, so requests raised through that form cannot supply it and are expected to be refused (the portal and email were not tested); Jira REST creates (POST /rest/api/3/issue) that set the field still work; the JSM request API was not tested"
+        },
+        {
+          "effect": "MAY_CHANGE",
+          "area": "portal",
+          "rule": "F-28",
+          "objectKind": "requestType",
+          "objectId": "38",
+          "objectName": "Emailed request",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Request type \"Emailed request\" in ITS does not have \"Severity\" on its request form (no request type group, so not shown on the customer portal)",
+          "link": "/jira/servicedesk/projects/ITS/settings/request-types/request-type/38",
+          "evidence": "request form: not on it; work type \"Emailed request\" (10051); no request type group",
+          "summary": "If a channel uses its form, its requests are expected to be refused",
+          "consequence": "The request form of \"Emailed request\" does not show the field, which becomes required: Jira refuses a create without \"Severity\" (\"Severity is required.\", the wording Jira gave when a REST create left out a different required field), so requests raised through that form cannot supply it and are expected to be refused (the form itself was not tested); the request type has no request type group, so customers never see that form; the create screen of ITS (\"Quillbrook incident screen\") shows the field, so a create there can still supply the field; which channels use this form (email, if one is set up) was not read"
+        },
+        {
+          "effect": "MAY_CHANGE",
+          "area": "portal",
+          "rule": "F-28",
+          "objectKind": "requestType",
+          "objectId": "39",
+          "objectName": "Report an incident",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Request type \"Report an incident\" in ITS does not have \"Severity\" on its request form (no request type group, so not shown on the customer portal)",
+          "link": "/jira/servicedesk/projects/ITS/settings/request-types/request-type/39",
+          "evidence": "request form: not on it; work type \"Submit a request or incident\" (10049); no request type group",
+          "summary": "If a channel uses its form, its requests are expected to be refused",
+          "consequence": "The request form of \"Report an incident\" does not show the field, which becomes required: Jira refuses a create without \"Severity\" (\"Severity is required.\", the wording Jira gave when a REST create left out a different required field), so requests raised through that form cannot supply it and are expected to be refused (the form itself was not tested); the request type has no request type group, so customers never see that form; the create screen of ITS (\"Quillbrook incident screen\") shows the field, so a create there can still supply the field; which channels use this form (email, if one is set up) was not read"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "screens",
+          "rule": "F-26",
+          "objectKind": "project",
+          "objectId": "10039",
+          "objectName": "ITS (IT Service Desk)",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "The create screen of ITS (\"Quillbrook incident screen\") shows \"Severity\"",
+          "link": "/browse/ITS",
+          "evidence": "create screen \"Quillbrook incident screen\" via screen scheme \"Quillbrook incident screen scheme\" and issue type screen scheme \"Quillbrook incident issue type screen scheme\"",
+          "summary": "Creating issues in ITS now needs a value, and the create screen shows the field",
+          "consequence": "Creating issues in ITS now needs a value: Jira refuses a create without it with \"Severity is required.\" (the wording Jira gave when a REST create left out a different required field; the UI create form was not tested)"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "FS-01",
+          "objectKind": "fieldScheme",
+          "objectId": "35",
+          "objectName": "Jira Service Management Field Configuration Scheme for Space ITS",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" holds \"Severity\" (optional); used by ITS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Severity becomes required in this scheme",
+          "consequence": "\"Severity\" becomes required in \"Jira Service Management Field Configuration Scheme for Space ITS\""
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
+    "Automation Create issue actions that do not mention the field (they fail once it is required): not read",
+    "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed"
+  ],
+  "headline": "Making \"Severity\" required in field scheme \"Jira Service Management Field Configuration Scheme for Space ITS\" breaks 2 things across 1 project; 4 things may change (and any issues without a value in 1 project)."
+}

@@ -1,0 +1,83 @@
+{
+  "fieldId": "customfield_10116",
+  "fieldName": "Affected service",
+  "change": {
+    "kind": "removeFromScreen",
+    "screenId": "10062"
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 0,
+    "MAY_CHANGE": 0,
+    "COSMETIC": 3,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "screens",
+          "rule": "F-32",
+          "objectKind": "screen",
+          "objectId": "10062",
+          "objectName": "Quillbrook incident screen",
+          "projectKeys": [
+            "APPS",
+            "ITS"
+          ],
+          "what": "\"Affected service\" sits on screen \"Quillbrook incident screen\"",
+          "link": "/secure/admin/ConfigureFieldScreen.jspa?id=10062",
+          "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project APPS; Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project ITS",
+          "summary": "The field leaves the screen",
+          "consequence": "The field leaves the screen"
+        },
+        {
+          "effect": "COSMETIC",
+          "area": "screens",
+          "rule": "F-10",
+          "objectKind": "project",
+          "objectId": "10036",
+          "objectName": "APPS (Quillbrook Apps)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Project APPS reaches screen \"Quillbrook incident screen\" through its screen schemes",
+          "link": "/browse/APPS",
+          "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project APPS",
+          "summary": "Users in APPS no longer see the field on this screen",
+          "consequence": "Users in APPS no longer see the field on create/edit/view as mapped"
+        },
+        {
+          "effect": "COSMETIC",
+          "area": "screens",
+          "rule": "F-10",
+          "objectKind": "project",
+          "objectId": "10039",
+          "objectName": "ITS (IT Service Desk)",
+          "projectKeys": [
+            "ITS"
+          ],
+          "what": "Project ITS reaches screen \"Quillbrook incident screen\" through its screen schemes",
+          "link": "/browse/ITS",
+          "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project ITS",
+          "summary": "Users in ITS no longer see the field on this screen",
+          "consequence": "Users in ITS no longer see the field on create/edit/view as mapped"
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
+  ],
+  "headline": "Removing \"Affected service\" from screen \"Quillbrook incident screen\" breaks nothing the crawl can see."
+}

@@ -1,0 +1,19 @@
+node_modules/
+coverage/
+*.log
+.env
+.env.*
+.forge/
+
+# The admin page bundle: `pnpm build:ui` writes it, and `forge deploy` uploads it. Build before every deploy.
+apps/first-cut/static/admin/
+
+# Local crawl runs (apps/first-cut/scripts/crawl-local.ts) write here. Only the files the tests read are committed.
+apps/first-cut/scripts/out/*
+!apps/first-cut/scripts/out/automation-rule.json
+!apps/first-cut/scripts/out/demo-ledger.json
+!apps/first-cut/scripts/out/live/
+apps/first-cut/scripts/out/live/*
+!apps/first-cut/scripts/out/live/snapshot.json
+!apps/first-cut/scripts/out/live/coverage.json
+!apps/first-cut/scripts/out/live/impact/

@@ -1,0 +1,97 @@
+{
+  "fieldId": "customfield_10117",
+  "fieldName": "Effort points",
+  "change": {
+    "kind": "setRequiredInFieldScheme",
+    "schemeId": "36",
+    "required": true
+  },
+  "asOf": "2026-12-21T05:53:32.508Z",
+  "totals": {
+    "BREAKS": 1,
+    "MAY_CHANGE": 1,
+    "COSMETIC": 1,
+    "NONE": 0
+  },
+  "groups": [
+    {
+      "area": "data",
+      "title": "Stored values",
+      "items": [
+        {
+          "effect": "MAY_CHANGE",
+          "area": "data",
+          "rule": "F-26",
+          "objectKind": "issues",
+          "objectId": "customfield_10117",
+          "objectName": "Values of \"Effort points\"",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Issues in APPS without a value in \"Effort points\"",
+          "link": "/issues/?jql=project%20in%20(APPS)%20AND%20cf%5B10117%5D%20is%20EMPTY",
+          "evidence": "project in (APPS) AND cf[10117] is EMPTY",
+          "summary": "Issues without a value in APPS: no screen asks for one, a REST edit can set it",
+          "consequence": "Existing issues without a value are not blocked by an API edit of other fields or by a transition without a screen; no edit screen in APPS shows the field, so nothing on Jira's screens asks for a value there; a REST edit can still set it on issues without one (a REST edit set a field that was on no screen; other ways in, such as automation or import, were not tested)"
+        }
+      ]
+    },
+    {
+      "area": "screens",
+      "title": "Screens",
+      "items": [
+        {
+          "effect": "BREAKS",
+          "area": "screens",
+          "rule": "F-26",
+          "objectKind": "project",
+          "objectId": "10036",
+          "objectName": "APPS (Quillbrook Apps)",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "The create screen of APPS (\"Quillbrook incident screen\") does not show \"Effort points\"",
+          "link": "/browse/APPS",
+          "evidence": "create screen \"Quillbrook incident screen\" via screen scheme \"Quillbrook incident screen scheme\" and issue type screen scheme \"Quillbrook incident issue type screen scheme\"",
+          "summary": "Creates in APPS are refused without Effort points, which the create screen lacks",
+          "consequence": "Jira refuses to create issues in APPS without \"Effort points\" (\"Effort points is required.\", the wording Jira gave when a REST create left out a different required field), and the create screen \"Quillbrook incident screen\" does not show it, so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira's create metadata are not told about it"
+        }
+      ]
+    },
+    {
+      "area": "fieldSchemes",
+      "title": "Field schemes",
+      "items": [
+        {
+          "effect": "COSMETIC",
+          "area": "fieldSchemes",
+          "rule": "FS-01",
+          "objectKind": "fieldScheme",
+          "objectId": "36",
+          "objectName": "Quillbrook Apps field scheme",
+          "projectKeys": [
+            "APPS"
+          ],
+          "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Effort points\" (optional); used by APPS",
+          "link": null,
+          "evidence": "required=false; workTypes=all; remove=allowed; changeRequired=allowed",
+          "summary": "Effort points becomes required in this scheme",
+          "consequence": "\"Effort points\" becomes required in \"Quillbrook Apps field scheme\""
+        }
+      ]
+    }
+  ],
+  "notCovered": [
+    "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead",
+    "Automation rules: not read (Forge cannot read them); import an export on the Automation page",
+    "JSM queues and SLAs, Forms (ProForma), issue layouts and notification schemes: not read by this version",
+    "Which work type uses which screen scheme inside an issue type screen scheme: read, but not kept; screens are followed to projects, not to work types",
+    "Board swimlanes, card colours, card layout and the detail view: not read by this version",
+    "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
+    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
+    "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
+    "Automation Create issue actions that do not mention the field (they fail once it is required): not read",
+    "Transition screens: recorded only for transitions that carry a workflow rule naming a custom field; another transition whose screen holds the field (Jira then marks it required there, so completing it is expected to ask for a value; not tested) is not listed"
+  ],
+  "headline": "Making \"Effort points\" required in field scheme \"Quillbrook Apps field scheme\" breaks 1 thing across 1 project; any issues without a value in 1 project now lack a required value."
+}

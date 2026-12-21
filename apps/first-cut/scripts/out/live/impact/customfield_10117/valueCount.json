@@ -1,0 +1,6 @@
+{
+  "count": 0,
+  "approximate": true,
+  "jql": "cf[10117] is not EMPTY",
+  "note": "Approximate count from the Jira search index, not an exact scan."
+}

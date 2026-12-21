@@ -1,0 +1,133 @@
+// Stage `filters`. Calls GET /rest/api/3/filter/search?expand=jql,sharePermissions,subscriptions,favouritedCount
+// &overrideSharePermissions=true&orderBy=id (paged, 100 per page). The filter's owner is neither asked for nor stored:
+// the app stores no personal data, so no account id, user name or email goes into the snapshot. Each filter's JQL goes
+// through jql-redact.ts before it is stored (user values become "(user)": an account id, email or display name in a
+// saved query is personal data) and then jql-refs.ts. Writes `filters`, `jqlFieldRefs`; a filter's sharedProjectIds come from its project and projectRole shares. The search is ordered by id
+// (orderBy=id), so filters created during the crawl come last and the filters already read are a prefix of the list.
+// Cursor: `<seq>:<startAt of the next page>`; on resume the pages already read stay in the store, the first page is
+// taken from a little before startAt and only from a filter already stored (pageFromCursor's anchor), so a filter
+// deleted since the checkpoint cannot shift an unread one in front of startAt; the records of a re-read filter
+// replace their earlier copies (filters by id, refs by source filter). A filter deleted after it was read stays.
+// Saved-filter clauses (`filter = 10052`, `savedFilter in (...)`, ...) are followed once every filter is read (the
+// invocation that reads the last page): each filter also gets the rows of the filters it includes, transitively,
+// written `filter = 10052 -> Severity` (filter-inclusions.ts); a clause naming a filter that was not read is a warning.
+import { query } from '../jira/fetch';
+import type { FilterRec, JqlFieldRef } from '../model/types';
+import { inheritedFilterRefs, isInheritedRef } from './filter-inclusions';
+import { findJqlFieldRefs } from './jql-refs';
+import { NO_USER_FIELDS, jqlUserFieldsOf, redactJqlUsers } from './jql-redact';
+import type { JqlUserFields } from './jql-redact';
+import type { JqlNamedField } from './jql-refs';
+import type { StageRunner } from './stage';
+import { asArr, asObj, idStr, mergeByKey, num, pageFromCursor, seqCursor, str } from './shared';
+
+const PAGE = 100;
+/** how far before the checkpoint's startAt a resume starts reading (doubled while the page found there was not read) */
+const RESUME_BACKOFF = 10;
+const PATH = `/rest/api/3/filter/search${query({ expand: 'jql,sharePermissions,subscriptions,favouritedCount', overrideSharePermissions: true, orderBy: 'id' })}`;
+
+/**
+ * `subscriptions` as filter/search sends it (a plain array of {id,user?,group?}) or as GET /filter/{id} sends it
+ * ({size, items}); either way the count of subscriptions.
+ */
+export function subscriptionCountOf(v: unknown): number {
+  if (Array.isArray(v)) return v.length;
+  const o = asObj(v);
+  if (!o) return 0;
+  return num(o['size']) ?? asArr(o['items']).length;
+}
+
+/** The project ids a filter is shared with: sharePermissions of type project or projectRole, each naming project.id. */
+export function sharedProjectIdsOf(sharePermissions: unknown): string[] {
+  const ids: string[] = [];
+  for (const p of asArr(sharePermissions)) {
+    const share = asObj(p);
+    const type = str(share?.['type']);
+    if (type !== 'project' && type !== 'projectRole') continue;
+    const pid = idStr(asObj(share?.['project'])?.['id']);
+    if (pid !== null && !ids.includes(pid)) ids.push(pid);
+  }
+  return ids;
+}
+
+/**
+ * A filter as stored. Its JQL goes through redactJqlUsers (`users`: the custom user fields; without it only the system
+ * user clauses and id or email shaped values are replaced), so no account id, email or display name is kept.
+ */
+export function parseFilter(raw: unknown, users: JqlUserFields = NO_USER_FIELDS): FilterRec | null {
+  const o = asObj(raw);
+  const id = o ? idStr(o['id']) : null;
+  if (!o || id === null) return null;
+  const shareKinds = [...new Set(asArr(o['sharePermissions']).flatMap((p) => {
+    const t = str(asObj(p)?.['type']);
+    return t === null ? [] : [t];
+  }))];
+  return {
+    id,
+    name: str(o['name']) ?? '',
+    jql: redactJqlUsers(str(o['jql']) ?? '', users),
+    sharing: shareKinds.length === 0 ? 'private' : shareKinds.join(','),
+    sharedProjectIds: sharedProjectIdsOf(o['sharePermissions']),
+    favouritedCount: num(o['favouritedCount']) ?? 0,
+    subscriptionCount: subscriptionCountOf(o['subscriptions']),
+  };
+}
+
+function refsOfFilter(f: FilterRec, fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlFieldRef[] {
+  if (f.jql === '') return [];
+  return findJqlFieldRefs(f.jql, fields, systemFields).map((ref) => ({
+    sourceKind: 'filter' as const,
+    sourceId: f.id,
+    subId: null,
+    fieldId: ref.fieldId,
+    form: ref.form,
+    asWritten: ref.asWritten,
+    place: ref.place,
+  }));
+}
+
+export const filtersStage: StageRunner = {
+  stage: 'filters',
+  needs: ['fields'],
+  async run(ctx) {
+    const resuming = ctx.cursor !== null;
+    const existing: FilterRec[] = resuming ? await ctx.read('filters') : [];
+    const existingRefs: JqlFieldRef[] = resuming ? await ctx.read('jqlFieldRefs') : [];
+    const added: FilterRec[] = [];
+    const seen = new Set<string>();
+    const stored = new Set(existing.map((f) => f.id));
+    const fields = await ctx.read('fields');
+    const systemFields = await ctx.read('systemFields');
+    const users = jqlUserFieldsOf(fields);
+    const page = await pageFromCursor<unknown>(
+      ctx,
+      'filters',
+      PATH,
+      PAGE,
+      'the app may not search filters on this site',
+      (values) => {
+        for (const r of values) {
+          const f = parseFilter(r, users);
+          if (!f || seen.has(f.id)) continue;
+          seen.add(f.id);
+          added.push(f);
+        }
+      },
+      { backoff: RESUME_BACKOFF, wasRead: (r) => stored.has(idStr(asObj(r)?.['id']) ?? '') },
+    );
+    if (page.skipped) {
+      await ctx.write('filters', []);
+      await ctx.write('jqlFieldRefs', []);
+      return { done: true, count: 0 };
+    }
+
+    const filters = mergeByKey(existing, added, (f) => f.id);
+    // inherited rows are recomputed from the direct ones once every filter is read
+    const kept = existingRefs.filter((r) => !isInheritedRef(r) && (r.sourceKind !== 'filter' || !seen.has(r.sourceId)));
+    const direct = [...kept, ...added.flatMap((f) => refsOfFilter(f, fields, systemFields))];
+    const inherited = page.nextStartAt === null ? inheritedFilterRefs(filters, direct, { warn: (t) => ctx.warn(t), log: (t) => ctx.log(t) }) : [];
+    await ctx.write('filters', filters);
+    await ctx.write('jqlFieldRefs', [...direct, ...inherited]);
+    return page.nextStartAt === null ? { done: true, count: filters.length } : { done: false, cursor: seqCursor(ctx.cursor, String(page.nextStartAt)), count: filters.length };
+  },
+};

@@ -1,0 +1,140 @@
+// Verdicts for narrowing a field's contexts to fewer projects (narrowContext). Field-configuration sites only: on a
+// field-schemes site contexts no longer limit projects (docs/field-schemes.md 3.d), and the resolver refuses the change.
+import type { FieldRec, WorkflowRuleRef } from '../model/types';
+import { FIELD_SCHEMES_REFUSAL } from './field-model';
+import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, named } from './summary';
+import type { SnapshotIndex } from './index';
+import {
+  automationRuleSubject, automationRules, boardProjectIds, boardSubject, componentWords, contextSubject, isEditOrCreateAction,
+  issuesSubject, q, requestTypeSubject, ruleRefSubject, verdict, ifWorkflowUsed, ruleHitOf,
+} from './dependents';
+import { jqlTextItems } from './change-screen';
+import { requiresField } from './rule-words';
+import type { ImpactItem } from './types';
+import { NARROW_JQL_KEEP_NONE_VERDICT, NARROW_JQL_VERDICT, NARROW_VALIDATOR_VERDICTS, RULE_NOT_RUN } from './verdicts';
+
+/**
+ * Short forms of a rule row's outcome, for ifWorkflowUsed when the row's own summary does not fit with its condition
+ * (which projects use the workflow is not known).
+ */
+function ruleOutcomes(ref: WorkflowRuleRef, fieldName: string): string[] {
+  const t = ref.transitionName;
+  if (requiresField(ref)) {
+    return ref.ignoreContext === true ? [...named(fieldName, (f) => `${t} stops requiring ${f} (documented, not tested)`), `${t} stops requiring the field (not tested)`]
+      : ref.ignoreContext === false ? [...named(fieldName, (f) => `${t} may block issues without ${f} (not tested)`), `${t} may block (not tested)`]
+        : [`${t} either stops requiring the field or blocks`];
+  }
+  return ref.ruleKind === 'validator' ? [`the validator on ${t} may never be satisfied`, 'the validator may never be satisfied']
+    : ref.ruleKind === 'postFunction' ? [`the post function on ${t} may fail or do nothing`, 'the post function may fail or do nothing']
+      : [`the condition on ${t} may never pass or always pass`, 'the condition may never pass or always pass'];
+}
+
+/** A rule on a transition of a workflow used by one of the dropped projects. */
+function ruleItem(ix: SnapshotIndex, field: FieldRec, ref: WorkflowRuleRef, hit: readonly string[]): ImpactItem {
+  const keys = ix.projectKeys(hit).join(', ');
+  const subject = { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) };
+  const t = q(ref.transitionName);
+  if (requiresField(ref)) {
+    // whether a required-field validator still bites where the context no longer applies is its ignoreContext flag
+    const open = NARROW_VALIDATOR_VERDICTS[ref.ignoreContext === true ? 'on' : ref.ignoreContext === false ? 'off' : 'unknown'];
+    return verdict('workflows', open.effect, open.rule, subject, open.consequence(t, keys, q(field.name)), open.summary(ref.transitionName, keys, field.name));
+  }
+  const effect = ref.ruleKind === 'validator'
+    ? `a validator on it may never be satisfied and transition ${t} blocks`
+    : ref.ruleKind === 'postFunction' ? `the post function on transition ${t} may fail or do nothing`
+      : `the condition on transition ${t} may never pass or always pass`;
+  const summary = ref.ruleKind === 'validator'
+    ? fit(`The validator on ${ref.transitionName} may never be satisfied there`, 'The validator may never be satisfied there')
+    : ref.ruleKind === 'postFunction' ? fit(`The post function on ${ref.transitionName} may fail or do nothing`, 'The post function may fail or do nothing there')
+      : fit(`The condition on ${ref.transitionName} may never pass or always pass`, 'The condition may never pass or always pass there');
+  return verdict('workflows', 'MAY_CHANGE', 'F-09', subject, `The field is no longer available in ${keys}; ${effect}`, summary);
+}
+
+export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProjectIds: readonly string[]): ImpactItem[] {
+  const items: ImpactItem[] = [];
+  if (ix.fieldModel === 'fieldSchemes') {
+    // the resolver refuses this change here; if it is asked anyway, the contexts are listed and nothing else is claimed
+    for (const ctx of ix.contextsOf(field.id)) items.push(verdict('contexts', 'NONE', 'F-10', contextSubject(ix, ctx, field), FIELD_SCHEMES_REFUSAL, FIELD_SCHEMES_REFUSAL_SUMMARY));
+    return items;
+  }
+  const keep = new Set(keepProjectIds);
+  const lost = ix.fieldProjectIds(field.id).filter((p) => !keep.has(p));
+  const lostSet = new Set(lost);
+  const lostKeys = ix.projectKeys(lost);
+
+  for (const ctx of ix.contextsOf(field.id)) {
+    const scope = ctx.isGlobalContext ? 'every project' : ix.projectKeys(ctx.projectIds).join(', ') || 'no project';
+    items.push(verdict('contexts', 'COSMETIC', 'F-10', contextSubject(ix, ctx, field),
+      `The context covers ${scope} today; after the change the field is available only in ${ix.projectKeys(keepProjectIds).join(', ') || 'no project'}`,
+      keepProjectIds.length === 0 ? 'The field is then available in no project'
+        : fit(`The field is then available only in ${ix.projectKeys(keepProjectIds).join(', ')}`, 'The field is then available only in the projects kept')));
+  }
+
+  for (const projectId of lost) {
+    const key = ix.projectKey(projectId);
+    items.push(verdict('data', 'BREAKS', 'F-11',
+      issuesSubject(ix, field, [projectId], `Issues in ${key} may hold values in ${q(field.name)}`),
+      `Values in ${key} become invisible and unavailable: they stay stored but no longer show or edit there; whether search still matches them was not tested (see the JQL rows)`,
+      fit(`Values in ${key} stay stored but no longer show or edit there`, 'Values there stay stored but no longer show or edit')));
+  }
+
+  for (const rt of ix.requestTypesOf(field.id)) {
+    if (!lostSet.has(rt.projectId)) continue;
+    items.push(verdict('portal', 'BREAKS', 'F-12', requestTypeSubject(rt, field, ix),
+      `The field is no longer available in ${rt.projectKey}; the request type form loses it`, 'The request type form loses the field'));
+  }
+
+  for (const ref of ix.ruleRefsOf(field.id)) {
+    // which projects use the workflow could not be read: the row is said as holding if a dropped project uses it
+    const { hit, unread } = ruleHitOf(ix, ref.workflowId, lostSet);
+    if (hit.length === 0) continue;
+    const row = ruleItem(ix, field, ref, hit);
+    items.push(unread ? ifWorkflowUsed(row, ref, ix.projectKeys(hit), field.name, unread, ruleOutcomes(ref, field.name)) : row);
+  }
+
+  for (const board of ix.snapshot.boards) {
+    const hit = boardProjectIds(board).filter((p) => lostSet.has(p));
+    if (hit.length === 0) continue;
+    const where = ix.projectKeys(hit).join(', ');
+    if (board.estimationFieldId === field.id) {
+      items.push(verdict('boards', 'BREAKS', 'F-13',
+        { ...boardSubject(ix, board, `Board ${q(board.name)} in ${where} estimates with ${q(field.name)}`, `estimationFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
+        `The field is no longer available in ${where}; the estimation statistic becomes unavailable there`,
+        fit(`Estimates stop for issues in ${where}`, 'Estimates stop for issues in the dropped projects')));
+    }
+    if (board.rankFieldId === field.id) {
+      items.push(verdict('boards', 'BREAKS', 'F-13',
+        { ...boardSubject(ix, board, `Board ${q(board.name)} in ${where} ranks issues with ${q(field.name)}`, `rankFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
+        `The field is no longer available in ${where}; the board can no longer order those issues`,
+        fit(`The board can no longer rank issues in ${where}`, 'The board can no longer rank issues in the dropped projects')));
+    }
+  }
+
+  // a rule scoped to no project is global: it runs in the dropped projects too, though the crawl cannot tell whether it ever touches their issues
+  // one item per rule: an Edit/Create action scoped to a dropped project decides it
+  for (const rule of automationRules(ix.automationRefsOf(field.id))) {
+    const global = rule.projectIds.length === 0;
+    const hit = global ? lost : rule.projectIds.filter((p) => lostSet.has(p));
+    if (hit.length === 0) continue;
+    const keys = ix.projectKeys(hit).join(', ');
+    const thens = rule.refs.map((ref) => isEditOrCreateAction(ref) ? `${componentWords(ref)} can no longer set the field there`
+      : ref.componentKind === 'trigger' ? `${componentWords(ref)} no longer fires there` : `${componentWords(ref)} on the field resolves to nothing there`);
+    const then = [...new Set(thens)].join('; ');
+    const setsField = rule.refs.some(isEditOrCreateAction);
+    const subject = { ...automationRuleSubject(ix, rule, field), projectKeys: ix.projectKeys(hit) };
+    const where = fit(`in ${keys}`, 'there');
+    items.push(global
+      ? verdict('automation', 'MAY_CHANGE', 'F-21', subject, `The rule is global, so it also runs in ${keys}, where the field is no longer available; ${then} ${RULE_NOT_RUN}`,
+        'The global rule also runs where the field is no longer available')
+      : verdict('automation', setsField ? 'BREAKS' : 'MAY_CHANGE', 'F-21', subject, `The rule runs in ${keys}, where the field is no longer available; ${then} ${RULE_NOT_RUN}`,
+        setsField ? fit(`Its Edit/Create action can no longer set the field ${where}`, 'Its Edit/Create action can no longer set the field there')
+          : fit(`The rule may stop firing or read nothing ${where}`, 'The rule may stop firing or read nothing there')));
+  }
+
+  // one item per JQL text, and one per board built on such a filter
+  if (lost.length > 0) {
+    const open = keep.size === 0 ? NARROW_JQL_KEEP_NONE_VERDICT : NARROW_JQL_VERDICT;
+    items.push(...jqlTextItems(ix, field, open.effect, open.rule, open.consequence(lostKeys.join(', '), field.name), open.summary(lostKeys.join(', '))));
+  }
+  return items;
+}

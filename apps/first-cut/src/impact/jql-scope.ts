@@ -1,0 +1,491 @@
+// Which projects a JQL text can return issues from, read from its project clauses: one rule for filters, quick filters,
+// sub-filters and the boards built on them. Pure; reads the snapshot's projects and the system field "project".
+import { FILTER_CLAUSES, tokeniseJql } from '../crawl/jql-refs';
+import type { FieldRec } from '../model/types';
+import type { SnapshotIndex } from './index';
+
+/**
+ * 'any': the where clause does not limit the projects (no AND-ed `project = X` / `project in (...)`, or every limit is
+ * negated or OR-ed with an unlimited part); 'set': it limits them to these project ids (an upper bound); 'unknown': it
+ * limits them, but to values the snapshot cannot resolve (a function such as projectsLeadByUser(), an unknown key).
+ */
+export type JqlScope = { kind: 'any' } | { kind: 'set'; ids: string[] } | { kind: 'unknown' };
+
+type Token = ReturnType<typeof tokeniseJql>[number];
+
+type Expr =
+  | { kind: 'clause'; tokens: Token[] }
+  | { kind: 'and' | 'or'; parts: Expr[] }
+  | { kind: 'not'; part: Expr };
+
+const isWord = (t: Token | undefined, ...words: string[]): boolean => t?.kind === 'word' && words.includes(t.lower);
+const isAnd = (t: Token | undefined): boolean => isWord(t, 'and') || (t?.kind === 'op' && (t.raw === '&&' || t.raw === '&'));
+const isOr = (t: Token | undefined): boolean => isWord(t, 'or') || (t?.kind === 'op' && (t.raw === '||' || t.raw === '|'));
+const isNot = (t: Token | undefined): boolean => isWord(t, 'not') || (t?.kind === 'op' && t.raw === '!');
+
+/** The where clause's tokens: everything before a top-level ORDER BY. */
+function whereTokens(tokens: readonly Token[]): Token[] {
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t?.kind === 'lparen') depth += 1;
+    else if (t?.kind === 'rparen') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && isWord(t, 'order') && isWord(tokens[i + 1], 'by')) return tokens.slice(0, i);
+  }
+  return [...tokens];
+}
+
+/** A small recursive-descent parser: OR of ANDs of (NOT) groups or clauses. Never throws; a malformed text parses to something. */
+function parse(tokens: readonly Token[]): Expr {
+  let i = 0;
+  const parseOr = (): Expr => {
+    const parts = [parseAnd()];
+    while (i < tokens.length && isOr(tokens[i])) {
+      i += 1;
+      parts.push(parseAnd());
+    }
+    return parts.length === 1 ? parts[0]! : { kind: 'or', parts };
+  };
+  const parseAnd = (): Expr => {
+    const parts = [parseUnary()];
+    while (i < tokens.length && isAnd(tokens[i])) {
+      i += 1;
+      parts.push(parseUnary());
+    }
+    return parts.length === 1 ? parts[0]! : { kind: 'and', parts };
+  };
+  const parseUnary = (): Expr => {
+    const t = tokens[i];
+    if (isNot(t)) {
+      i += 1;
+      return { kind: 'not', part: parseUnary() };
+    }
+    if (t?.kind === 'lparen') {
+      i += 1;
+      const inner = parseOr();
+      if (tokens[i]?.kind === 'rparen') i += 1;
+      return inner;
+    }
+    // a clause: its tokens up to the next connective (or closing bracket) outside its own value brackets
+    const clause: Token[] = [];
+    let depth = 0;
+    while (i < tokens.length) {
+      const c = tokens[i]!;
+      if (depth === 0 && (isAnd(c) || isOr(c) || c.kind === 'rparen')) break;
+      if (c.kind === 'lparen') depth += 1;
+      else if (c.kind === 'rparen') depth -= 1;
+      clause.push(c);
+      i += 1;
+    }
+    if (clause.length === 0 && i < tokens.length) i += 1; // a stray token: keep moving
+    return { kind: 'clause', tokens: clause };
+  };
+  const exprs: Expr[] = [];
+  while (i < tokens.length) {
+    exprs.push(parseOr());
+    if (i < tokens.length) i += 1; // an unmatched ')'
+  }
+  return exprs.length === 1 ? exprs[0]! : { kind: 'and', parts: exprs };
+}
+
+const ANY: JqlScope = { kind: 'any' };
+
+/** The filters a saved-filter clause value names: by id, or by name in any letter case (a shared name names each). */
+function filtersNamed(ix: SnapshotIndex, value: string): SnapshotIndex['snapshot']['filters'] {
+  const v = value.trim();
+  return ix.snapshot.filters.filter((f) => f.id === v || f.name.trim().toLowerCase() === v.toLowerCase());
+}
+
+/**
+ * A positive `filter = N` / `filter in (N, M)` clause runs the named filters' queries [P2], so it limits the projects as
+ * their where clauses do: the union over the named filters. A filter the snapshot lacks, or one already followed (a
+ * loop), is unknown.
+ */
+function savedFilterScope(ix: SnapshotIndex, rest: readonly Token[], projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
+  const values = rest.filter((t) => t.kind === 'word' || t.kind === 'string');
+  if (values.length === 0 || rest.some((t, k) => t.kind === 'word' && rest[k + 1]?.kind === 'lparen')) return { kind: 'unknown' };
+  const scopes: JqlScope[] = [];
+  for (const t of values) {
+    const named = filtersNamed(ix, t.value);
+    if (named.length === 0 || named.some((f) => seen.has(f.id))) return { kind: 'unknown' };
+    for (const f of named) scopes.push(scopeOfText(ix, f.jql, projectClauses, new Set([...seen, f.id])));
+  }
+  if (scopes.some((s) => s.kind === 'any')) return ANY;
+  if (scopes.some((s) => s.kind === 'unknown')) return { kind: 'unknown' };
+  return { kind: 'set', ids: [...new Set(scopes.flatMap((s) => (s.kind === 'set' ? s.ids : [])))] };
+}
+
+function clauseScope(ix: SnapshotIndex, tokens: readonly Token[], projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
+  const [head, op, ...rest] = tokens;
+  const name = head?.kind === 'word' ? head.lower : head?.kind === 'string' ? head.value.trim().toLowerCase() : null;
+  const positive = (op?.kind === 'op' && op.raw === '=') || isWord(op, 'in');
+  if (name !== null && positive && FILTER_CLAUSES.has(name)) return savedFilterScope(ix, rest, projectClauses, seen);
+  if (name === null || !projectClauses.has(name)) return ANY;
+  if (!positive) return ANY; // !=, NOT IN, IS, WAS ...: no upper bound worth keeping
+  const values: string[] = [];
+  for (let k = 0; k < rest.length; k++) {
+    const t = rest[k]!;
+    if (t.kind === 'lparen' || t.kind === 'rparen' || t.kind === 'comma') continue;
+    if (t.kind === 'word' && rest[k + 1]?.kind === 'lparen') return { kind: 'unknown' }; // a function
+    if (t.kind === 'word') values.push(t.value);
+    else if (t.kind === 'string') values.push(t.value);
+    else return { kind: 'unknown' };
+  }
+  if (values.length === 0) return { kind: 'unknown' };
+  const ids: string[] = [];
+  for (const v of values) {
+    const want = v.trim().toLowerCase();
+    const project = ix.snapshot.projects.find((p) => p.id === v.trim() || p.key.toLowerCase() === want || p.name.toLowerCase() === want);
+    if (!project) return { kind: 'unknown' };
+    ids.push(project.id);
+  }
+  return { kind: 'set', ids: [...new Set(ids)] };
+}
+
+function scopeOfExpr(ix: SnapshotIndex, e: Expr, projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
+  if (e.kind === 'clause') return clauseScope(ix, e.tokens, projectClauses, seen);
+  // a negated limit is no upper bound: NOT project = A can be any other project
+  if (e.kind === 'not') return ANY;
+  const parts = e.parts.map((p) => scopeOfExpr(ix, p, projectClauses, seen));
+  if (e.kind === 'and') {
+    const sets = parts.filter((p): p is { kind: 'set'; ids: string[] } => p.kind === 'set');
+    if (sets.length > 0) return { kind: 'set', ids: sets.slice(1).reduce((acc, s) => acc.filter((id) => s.ids.includes(id)), sets[0]!.ids) };
+    return parts.some((p) => p.kind === 'unknown') ? { kind: 'unknown' } : ANY;
+  }
+  if (parts.some((p) => p.kind === 'any')) return ANY;
+  if (parts.some((p) => p.kind === 'unknown')) return { kind: 'unknown' };
+  return { kind: 'set', ids: [...new Set(parts.flatMap((p) => (p.kind === 'set' ? p.ids : [])))] };
+}
+
+function scopeOfText(ix: SnapshotIndex, jql: string, projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return ANY;
+  return scopeOfExpr(ix, parse(tokens), projectClauses, seen);
+}
+
+/**
+ * The project limit of a JQL text's where clause (README "The impact engine": a filter's reach). An AND-ed positive
+ * saved-filter clause (`filter = 10097`) limits it as the named filter's own where clause does [P2].
+ */
+export function jqlProjectScope(ix: SnapshotIndex, jql: string): JqlScope {
+  const system = ix.snapshot.systemFields.find((f) => f.id === 'project');
+  const projectClauses = new Set(['project', ...(system?.clauseNames ?? [])].map((n) => n.trim().toLowerCase()));
+  return scopeOfText(ix, jql, projectClauses, new Set());
+}
+
+const EMPTY_WORDS = new Set(['empty', 'null']);
+
+/** Whether a clause's head token names the field: cf[N], customfield_N, "cf[N]", or one of its clause names no other field shares. */
+function namesField(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
+  const n = /^customfield_(\d+)$/.exec(field.id)?.[1];
+  if (head?.kind === 'cf') return n !== undefined && head.numericId === n;
+  const text = head?.kind === 'word' || head?.kind === 'string' ? head.value : null;
+  if (text === null) return false;
+  const key = text.trim().toLowerCase();
+  if (n !== undefined && (key === `customfield_${n}` || key === `cf[${n}]`)) return true;
+  if (!field.clauseNames.some((c) => c.trim().toLowerCase() === key)) return false;
+  // a system clause wins over a custom field's name; a name several custom fields share may mean another one
+  if (ix.snapshot.systemFields.some((s) => s.clauseNames.some((c) => c.trim().toLowerCase() === key))) return false;
+  return !ix.snapshot.fields.some((f) => f.id !== field.id && f.clauseNames.some((c) => c.trim().toLowerCase() === key));
+}
+
+/**
+ * Whether one clause on the field can match only issues that hold a value in it. Read-only on the test site, 20 Dec 2026,
+ * in PAPI and PDASH, whose field scheme does not hold Severity: `is EMPTY`,
+ * `= EMPTY` and `in (EMPTY, ...)` matched all 3 issues; `= v`, `!= v`, `not in (v)`, `is not EMPTY`, `~`, `!~`,
+ * `NOT F = v` and `NOT F is EMPTY` matched none. WAS and CHANGED read history, so they are not counted as needing a value.
+ */
+function clauseNeedsValue(tokens: readonly Token[], negated: boolean): boolean {
+  const [, op, ...rest] = tokens;
+  const not = isWord(rest[0], 'not');
+  const symbol = op?.kind === 'op' ? op.raw : null;
+  // =, ~, <, >, <=, >=, IN, IS: the forms that match empty issues when EMPTY is among their values
+  const positive = (symbol !== null && ['=', '~', '<', '>', '<=', '>='].includes(symbol)) || isWord(op, 'in') || (isWord(op, 'is') && !not);
+  // !=, !~, NOT IN, IS NOT: Jira never matches an empty value with them
+  const negative = symbol === '!=' || symbol === '!~' || (isWord(op, 'not') && isWord(rest[0], 'in')) || (isWord(op, 'is') && not);
+  const hasEmpty = rest.some((t) => t.kind === 'word' && EMPTY_WORDS.has(t.lower));
+  // NOT F = v was seen to behave as F != v, and NOT F is EMPTY as F is not EMPTY; a negated negative form is not counted
+  if (negated) return positive;
+  return negative || (positive && !hasEmpty);
+}
+
+/** Whether every issue a JQL expression matches holds a value in the field (an upper bound: false when unsure). */
+function needsValue(ix: SnapshotIndex, e: Expr, field: FieldRec, seen: ReadonlySet<string>, negated = false): boolean {
+  // a NOT over a group (or over another NOT) is not counted
+  if (e.kind === 'not') return !negated && e.part.kind === 'clause' && needsValue(ix, e.part, field, seen, true);
+  if (e.kind !== 'clause') return e.kind === 'and' ? e.parts.some((p) => needsValue(ix, p, field, seen)) : e.parts.every((p) => needsValue(ix, p, field, seen));
+  const [head, op] = e.tokens;
+  if (namesField(ix, head, field)) return clauseNeedsValue(e.tokens, negated);
+  // `filter = 10052` runs 10052's query [P2]: it needs a value when every filter it names does
+  const name = head?.kind === 'word' ? head.lower : head?.kind === 'string' ? head.value.trim().toLowerCase() : null;
+  if (negated || name === null || !FILTER_CLAUSES.has(name) || !((op?.kind === 'op' && op.raw === '=') || isWord(op, 'in'))) return false;
+  const values = e.tokens.slice(2).filter((t) => t.kind === 'word' || t.kind === 'string');
+  if (values.length === 0) return false;
+  return values.every((t) => {
+    const v = t.value.trim();
+    const named = ix.snapshot.filters.filter((f) => f.id === v || f.name.trim().toLowerCase() === v.toLowerCase());
+    return named.length > 0 && named.every((f) => !seen.has(f.id) && requiresFieldValue(ix, f.jql, field, new Set([...seen, f.id])));
+  });
+}
+
+/**
+ * Whether a JQL text's where clause can match only issues that hold a value in the field: some AND-ed clause on it
+ * uses a value operator (every part of an OR must). `F is EMPTY`, `F = EMPTY` or `F in (EMPTY, ...)` match issues in
+ * projects whose field scheme does not hold F, so they do not count (seen on the test site, clauseNeedsValue).
+ */
+export function requiresFieldValue(ix: SnapshotIndex, jql: string, field: FieldRec, seen: ReadonlySet<string> = new Set()): boolean {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return false;
+  return needsValue(ix, parse(tokens), field, seen);
+}
+
+/** A clause on the field that asks for an empty value: `F is EMPTY`, `F = EMPTY`, `F in (EMPTY, ...)` (not negated). */
+function emptyClauseKind(tokens: readonly Token[]): 'onlyEmpty' | 'withEmpty' | null {
+  const [, op, ...rest] = tokens;
+  const not = isWord(rest[0], 'not');
+  const asks = (op?.kind === 'op' && op.raw === '=') || isWord(op, 'in') || (isWord(op, 'is') && !not);
+  if (!asks) return null;
+  const values = rest.filter((t) => t.kind === 'word' || t.kind === 'string' || t.kind === 'cf');
+  const empties = values.filter((t) => t.kind === 'word' && EMPTY_WORDS.has(t.lower));
+  if (empties.length === 0) return null;
+  return empties.length === values.length ? 'onlyEmpty' : 'withEmpty';
+}
+
+/**
+ * A NOT over a single clause on the field whose own form only asks for a value (`NOT F is not EMPTY`, `NOT F != EMPTY`,
+ * `NOT F not in (EMPTY)`): it matches exactly the issues `F is EMPTY` matches, so it counts as an 'onlyEmpty' clause.
+ * Read-only on the test site, 21 Dec 2026 (approximate count): `cf[10114] is EMPTY`,
+ * `NOT cf[10114] is not EMPTY` and `NOT cf[10114] != EMPTY` all 4 site-wide (`is not EMPTY` 19); on the trashed
+ * cf[10053] all three 0. The mirror of "NOT F is EMPTY behaves as F is not EMPTY" (notEmptyClause). A NOT over a group
+ * or over another NOT is not counted.
+ */
+function negatedNotEmpty(ix: SnapshotIndex, e: Extract<Expr, { kind: 'not' }>, field: FieldRec): boolean {
+  return e.part.kind === 'clause' && namesField(ix, e.part.tokens[0], field) && notEmptyClause(e.part.tokens, false);
+}
+
+/** Whether every issue the expression matches must pass a clause on the field that asks only for an empty value. */
+function allThroughEmpty(ix: SnapshotIndex, e: Expr, field: FieldRec): boolean {
+  if (e.kind === 'not') return negatedNotEmpty(ix, e, field);
+  if (e.kind !== 'clause') return e.kind === 'and' ? e.parts.some((p) => allThroughEmpty(ix, p, field)) : e.parts.every((p) => allThroughEmpty(ix, p, field));
+  return namesField(ix, e.tokens[0], field) && emptyClauseKind(e.tokens) === 'onlyEmpty';
+}
+
+/**
+ * Whether the expression has a clause on the field that asks for an empty value (alone or among others): outside any
+ * NOT, or written as a NOT over a clause that only asks for a value (negatedNotEmpty).
+ */
+function anyThroughEmpty(ix: SnapshotIndex, e: Expr, field: FieldRec): boolean {
+  if (e.kind === 'not') return negatedNotEmpty(ix, e, field);
+  if (e.kind !== 'clause') return e.parts.some((p) => anyThroughEmpty(ix, p, field));
+  return namesField(ix, e.tokens[0], field) && emptyClauseKind(e.tokens) !== null;
+}
+
+/**
+ * How a JQL text's where clause relies on an empty value of the field [P3: on the test site, `cf[10053] is EMPTY` on a field
+ * in the trash matched no issue]: 'all' when every issue it matches must pass a clause such as `F is EMPTY`, `F = EMPTY`
+ * or `F in (EMPTY)` (AND-ed, or on every side of an OR), so such a text matches none once that clause matches none;
+ * 'some' when such a clause (or `F in (EMPTY, v)`) is there but other issues can match without it; 'none' otherwise.
+ * A NOT over a clause that asks for an empty value is not counted (`NOT F is EMPTY` asks for a value); a NOT over a
+ * clause that only asks for a value is (`NOT F is not EMPTY` asks for an empty one); a NOT over a group is not.
+ * Saved-filter clauses are not followed.
+ */
+export function emptyClauseUse(ix: SnapshotIndex, jql: string, field: FieldRec): 'all' | 'some' | 'none' {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return 'none';
+  const e = parse(tokens);
+  if (allThroughEmpty(ix, e, field)) return 'all';
+  return anyThroughEmpty(ix, e, field) ? 'some' : 'none';
+}
+
+/**
+ * The name a JQL field token writes, as Jira's strict validation names it in its error: unquoted and unescaped, the way
+ * the tokeniser reads it (single or double quotes, \<char> and \uXXXX escapes). Read-only on the test site, 21 Dec 2026:
+ * `'Nonexistent zq field' = 'x'`, `Nonexistent\ zq\ field = "x"` and
+ * `"Nonexistent\ zq\ field" = "x"` all gave "Field 'Nonexistent zq field' does not exist ...", `Nonexistent\u0020zq`
+ * gave 'Nonexistent zq'. A cf[N] (or anything that is not one word or one quoted string) is kept as written, trimmed.
+ */
+export function writtenName(asWritten: string): string {
+  const text = asWritten.trim();
+  const tokens = tokeniseJql(text);
+  const only = tokens.length === 1 ? tokens[0] : undefined;
+  if (only !== undefined && only.start === 0 && only.end === text.length && (only.kind === 'string' || only.kind === 'word')) return only.value;
+  return text;
+}
+
+/**
+ * The other custom fields in the snapshot (trashed fields are not in it) that answer to the name a by-name reference
+ * writes: one of their JQL clause names equals it, in any letter case. The crawl indexes such a shared name under every
+ * one of those fields and notes that Jira resolves which one the query means (src/crawl/jql-refs.ts refsOf). Empty for
+ * a reference by id.
+ */
+export function otherFieldsNamed(ix: SnapshotIndex, field: FieldRec, ref: { form: string; asWritten: string }): FieldRec[] {
+  if (ref.form !== 'NAME') return [];
+  const key = writtenName(ref.asWritten).trim().toLowerCase();
+  if (key === '') return [];
+  return ix.snapshot.fields.filter((f) => f.id !== field.id && f.clauseNames.some((c) => c.trim().toLowerCase() === key));
+}
+
+/** Whether a clause's head names the field by one of its names (not by cf[N] or customfield_N): namesField, by name. */
+function namesFieldByName(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
+  if (head?.kind !== 'word' && head?.kind !== 'string') return false;
+  const key = head.value.trim().toLowerCase();
+  if (/^customfield_\d+$/.test(key) || /^cf\[\d+\]$/.test(key)) return false;
+  return namesField(ix, head, field);
+}
+
+/** A truth value of Jira's search: true, false, or unknown (a clause on a name Jira does not know). */
+type Truth = 'T' | 'F' | 'U';
+
+const kleeneAnd = (a: Truth, b: Truth): Truth => (a === 'F' || b === 'F' ? 'F' : a === 'U' || b === 'U' ? 'U' : 'T');
+const kleeneOr = (a: Truth, b: Truth): Truth => (a === 'T' || b === 'T' ? 'T' : a === 'U' || b === 'U' ? 'U' : 'F');
+
+/**
+ * The truth values the expression can take for an issue once every clause on the field by name is unknown, every other
+ * clause being free to be true or false. Read-only on the test site, 21 Dec 2026 (approximate count in APPS, 12 issues,
+ * none with priority Highest), for a trashed name (ct-seed-affected-services) and a never-existing one, search behaves
+ * as three-valued logic with such a clause unknown: `F ~ "a*"` and `NOT F ~ "a*"` counted 0; `(F ... OR G)` returned
+ * G's issues; `NOT (F = "x" OR priority = Highest)` counted 0 (`NOT priority = Highest` alone counted 12), for `~`,
+ * `is EMPTY` and `is not EMPTY` clauses too; `NOT (F = "x" AND priority = Highest)` counted 12, the issues where the
+ * group's other clause is false. Unknown AND false is false, unknown OR true is true, NOT unknown is unknown.
+ */
+function nameTruths(ix: SnapshotIndex, e: Expr, field: FieldRec, ownIdUnknown = false): Set<Truth> {
+  if (e.kind === 'clause') {
+    const unknown = namesFieldByName(ix, e.tokens[0], field) || (ownIdUnknown && namesField(ix, e.tokens[0], field));
+    return new Set<Truth>(unknown ? ['U'] : ['T', 'F']);
+  }
+  if (e.kind === 'not') return new Set([...nameTruths(ix, e.part, field, ownIdUnknown)].map((v): Truth => (v === 'T' ? 'F' : v === 'F' ? 'T' : 'U')));
+  const join = e.kind === 'and' ? kleeneAnd : kleeneOr;
+  let acc: Set<Truth> | null = null;
+  for (const part of e.parts) {
+    const vs = nameTruths(ix, part, field, ownIdUnknown);
+    if (acc === null) { acc = vs; continue; }
+    const next = new Set<Truth>();
+    for (const a of acc) for (const b of vs) next.add(join(a, b));
+    acc = next;
+  }
+  return acc ?? new Set<Truth>(['T', 'F']);
+}
+
+/**
+ * Whether no issue can match once the clauses on the field by name are unknown (nameTruths never true): the clause is
+ * AND-ed, under a NOT over that one clause, on every side of an OR, or in an OR group under a NOT. An issue that still
+ * matches matched before too (three-valued logic only loses matches), so otherwise the text loses only what it matched
+ * through that clause.
+ */
+function allThroughName(ix: SnapshotIndex, e: Expr, field: FieldRec): boolean {
+  return !nameTruths(ix, e, field).has('T');
+}
+
+/** Whether the expression has a clause on the field by name anywhere; `underGroupNot` when one sits under a NOT over a group. */
+function nameClauses(ix: SnapshotIndex, e: Expr, field: FieldRec, inGroupNot: boolean, out: { any: boolean; underGroupNot: boolean }): void {
+  if (e.kind === 'not') nameClauses(ix, e.part, field, inGroupNot || e.part.kind !== 'clause', out);
+  else if (e.kind !== 'clause') for (const p of e.parts) nameClauses(ix, p, field, inGroupNot, out);
+  else if (namesFieldByName(ix, e.tokens[0], field)) {
+    out.any = true;
+    if (inGroupNot) out.underGroupNot = true;
+  }
+}
+
+/**
+ * How a JQL text's where clause relies on a clause that names the field by name, once Jira no longer knows that name
+ * (a delete; a rename once search stops matching the old name): 'all' when no issue can match (allThroughName), so the
+ * text matches none; 'some' when it can still match issues through its other clauses, so it loses only what it
+ * matched through that clause; 'none' when the parser finds no such clause (the caller keeps its own reading).
+ * `underGroupNot`: a 'some' text whose clause on the name sits under a NOT over a group, where "the clauses OR-ed with
+ * it still return their issues" does not describe what is kept (a NOT over an AND group keeps the issues its other
+ * clauses rule out). Saved-filter clauses are not followed.
+ */
+export function byNameClauseUse(ix: SnapshotIndex, jql: string, field: FieldRec): { use: 'all' | 'some' | 'none'; underGroupNot: boolean } {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return { use: 'none', underGroupNot: false };
+  const e = parse(tokens);
+  const found = { any: false, underGroupNot: false };
+  nameClauses(ix, e, field, false, found);
+  if (!found.any) return { use: 'none', underGroupNot: false };
+  return allThroughName(ix, e, field) ? { use: 'all', underGroupNot: false } : { use: 'some', underGroupNot: found.underGroupNot };
+}
+
+/** Whether the expression has a clause on the field by cf[N] or customfield_N (not by one of its names). */
+function hasOwnIdClause(ix: SnapshotIndex, e: Expr, field: FieldRec): boolean {
+  if (e.kind === 'not') return hasOwnIdClause(ix, e.part, field);
+  if (e.kind !== 'clause') return e.parts.some((p) => hasOwnIdClause(ix, p, field));
+  return namesField(ix, e.tokens[0], field) && !namesFieldByName(ix, e.tokens[0], field);
+}
+
+/**
+ * For a delete, a text byNameClauseUse calls 'some' (it can match issues without its clause on the name): how the
+ * issues it can still match rely on the field's own clauses by cf[N]. [E4] a `~` clause by cf[N] still returned the
+ * stored values in the 30 s after the trash; [P3 and the P3b probes] on fields in the trash for a month every
+ * cf[N] clause tried matched no issue, `is EMPTY` and `is not EMPTY` included, so such a clause is then taken as
+ * unknown, as a clause on an unknown name is. 'all': once those clauses match nothing too, no issue can match (every
+ * match needs the name clause or a cf[N] clause on the field: `Severity = x OR cf[10114] = y`), so the text may keep
+ * some issues at first and later return none; 'some': a cf[N] clause on the field is there, but clauses on other
+ * fields can still match; 'none': the where clause has no cf[N] clause on the field. Saved-filter clauses are not
+ * followed.
+ */
+export function ownIdClauseUse(ix: SnapshotIndex, jql: string, field: FieldRec): 'all' | 'some' | 'none' {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return 'none';
+  const e = parse(tokens);
+  if (!hasOwnIdClause(ix, e, field)) return 'none';
+  return nameTruths(ix, e, field, true).has('T') ? 'some' : 'all';
+}
+
+/**
+ * Whether a clause on the field only asks for a value, naming none: `F is not EMPTY`, `F != EMPTY`, `F not in (EMPTY)`,
+ * or, under a NOT, `F is EMPTY`, `F = EMPTY`, `F in (EMPTY)` (NOT F is EMPTY was seen to behave as F is not EMPTY).
+ */
+function notEmptyClause(tokens: readonly Token[], negated: boolean): boolean {
+  if (negated) return emptyClauseKind(tokens) === 'onlyEmpty';
+  const [, op, ...rest] = tokens;
+  let values: readonly Token[];
+  if (isWord(op, 'is') && isWord(rest[0], 'not')) values = rest.slice(1);
+  else if (isWord(op, 'not') && isWord(rest[0], 'in')) values = rest.slice(1);
+  else if (op?.kind === 'op' && op.raw === '!=') values = rest;
+  else return false;
+  const named = values.filter((t) => t.kind === 'word' || t.kind === 'string' || t.kind === 'cf');
+  return named.length > 0 && named.every((t) => t.kind === 'word' && EMPTY_WORDS.has(t.lower));
+}
+
+/** The clauses on the field in an expression, each with whether an odd number of NOTs stands over it. */
+function fieldClauses(ix: SnapshotIndex, e: Expr, field: FieldRec, negated: boolean, out: { tokens: Token[]; negated: boolean }[]): void {
+  if (e.kind === 'not') fieldClauses(ix, e.part, field, !negated, out);
+  else if (e.kind !== 'clause') for (const p of e.parts) fieldClauses(ix, p, field, negated, out);
+  else if (namesField(ix, e.tokens[0], field)) out.push({ tokens: e.tokens, negated });
+}
+
+/**
+ * Whether a JQL text's where clause names the field and every clause on it only asks for a value (`F is not EMPTY`,
+ * `F != EMPTY`, `F not in (EMPTY)`, `NOT F is EMPTY`). Filter 10053's `cf[10114] is not EMPTY` is one: E4 tried only a
+ * `~` clause by cf[N] on a field in the trash, and P3 an EMPTY clause, so the delete sentence for this case says it was
+ * not tested. Saved-filter clauses are not followed.
+ */
+export function onlyNotEmptyClauses(ix: SnapshotIndex, jql: string, field: FieldRec): boolean {
+  const tokens = whereTokens(tokeniseJql(jql));
+  if (tokens.length === 0) return false;
+  const clauses: { tokens: Token[]; negated: boolean }[] = [];
+  fieldClauses(ix, parse(tokens), field, false, clauses);
+  return clauses.length > 0 && clauses.every((c) => notEmptyClause(c.tokens, c.negated));
+}
+
+/**
+ * The projects a JQL text can return issues from, for one field: its project clause when it has one; with none, the
+ * projects where the field is available when the text (or one AND-ed to it: a board's sub-filter or quick filter) can
+ * match only issues that hold a value in the field (requiresFieldValue), else every project: an `is EMPTY` clause, an
+ * OR with another clause, or a field named only in ORDER BY can return issues from anywhere. Null when the clause
+ * limits the projects to values the snapshot cannot resolve.
+ */
+export function jqlCoverIds(ix: SnapshotIndex, jql: string, field: FieldRec, andJql: readonly (string | null)[] = []): string[] | null {
+  const scope = jqlProjectScope(ix, jql);
+  if (scope.kind === 'set') return scope.ids;
+  if (scope.kind === 'unknown') return null;
+  const narrows = [jql, ...andJql].some((text) => text !== null && text.trim() !== '' && requiresFieldValue(ix, text, field));
+  return narrows ? ix.fieldProjectIds(field.id) : ix.snapshot.projects.map((p) => p.id);
+}
+
+/** The intersection of several covers (each an upper bound; null = unknown, which bounds nothing). Null when all are unknown. */
+export function intersectCovers(covers: readonly (string[] | null)[]): string[] | null {
+  const known = covers.filter((c): c is string[] => c !== null);
+  if (known.length === 0) return null;
+  return known.slice(1).reduce((acc, c) => acc.filter((id) => c.includes(id)), known[0]!);
+}
