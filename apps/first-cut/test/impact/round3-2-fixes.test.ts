@@ -96,7 +96,7 @@ describe('3. removeFromScreen x a screenless required-field validator where no e
   it('Customer impact off 10062: Resolve is BREAKS in APPS and ITS, as Start work is for Severity', () => {
     const r = impactOf(fs(), QF.customerImpact, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
     expect(items(r, 'workflows').map(label)).toEqual([`BREAKS F-30 ${WORKFLOW}/31 APPS,ITS`]);
-    expect(items(r, 'workflows')[0]?.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)');
+    expect(items(r, 'workflows')[0]?.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
     expect(r.headline).toBe('Removing "Customer impact" from screen "Quillbrook incident screen" breaks 1 thing across 2 projects.');
   });
 

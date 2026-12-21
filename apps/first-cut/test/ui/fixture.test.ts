@@ -5,8 +5,8 @@ import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from '../../src/impact/field-mode
 import { STAGES } from '../../src/model/types';
 import type { FieldOptionsAnswer } from '../../src/resolver-deps';
 import { readFileSync } from 'node:fs';
-import { impactOf } from '../../src/impact/engine';
 import type { ValueCountPayload } from '../../src/resolver-deps';
+import { pageImpactOf } from '../../src/resolver-deps';
 import {
   FIELD_CONFIGS_UNUSED_WARNING, FIXTURE_BASE_URL, FIXTURE_EMPTY_COUNTS, FIXTURE_ISSUES, FIXTURE_RUN_ID, FIXTURE_VALUE_COUNTS, FX_FIELD, FX_PROJECT, FX_SCHEME, fixtureEmptyCount, fixtureJqlCheckErrors,
   fixtureSnapshot, fixtureStages,
@@ -206,7 +206,7 @@ describe('fixture transport', () => {
     for (const f of snap.fields) {
       for (const s of snap.fieldSchemes) {
         if (!s.fieldIds.includes(f.id)) continue;
-        const r = impactOf(snap, f.id, { kind: 'setRequiredInFieldScheme', schemeId: s.id, required: true });
+        const r = pageImpactOf(snap, f.id, { kind: 'setRequiredInFieldScheme', schemeId: s.id, required: true });
         for (const it of r.groups.filter((g) => g.area === 'data').flatMap((g) => g.items)) {
           if (it.evidence === null) continue;
           expect(FIXTURE_EMPTY_COUNTS[it.evidence], `${f.name} in ${s.name}`).toBeTypeOf('number');

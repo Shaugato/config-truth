@@ -16,10 +16,28 @@ import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
 import { intersectCovers, jqlCoverIds, requiresFieldValue, whereNamesField } from './jql-scope';
 import { CONFIG_WORK_TYPES_NOT_KEPT, HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE, HIDE_JQL_VERDICT, HIDE_PORTAL_VERDICT, JQL_OUTSIDE_CHANGE, HIDE_VALIDATOR_VERDICT, REMOVE_FROM_SCREEN_UNKNOWN, RULE_NOT_RUN, SCREEN_SCHEME_WORK_TYPES_NOT_KEPT, UI_CREATE_EXPECTED_TO_FAIL, UI_CREATE_FAILS, createRefused } from './verdicts';
-import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, named } from './summary';
+import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, keyList, named } from './summary';
+
+const SCREEN_OPERATION_VERBS: readonly [string, string][] = [['create', 'creating'], ['edit', 'editing'], ['view', 'viewing']];
+
+/**
+ * Where users lose the field, from the screen-scheme operations the screen is mapped to in the project: 'on this screen
+ * when creating issues', '... when editing or viewing issues', '... when creating, editing or viewing issues'; 'on this
+ * screen' alone when no operation is known.
+ */
+export function whenShown(ops: readonly string[]): string {
+  const verbs = SCREEN_OPERATION_VERBS.filter(([op]) => ops.includes(op)).map(([, verb]) => verb);
+  return verbs.length === 0 ? 'on this screen' : `on this screen when ${orList(verbs)} issues`;
+}
 
 /** The error an Edit issue / Create issue action logs when a field it sets is not on the screen (Atlassian KB). */
 export const SET_FIELDS_ERROR = "Some of the set fields aren't available";
+
+/**
+ * [E5] On a field-schemes site a REST edit set a field that was on no screen. One form for every removeFromScreen
+ * workflow row, so a transition item merged from two of them says it once (onePerObject says each "; " clause once).
+ */
+const REST_EDIT_FIRST = '; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)';
 
 /** The operations whose screen this chain shows: those mapped to it, plus any the scheme leaves to its default screen. */
 function operationsShown(chain: ScreenChain): string[] {
@@ -171,7 +189,7 @@ function notAvailableWhy(ix: SnapshotIndex, field: FieldRec, projectId: string, 
  * project on no recorded scheme, or one listed on several schemes that do not agree about the field.
  */
 export function unknownWhy(ix: SnapshotIndex, projectIds: readonly string[]): string {
-  const keys = (ids: readonly string[]): string => ix.projectKeys(ids).join(', ');
+  const keys = (ids: readonly string[]): string => keyList(ix.projectKeys(ids));
   if (ix.fieldModel !== 'fieldSchemes') return `the field's contexts were not all read, and none read covers ${keys(projectIds)}`;
   const several = projectIds.filter((p) => ix.unsureScheme(p));
   const none = projectIds.filter((p) => !ix.unsureScheme(p));
@@ -255,8 +273,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     const project = ix.projectsById.get(projectId);
     if (!project) continue;
     const own = chains.filter((c) => c.projectId === projectId).map((c) => chainText(c, ix)).join('; ');
-    const where = ops.length === 0 ? 'the screen' : ops.join('/');
-    const unseen = `users in ${project.key} no longer see the field on ${where} as mapped`;
+    const unseen = `users in ${project.key} no longer see the field ${whenShown(ops)}`;
     const doubtful = unsure.has(projectId);
     // a project listed on several field schemes that disagree about requiring the field: the requirement is only possible
     const { requirement, onlyIf } = createProjects.has(projectId) ? createRequirement(ix, field, projectId) : { requirement: null, onlyIf: null };
@@ -264,7 +281,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     if (requirement === null) {
       items.push(doubtful
         ? verdict('screens', 'MAY_CHANGE', 'F-10', projectSubject(project, reaches, own),
-          `Whether users in ${project.key} see the field is unknown: ${unknownWhy(ix, [projectId])}; if they do, they no longer see it on ${where} as mapped`,
+          `Whether users in ${project.key} see the field is unknown: ${unknownWhy(ix, [projectId])}; if they do, they no longer see it ${whenShown(ops)}`,
           fit(`Users in ${project.key} may no longer see the field on this screen`, 'Users there may no longer see the field on this screen'))
         : verdict('screens', 'COSMETIC', 'F-10', projectSubject(project, reaches, own), `U${unseen.slice(1)}`,
           fit(`Users in ${project.key} no longer see the field on this screen`, 'Users there no longer see the field on this screen')));
@@ -344,8 +361,8 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       }
     }
     const parts = [
-      ...(whole.length > 0 ? [`in ${ix.projectKeys(whole).join(', ')}`] : []),
-      ...[...some.entries()].map(([sig, ids]) => `on ${workTypeWords(ix, sig.split(','))} issues in ${ix.projectKeys(ids).join(', ')}`),
+      ...(whole.length > 0 ? [`in ${keyList(ix.projectKeys(whole))}`] : []),
+      ...[...some.entries()].map(([sig, ids]) => `on ${workTypeWords(ix, sig.split(','))} issues in ${keyList(ix.projectKeys(ids))}`),
     ];
     return `${parts.join(' and ')}${some.size === 0 ? '' : ' (which work type uses which workflow was not read)'}`;
   };
@@ -371,7 +388,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     if (wf && why === null && where.length === 0 && hidden.length === 0) return null;
     const inKeys = where.length > 0 ? ` ${inWords(where)}` : '';
     const doubt = where.filter((p) => holdsIn(p) === 'unknown');
-    const doubtNote = doubt.length === 0 ? '' : `; whether the field is available in ${ix.projectKeys(doubt).join(', ')} is unknown (${unknownWhy(ix, doubt)})`;
+    const doubtNote = doubt.length === 0 ? '' : `; whether the field is available in ${keyList(ix.projectKeys(doubt))} is unknown (${unknownWhy(ix, doubt)})`;
     const subject = wf ? { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(where) } : ruleRefSubject(ix, ref, field);
     let row: ImpactItem;
     let outcomes: string[];
@@ -384,8 +401,8 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       outcomes = [`${ref.transitionName} may refuse every issue`, 'the transition may refuse every issue'];
     } else {
       const keeping = where.filter((p) => otherEditScreens(p).length > 0);
-      const keepNote = keeping.length === 0 ? '' : `; in ${ix.projectKeys(keeping).join(', ')} another edit screen (${[...new Set(keeping.flatMap(otherEditScreens))].join(', ')}) still holds it, so a value can be fixed there first (which work type uses which screen scheme is not read)`;
-      const rest = restEdit ? '; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)' : '';
+      const keepNote = keeping.length === 0 ? '' : `; in ${keyList(ix.projectKeys(keeping))} another edit screen (${[...new Set(keeping.flatMap(otherEditScreens))].join(', ')}) still holds it, so a value can be fixed there first (which work type uses which screen scheme is not read)`;
+      const rest = restEdit ? REST_EDIT_FIRST : '';
       row = verdict('workflows', 'MAY_CHANGE', 'F-30', subject,
         `Transition ${t} checks ${F} with its ${q(ruleTypeLabel(ref.ruleType, ref.ruleSubType))} validator${inKeys}; with the field off the transition's screen, issues whose value fails the check can no longer fix it there (not tested)${keepNote}${rest}${doubtNote}`,
         fit(...named(field.name, (f) => `Issues failing the check on ${ref.transitionName} can no longer fix ${f} on its screen`),
@@ -412,7 +429,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       if (why !== null) {
         // which projects use the workflow is not known: wherever it runs, its transition screen loses the field
         const W = q(ref.workflowName);
-        const rest = restEdit ? '; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)' : '';
+        const rest = restEdit ? REST_EDIT_FIRST : '';
         items.push(verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: [] },
           `If a project uses workflow ${W}, issues without a value in ${q(field.name)} there may no longer complete transition ${t} from Jira's screens: the field it requires is no longer on the transition's screen, and on Jira's screens it can still be filled first only where another edit screen of that project holds it (${unavailableNote(ix, ref)})${rest}; ${usageUnreadWords(why, W)}`,
           fit(...named(field.name, (f) => `If a project uses this workflow, issues without ${f} may no longer complete ${ref.transitionName}`),
@@ -427,7 +444,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
         const hidden = hiddenMayHaveField(ix, workflowHiddenProjects(ix, ref.workflowId), field);
         if (hidden.length === 0) continue;
         const label = hiddenLabels(hidden);
-        const rest = restEdit ? '; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)' : '';
+        const rest = restEdit ? REST_EDIT_FIRST : '';
         const row = verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: [] },
           `Issues without a value in ${q(field.name)} in ${label} may no longer complete transition ${t} from Jira's screens: the field it requires is no longer on the transition's screen, and which other edit screens there hold it was not read${rest}`,
           blockSummary(ref.transitionName, field.name, true));
@@ -435,15 +452,15 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
           'issues without the field may no longer complete the transition']));
         continue;
       }
-      const rest = restEdit ? ' (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)' : '';
+      const rest = restEdit ? REST_EDIT_FIRST : '';
       const lacking = where.filter((p) => otherEditScreens(p).length === 0);
       const keeping = where.filter((p) => otherEditScreens(p).length > 0);
       // where the crawl could not tell whether the field is available, the block is only possible
       const sure = lacking.filter((p) => holdsIn(p) === true);
       const doubt = lacking.filter((p) => holdsIn(p) === 'unknown');
       const keepScreens = [...new Set(keeping.flatMap(otherEditScreens))].join(', ');
-      const keepNote = keeping.length === 0 ? '' : `; in ${ix.projectKeys(keeping).join(', ')} another edit screen (${keepScreens}) still holds it, so a value can be set there first (which work type uses which screen scheme is not read)`;
-      const doubtKeys = ix.projectKeys(doubt).join(', ');
+      const keepNote = keeping.length === 0 ? '' : `; in ${keyList(ix.projectKeys(keeping))} another edit screen (${keepScreens}) still holds it, so a value can be set there first (which work type uses which screen scheme is not read)`;
+      const doubtKeys = keyList(ix.projectKeys(doubt));
       if (wf && sure.length === 0 && doubt.length === 0) {
         // every project can still fill the field on another edit screen before the transition
         items.push(verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(where) },
@@ -484,7 +501,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     };
     const lacking = hit.filter((p) => otherEditScreens(p).length === 0);
     const keeping = hit.filter((p) => otherEditScreens(p).length > 0);
-    const keepNote = keeping.length === 0 ? '' : `; in ${ix.projectKeys(keeping).join(', ')} another edit screen (${[...new Set(keeping.flatMap(otherEditScreens))].join(', ')}) still holds it for the work types that use that screen (which work type uses which screen scheme is not read)`;
+    const keepNote = keeping.length === 0 ? '' : `; in ${keyList(ix.projectKeys(keeping))} another edit screen (${[...new Set(keeping.flatMap(otherEditScreens))].join(', ')}) still holds it for the work types that use that screen (which work type uses which screen scheme is not read)`;
     const itsScreen = ownScreen !== null
       ? `its own screen ${ownScreen} does not hold the field`
       : unrecorded ? 'it shows a screen of its own that the crawl did not record, so whether that screen offers the field is unknown'
@@ -498,9 +515,9 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     const sure = lacking.filter((p) => holdsIn(p) === true);
     if (ownKnown && sure.length > 0) {
       const doubt = lacking.filter((p) => holdsIn(p) === 'unknown');
-      const doubtKeys = ix.projectKeys(doubt).join(', ');
+      const doubtKeys = keyList(ix.projectKeys(doubt));
       const doubtNote = doubt.length === 0 ? '' : `; in ${doubtKeys} it may block too, but whether the field is available there is unknown (${unknownWhy(ix, doubt)})`;
-      const rest = restEdit ? ' (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)' : '';
+      const rest = restEdit ? REST_EDIT_FIRST : '';
       add(verdict('workflows', 'BREAKS', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(sure) },
         `Issues without a value in ${q(field.name)} can no longer complete transition ${t} from Jira's screens ${inWords(sure)}: ${itsScreen}, and no edit screen there holds the field any more${rest}${doubtNote}${keepNote}`,
         blockSummary(ref.transitionName, field.name, false)));
@@ -565,7 +582,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     }
     const sure = where.filter((p) => holdsIn(p) === true);
     const doubt = where.filter((p) => holdsIn(p) === 'unknown');
-    const doubtNote = doubt.length === 0 ? '' : `whether the field is available in ${ix.projectKeys(doubt).join(', ')} is unknown (${unknownWhy(ix, doubt)})`;
+    const doubtNote = doubt.length === 0 ? '' : `whether the field is available in ${keyList(ix.projectKeys(doubt))} is unknown (${unknownWhy(ix, doubt)})`;
     if (sure.length === 0) {
       items.push(verdict('workflows', 'MAY_CHANGE', 'F-32', { ...base, projectKeys: ix.projectKeys(doubt) },
         `Users completing transition ${t} ${inWords(doubt)} may no longer see or set ${F} on its screen: ${doubtNote}`,
@@ -652,7 +669,7 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
   const someTypes = [...projectIds].some(sharedWith);
   const disappears = someTypes
     ? `he field disappears from every screen and issue view of the work types that use ${q(configName)}, in the projects whose field configuration scheme maps it (${CONFIG_WORK_TYPES_NOT_KEPT})`
-    : partly ? `he field disappears from every screen and issue view in ${reachedKeys.join(', ')}, the projects that use ${q(configName)} and have the field`
+    : partly ? `he field disappears from every screen and issue view in ${keyList(reachedKeys)}, the projects that use ${q(configName)} and have the field`
       : `he field disappears from every screen and issue view in the projects that use ${q(configName)}`;
   const configSubject = configItemSubject(ix, row, field);
   items.push(verdict('fieldConfigs', 'COSMETIC', 'F-10', partly ? { ...configSubject, projectKeys: reachedKeys } : configSubject,
@@ -666,7 +683,7 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
     if (hit.length === 0) continue;
     const open = HIDE_VALIDATOR_VERDICT;
     const row = verdict('workflows', open.effect, open.rule, { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) },
-      open.consequence(q(ref.transitionName), ix.projectKeys(hit).join(', ')), open.summary(ref.transitionName));
+      open.consequence(q(ref.transitionName), keyList(ix.projectKeys(hit))), open.summary(ref.transitionName));
     items.push(unread ? ifWorkflowUsed(row, ref, ix.projectKeys(hit), field.name, unread,
       [`${ref.transitionName} may block: the hidden field cannot be filled`, `${ref.transitionName} may block (not tested)`, 'The transition may block (not tested)']) : row);
   }

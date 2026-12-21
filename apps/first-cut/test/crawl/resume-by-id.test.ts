@@ -61,11 +61,11 @@ describe('boards: a board whose filter names no project', () => {
     expect(f.logs).toContain('boards: the filter 10056 of board 43 (Platform API board) restricts no project, so every project is recorded');
   });
 
-  it('board project list unread: a 403 on the list is a warning, and the read filter, which restricts no project, records every project', async () => {
+  it('board project list not asked for: the read filter, which restricts no project, records every project, so a list Jira would refuse gives no warning', async () => {
     const f = await seededBoardCtx(board43Routes({ path: '/rest/agile/1.0/board/43/project', status: 403 }));
     await boardsStage.run(f.ctx);
     expect((await f.ctx.read('boards'))[0]?.projectIds).toEqual(['10036', '10037', '10039']);
-    expect(f.warnings).toEqual(['boards: 403 on /rest/agile/1.0/board/43/project; the projects board 43 (Platform API board) shows issues from could not be read']);
+    expect(f.warnings).toEqual([]);
   });
 
   it('board project list empty but the configuration unread: no filter is known, so the list stays empty', async () => {

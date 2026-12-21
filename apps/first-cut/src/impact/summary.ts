@@ -49,5 +49,14 @@ export function keyList(keys: readonly string[], max = SENTENCE_KEY_MAX): string
   return `${keys.slice(0, max).join(', ')} and ${more} more ${more === 1 ? 'project' : 'projects'}`;
 }
 
+/**
+ * Keys joined with "and" ('APPS, ITS and PAPI') for a sentence that reads them as a list, or keyList's capped form
+ * past SENTENCE_KEY_MAX ('A, B, ... and 22 more projects').
+ */
+export function andKeys(keys: readonly string[], max = SENTENCE_KEY_MAX): string {
+  if (keys.length > max) return keyList(keys, max);
+  return keys.length <= 1 ? (keys[0] ?? '') : `${keys.slice(0, -1).join(', ')} and ${keys[keys.length - 1]}`;
+}
+
 /** The summary of FIELD_SCHEMES_REFUSAL (field-model.ts): a change this site's field model does not have. */
 export const FIELD_SCHEMES_REFUSAL_SUMMARY = 'Not judged: this site uses field schemes, so the change does not apply';

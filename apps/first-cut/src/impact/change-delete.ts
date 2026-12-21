@@ -1,22 +1,35 @@
 // Verdicts for deleting a custom field (rules F-06 to F-13).
-import { numericFieldId, type FieldRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
+import { numericFieldId, type FieldConfigItem, type FieldRec, type FieldSchemeRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
 import { linkFor } from './links';
+import { ruleTypeLabel } from './rule-words';
 import { hasLiveProject, isAvailable, type SnapshotIndex } from './index';
 import { byNameClauseUse, emptyClauseUse, fieldsUnknownToJql, isListOnlyField, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
-import { fit, named } from './summary';
+import { andKeys, fit, keyList, named } from './summary';
 import {
   andList, automationRuleSubject, automationRules, boardFieldUseSubject, boardSubject, componentWords, configItemSubject, contextSubject,
   fieldSchemeSubject, issuesSubject, jqlSources, jqlSourceSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, verdict,
   lowerFirst, upperFirst, workflowInNoLiveProject, workflowProjectIds, workflowUsageUnread, workflowUsageUnreadWhy, usageUnreadWords, automationScopeNotLive, automationScopeNotLiveRow,
-  workflowHiddenProjects, automationScopeUnseen, ifScopeLive,
+  workflowHiddenProjects, automationScopeUnseen, ifScopeLive, unsureSchemeWords, workTypeWords,
 } from './dependents';
 import type { HiddenProject, JqlSource, Subject } from './dependents';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
 import {
-  BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, TRASHED_RULE_NOTE, jqlUnknownFieldError,
-  jqlUnknownSortError, ruleCaseOf, UNTESTED_RULE_CASES, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
+  CONFIG_WORK_TYPES_NOT_KEPT, BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, DELETE_VALIDATOR_BESIDE_UNTESTED, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, trashedRuleNote, jqlUnknownFieldError,
+  jqlUnknownSortError, ruleCaseOf, UNTESTED_RULE_CASES, type RuleCase, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
 } from './verdicts';
+
+/**
+ * Whether the field scheme makes the field required: '' when it requires it on every work type, ' for "Bug" issues'
+ * when only on some (workTypeRequired), null when it does not.
+ */
+function requiredInScheme(ix: SnapshotIndex, schemeId: string, fieldId: string): string | null {
+  const item = ix.schemeItem(schemeId, fieldId);
+  if (item === null) return null;
+  if (item.isRequired === true) return '';
+  const some = item.workTypeRequired.filter((r) => r.isRequired).map((r) => r.workTypeId);
+  return some.length === 0 ? null : ` for ${workTypeWords(ix, some)} issues`;
+}
 
 /**
  * The clause as Jira names it in its error: unquoted (single or double quotes) and unescaped (\<char>, \uXXXX), as
@@ -157,9 +170,107 @@ export function deleteJqlErrors(how: { form: DeleteJqlCase; ref: JqlFieldRef }, 
   return `${jqlErrorFor(how.ref)} and ${jqlUnknownSortError(clauseAsJiraNamesIt(sortRef.asWritten))}`;
 }
 
+/**
+ * delete x a field scheme with a live project that requires the field [E4]: the scheme kept the field's entry while it
+ * was in the trash, but whether Jira still refuses creates without it was not tested. The row names the projects using
+ * the scheme: those the app can see, and those it cannot see by the key the fieldSchemes stage's warning gives
+ * (reachKeys does the same); with neither, it speaks of the projects using the scheme. A project listed on more than one
+ * field scheme may use another one, so the row then holds there only if it uses this one (as the scheme changes say).
+ */
+function requiredSchemeRow(ix: SnapshotIndex, field: FieldRec, scheme: FieldSchemeRec, place: string, required: string): ImpactItem {
+  const listed = [...new Set(scheme.projectIds)];
+  const visible = listed.filter((p) => ix.projectsById.has(p));
+  // only the projects with a work type the scheme requires the field for (its work type restriction and per-work-type
+  // requirements met against the work types the project has; a project whose work types were not recorded keeps the
+  // ones the scheme names, so it may): a create elsewhere never needed the field
+  const seen = visible.filter((p) => ix.requirementUnder(scheme, field.id, p) !== null);
+  const without = ix.projectKeys(visible.filter((p) => !seen.includes(p)));
+  const hidden = listed.filter((p) => !ix.projectsById.has(p) && ix.unseenProjectKey(p) !== null).map((p) => ix.unseenProjectKey(p)!).sort();
+  if (seen.length === 0 && hidden.length === 0 && without.length > 0) {
+    return verdict('fieldSchemes', 'COSMETIC', 'F-10', fieldSchemeSubject(ix, scheme, field),
+      `${place}; it is required there${required}, but none of the projects using it (${keyList(without)}) has a work type it is required for, so no create there needs it`,
+      'Stays listed in the scheme while the field is in the trash');
+  }
+  const keys = [...ix.projectKeys(seen), ...hidden];
+  const unsure = seen.filter((p) => ix.unsureScheme(p));
+  const S = q(scheme.name);
+  const K = keyList(keys);
+  const where = keys.length === 0 ? 'the projects using this scheme' : K;
+  const notes = [
+    ...(without.length === 0 ? [] : [`${andKeys(without)} ${without.length === 1 ? 'has' : 'have'} no work type it is required for, so creates there do not need it`]),
+    ...(hidden.length === 0 ? [] : [`${andKeys(hidden)} ${hidden.length === 1 ? 'is a project' : 'are projects'} the app cannot see (see Not covered)`]),
+    ...(unsure.length === 0 ? [] : [`${unsureSchemeWords(ix, unsure)}, so this holds there only if ${unsure.length === 1 ? 'it uses' : 'they use'} ${S}`]),
+  ];
+  // every project the row names may use another field scheme: the summary says the row holds only if they use this one
+  const allUnsure = unsure.length > 0 && unsure.length === keys.length;
+  const UK = keyList(ix.projectKeys(unsure));
+  const summary = allUnsure
+    ? fit(...named(field.name, (f) => `If ${UK} ${unsure.length === 1 ? 'uses' : 'use'} this scheme, creates there may still require ${f} (not tested)`),
+      `If ${UK} ${unsure.length === 1 ? 'uses' : 'use'} this scheme, creates there may still require the field (not tested)`,
+      'Creates may still require the field while it is in the trash (not tested)')
+    : keys.length === 0
+      ? fit(...named(field.name, (f) => `Creates may still require ${f} while it is in the trash (not tested)`), 'Creates may still require the field while it is in the trash (not tested)')
+      : fit(...named(field.name, (f) => `Creates in ${K} may still require ${f} while it is in the trash (not tested)`),
+        'Creates may still require the field while it is in the trash (not tested)');
+  return verdict('fieldSchemes', 'MAY_CHANGE', 'F-10', fieldSchemeSubject(ix, scheme, field),
+    `${place}; it is required there${required}; whether Jira still refuses creates in ${where} without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it), and the entry cannot be made optional meanwhile${notes.map((n) => `; ${n}`).join('')}`,
+    summary);
+}
+
+/**
+ * delete x a field configuration's setting for the field (field-configuration sites). The trash test [E4] ran on a
+ * field-schemes site, where the scheme kept the field's entry (required flag included) while the field was in the trash
+ * and gave it back on restore; what a field configuration does was not tested, so no row says the setting disappears.
+ * A configuration that requires the field is MAY_CHANGE, as a field scheme that requires it is: whether Jira still
+ * refuses creates without it was not tested. It names the projects that use the configuration and have the field (its
+ * contexts reach them, or were not all read), as hide does (change-screen.ts hideItems): a configuration no project uses,
+ * or whose projects the field's contexts do not reach, requires it for no create, so NONE. A project whose field
+ * configuration scheme maps this configuration beside others uses it for some work types only, and which ones is not
+ * kept (CONFIG_WORK_TYPES_NOT_KEPT). Any other setting is COSMETIC.
+ */
+function deleteConfigItemRow(ix: SnapshotIndex, field: FieldRec, item: FieldConfigItem): ImpactItem {
+  const subject = configItemSubject(ix, item, field);
+  const back = 'restoring the field should bring the setting back (not tested)';
+  if (item.isRequired) {
+    const usedBy = ix.configProjectIds(item.configId);
+    if (usedBy.length === 0) {
+      return verdict('fieldConfigs', 'NONE', 'F-10', subject,
+        `It requires the field, but no project uses this field configuration, so no create needs it; ${back}`,
+        'Not affected: no project uses this field configuration');
+    }
+    const withField = usedBy.filter((p) => isAvailable(ix.availabilityIn(field.id, p)) !== false);
+    if (withField.length === 0) {
+      return verdict('fieldConfigs', 'NONE', 'F-10', { ...subject, projectKeys: [] },
+        `It requires the field, but no project that uses this field configuration has ${q(field.name)} (its contexts do not reach them), so no create there needs it; ${back}`,
+        'Not affected: no project using this configuration has the field');
+    }
+    const keys = ix.projectKeys(withField.filter((p) => ix.projectsById.has(p)));
+    const K = keyList(keys);
+    const where = keys.length === 0 ? 'the projects using this field configuration' : K;
+    // a project whose field configuration scheme maps this configuration beside others uses it for some work types only
+    const sharedWith = (p: string): boolean => ix.snapshot.fieldConfigSchemes.some((s) => s.projectIds.includes(p) && s.configIds.includes(item.configId) && new Set(s.configIds).size > 1);
+    const some = withField.filter(sharedWith);
+    const someKeys = ix.projectKeys(some.filter((p) => ix.projectsById.has(p)));
+    const someNote = some.length === 0 ? ''
+      : `; ${someKeys.length === 0 ? 'the field configuration scheme of a project using it' : `in ${keyList(someKeys)}, the field configuration scheme`} maps it beside other configurations, so it applies there to some work types only (${CONFIG_WORK_TYPES_NOT_KEPT})`;
+    const allSome = some.length === withField.length;
+    const lead = allSome ? 'Some creates' : 'Creates';
+    return verdict('fieldConfigs', 'MAY_CHANGE', 'F-10', withField.length < usedBy.length ? { ...subject, projectKeys: keys } : subject,
+      `It requires the field${item.isHidden ? ' and hides it' : ''}; whether Jira still refuses creates in ${where} without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it)${someNote}; ${back}`,
+      keys.length === 0
+        ? fit(...named(field.name, (f) => `${lead} may still require ${f} while it is in the trash (not tested)`), `${lead} may still require the field while it is in the trash (not tested)`)
+        : fit(...named(field.name, (f) => `${lead} in ${K} may still require ${f} while it is in the trash (not tested)`),
+          `${lead} may still require the field while it is in the trash (not tested)`));
+  }
+  const setting = item.isHidden ? 'hidden' : 'shown';
+  return verdict('fieldConfigs', 'COSMETIC', 'F-10', subject,
+    `Its setting (the field is ${setting} here) stays with the field while it is in the trash (not tested); ${back}`,
+    'Its setting stays with the field in the trash (not tested)');
+}
+
 /** What a deleted field does to a workflow rule, by rule kind (the verdict lives in verdicts.ts). */
 export function ruleConsequenceWhenGone(ix: SnapshotIndex, ref: WorkflowRuleRef, fieldName: string): string {
-  const used = `workflow ${q(ref.workflowName)} is used in ${ix.projectKeys(workflowProjectIds(ix, ref.workflowId)).join(', ') || 'no project'}`;
+  const used = `workflow ${q(ref.workflowName)} is used in ${keyList(ix.projectKeys(workflowProjectIds(ix, ref.workflowId))) || 'no project'}`;
   return DELETE_RULE_VERDICTS[ruleCaseOf(ref)].consequence(q(ref.transitionName), fieldName, used);
 }
 
@@ -184,20 +295,24 @@ export function ruleProjectsWithoutField(ix: SnapshotIndex, ref: WorkflowRuleRef
  * the trash was not tested (the 422 and the hidden transition were seen in a project whose scheme held the field [E4]),
  * so when no project of the workflow has the field, a post function or condition is MAY_CHANGE.
  */
-export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, stop: DeleteStop = null): ImpactItem {
+export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, stop: DeleteStop = null, beside: DeleteBeside = null): ImpactItem {
   const name = field.name;
   const kind = ruleCaseOf(ref);
   const open = DELETE_RULE_VERDICTS[kind];
   // a required-field validator beside a post function that makes the transition fail (or a condition that hides it)
-  // never says Jira lets the transition complete (DELETE_VALIDATOR_BESIDE_STOP)
+  // never says Jira lets the transition complete (DELETE_VALIDATOR_BESIDE_STOP); nor beside a rule whose trash behaviour
+  // was not tested (DELETE_VALIDATOR_BESIDE_UNTESTED), whose summary it then keeps
+  const besideOf = kind === 'requiredValidator' && stop === null ? beside : null;
   const ruleText = (t: string, used: string): string => (kind === 'requiredValidator' && stop !== null
-    ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop) : open.consequence(t, name, used));
-  const subject = withNote(ruleRefSubject(ix, ref, field), TRASHED_RULE_NOTE);
+    ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop)
+    : besideOf !== null ? DELETE_VALIDATOR_BESIDE_UNTESTED(t, name, used, besideOf.words) : open.consequence(t, name, used));
+  const summaryKind: RuleCase = besideOf !== null ? besideOf.kind : kind;
+  const subject = withNote(ruleRefSubject(ix, ref, field), trashedRuleNote(ref));
   const W = q(ref.workflowName);
   const t = q(ref.transitionName);
   // the workflow lists no project the app can see, but some it cannot see that may be live: said as holding if one is
   const hidden = workflowProjectIds(ix, ref.workflowId).length === 0 && !workflowUsageUnread(ix, ref.workflowId) ? workflowHiddenProjects(ix, ref.workflowId) : [];
-  if (hidden.length > 0) return hiddenRuleRow(ix, ref, field, hidden, stop);
+  if (hidden.length > 0) return hiddenRuleRow(ix, ref, field, hidden, stop, besideOf);
   // a workflow no live project uses runs in no live project: nothing changes for it, as for a field scheme no live
   // project uses, whether it lists projects known not to be live or none at all
   if (workflowInNoLiveProject(ix, ref.workflowId)) {
@@ -219,22 +334,22 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
     const text = ruleText(t, unread);
     return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
       UNTESTED_RULE_CASES.has(kind) ? text : `If a project uses workflow ${W}, ${lowerFirst(text)}`,
-      DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, why));
+      DELETE_RULE_UNREAD_SUMMARIES[summaryKind](ref.transitionName, name, why));
   }
   const without = ruleProjectsWithoutField(ix, ref, field);
   // the workflow also lists projects the app cannot see that may be live and may have the field (their field schemes
   // are not all known to lack it): a row that rests on the visible projects lacking the field holds only for those
   const unseen = without.length > 0 ? hiddenMayHaveField(ix, workflowHiddenProjects(ix, ref.workflowId), field) : [];
   if (without.length === 0) {
-    if (kind === 'requiredValidator' && stop !== null) {
-      return verdict('workflows', open.effect, open.rule, subject, ruleText(t, `workflow ${W} is used in ${ix.projectKeys(workflowProjectIds(ix, ref.workflowId)).join(', ')}`),
-        DELETE_VALIDATOR_BESIDE_STOP.summary(ref.transitionName, name, stop));
+    if (kind === 'requiredValidator' && (stop !== null || besideOf !== null)) {
+      return verdict('workflows', open.effect, open.rule, subject, ruleText(t, `workflow ${W} is used in ${keyList(ix.projectKeys(workflowProjectIds(ix, ref.workflowId)))}`),
+        stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.summary(ref.transitionName, name, stop) : DELETE_RULE_VERDICTS[summaryKind].summary(ref.transitionName, name));
     }
     return verdict('workflows', open.effect, open.rule, subject, ruleConsequenceWhenGone(ix, ref, name), ruleSummaryWhenGone(ref, name));
   }
   const all = workflowProjectIds(ix, ref.workflowId);
   const withField = all.filter((p) => !without.includes(p));
-  const outKeys = ix.projectKeys(without).join(', ');
+  const outKeys = keyList(ix.projectKeys(without));
   const where = `${outKeys}, where the field is not available`;
   if (kind === 'requiredValidator') {
     const skips = `in ${where}, the validator already lets the transition through without a value (seen when a field was outside the project's field scheme, whatever ignoreContext says)`;
@@ -244,7 +359,7 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
       const h = hiddenWords(unseen);
       return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
         `${upperFirst(skips)}, so nothing changes for this validator there; ${h.cond}, ${lowerFirst(ruleText(t, `workflow ${W} is used in ${outKeys} and also lists ${h.used}`))}`,
-        DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, 'hidden'));
+        DELETE_RULE_UNREAD_SUMMARIES[summaryKind](ref.transitionName, name, 'hidden'));
     }
     if (withField.length === 0) {
       // the validator's own verdict: a post function or condition on the same transition may still change it, and the
@@ -253,13 +368,14 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
         `Nothing changes for this validator: ${skips}, so deleting the field does not change what this validator checks; workflow ${W} is used in ${outKeys}`,
         fit(`Not affected: the validator already skips the field in ${outKeys}`, 'Not affected: the validator already skips the field there'));
     }
-    const inKeys = ix.projectKeys(withField).join(', ');
+    const inKeys = keyList(ix.projectKeys(withField));
     return verdict('workflows', open.effect, open.rule, { ...subject, projectKeys: ix.projectKeys(withField) },
       ruleText(t, `workflow ${W} is used in ${inKeys}; ${skips}`),
       stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.summary(ref.transitionName, name, stop)
+        : besideOf !== null ? DELETE_RULE_VERDICTS[besideOf.kind].summary(ref.transitionName, name)
         : fit(...named(name, (f) => `${ref.transitionName} stops requiring ${f} in ${inKeys} while the field is in the trash`), ruleSummaryWhenGone(ref, name)));
   }
-  const used = `workflow ${W} is used in ${ix.projectKeys(all).join(', ')}`;
+  const used = `workflow ${W} is used in ${keyList(ix.projectKeys(all))}`;
   if (withField.length === 0 && (kind === 'postFunction' || kind === 'condition')) {
     // no project of the workflow the app can see has the field: the row rests only on what was not tested there; a
     // project it cannot see that may have the field gets the rule's own sentence, if it is live
@@ -281,6 +397,28 @@ export function deleteRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: Fi
 
 /** What makes a transition not complete while the field is in the trash: its post function fails, or its condition hides it. */
 export type DeleteStop = 'fails' | 'hidden' | null;
+
+/**
+ * Another rule on the transition naming the field whose trash behaviour was not tested (another app's post function,
+ * condition or validator, or a built-in rule of a type the trash test did not try, such as "Copy value from other
+ * field"): its case and its words ("another app's post
+ * function"). Beside it a required-field validator never says Jira lets the transition complete.
+ */
+export type DeleteBeside = { kind: RuleCase; words: string } | null;
+
+/** The untested rule cases a required-field validator's row defers to, most telling first. */
+const BESIDE_ORDER: readonly RuleCase[] = ['appPostFunction', 'untestedPostFunction', 'appCondition', 'untestedCondition', 'appValidator', 'otherValidator'];
+
+/** DeleteBeside for one rule ref, or null when its trash behaviour was tested (or it is a required-field validator). */
+export function deleteBesideOf(ref: WorkflowRuleRef): DeleteBeside {
+  const kind = ruleCaseOf(ref);
+  if (!BESIDE_ORDER.includes(kind)) return null;
+  const label = q(ruleTypeLabel(ref.ruleType, ref.ruleSubType));
+  const words = kind === 'appPostFunction' ? "another app's post function" : kind === 'appCondition' ? "another app's condition"
+    : kind === 'appValidator' ? "another app's validator" : kind === 'untestedPostFunction' ? `its ${label} post function`
+      : kind === 'untestedCondition' ? `its ${label} condition` : `its ${label} validator`;
+  return { kind, words };
+}
 
 /**
  * Whether this rule's own delete row says its transition fails (a post function) or is no longer offered (a condition):
@@ -345,11 +483,11 @@ function hiddenLackField(ix: SnapshotIndex, hidden: readonly HiddenProject[], fi
  * live". MAY_CHANGE; a required-field validator whose hidden projects' field schemes all lack the field is NONE (it
  * already skips the field there [E2, E3]), and a post function or condition there rests on what was not tested.
  */
-function hiddenRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, hidden: readonly HiddenProject[], stop: DeleteStop): ImpactItem {
+function hiddenRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec, hidden: readonly HiddenProject[], stop: DeleteStop, beside: DeleteBeside = null): ImpactItem {
   const name = field.name;
   const kind = ruleCaseOf(ref);
   const open = DELETE_RULE_VERDICTS[kind];
-  const subject = withNote(ruleRefSubject(ix, ref, field), TRASHED_RULE_NOTE);
+  const subject = withNote(ruleRefSubject(ix, ref, field), trashedRuleNote(ref));
   const W = q(ref.workflowName);
   const t = q(ref.transitionName);
   const one = hidden.length === 1;
@@ -374,10 +512,11 @@ function hiddenRuleRow(ix: SnapshotIndex, ref: WorkflowRuleRef, field: FieldRec,
         outside.summary(ref.transitionName, name, who));
     }
   }
-  const text = kind === 'requiredValidator' && stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop) : open.consequence(t, name, used);
+  const text = kind === 'requiredValidator' && stop !== null ? DELETE_VALIDATOR_BESIDE_STOP.consequence(t, name, used, stop)
+    : kind === 'requiredValidator' && beside !== null ? DELETE_VALIDATOR_BESIDE_UNTESTED(t, name, used, beside.words) : open.consequence(t, name, used);
   return verdict('workflows', 'MAY_CHANGE', open.rule, subject,
     UNTESTED_RULE_CASES.has(kind) ? text : `${cond}, ${lowerFirst(text)}`,
-    DELETE_RULE_UNREAD_SUMMARIES[kind](ref.transitionName, name, 'hidden'));
+    DELETE_RULE_UNREAD_SUMMARIES[kind === 'requiredValidator' && stop === null && beside !== null ? beside.kind : kind](ref.transitionName, name, 'hidden'));
 }
 
 /** The summary of ruleConsequenceWhenGone. */
@@ -495,26 +634,24 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
     const key = `${ref.workflowId}/${ref.transitionId}`;
     if (stop !== null && stops.get(key) !== 'fails') stops.set(key, stop);
   }
-  // transitions in first-seen order; within one, its post functions and conditions first
+  // another rule on the same transition whose trash behaviour was not tested (another app's post function, condition or
+  // validator, or a built-in rule of a type the trash test did not try): a required-field validator's row then says whether the
+  // transition completes depends on it (DELETE_VALIDATOR_BESIDE_UNTESTED), never that Jira lets it complete
+  const besides = new Map<string, NonNullable<DeleteBeside>>();
+  for (const ref of refs) {
+    const beside = deleteBesideOf(ref);
+    const key = `${ref.workflowId}/${ref.transitionId}`;
+    const had = besides.get(key);
+    if (beside !== null && (had === undefined || BESIDE_ORDER.indexOf(beside.kind) < BESIDE_ORDER.indexOf(had.kind))) besides.set(key, beside);
+  }
+  // transitions in first-seen order; within one, every rule but its required-field validators first, so the
+  // transition's one item opens on what may stop it
   const transitionOrder = [...new Set(refs.map((r) => `${r.workflowId}/${r.transitionId}`))];
   const rank = (ref: WorkflowRuleRef): number => transitionOrder.indexOf(`${ref.workflowId}/${ref.transitionId}`) * 2
-    + (ruleCaseOf(ref) === 'postFunction' || ruleCaseOf(ref) === 'condition' ? 0 : 1);
-  // another app's post function or condition on the same transition: what it does was not tested, so a required-field
-  // validator's row that says Jira lets the transition complete says that rule may still stop it
-  const appBeside = new Map<string, 'post function' | 'condition'>();
-  for (const ref of refs) {
-    const kind = ruleCaseOf(ref);
-    const key = `${ref.workflowId}/${ref.transitionId}`;
-    if (kind === 'appPostFunction') appBeside.set(key, 'post function');
-    else if (kind === 'appCondition' && !appBeside.has(key)) appBeside.set(key, 'condition');
-  }
+    + (ruleCaseOf(ref) === 'requiredValidator' ? 1 : 0);
   for (const ref of [...refs].sort((a, b) => rank(a) - rank(b))) {
     const key = `${ref.workflowId}/${ref.transitionId}`;
-    const row = deleteRuleRow(ix, ref, field, stops.get(key) ?? null);
-    const app = appBeside.get(key);
-    items.push(app !== undefined && ruleCaseOf(ref) === 'requiredValidator' && stops.get(key) === undefined
-      ? { ...row, consequence: `${row.consequence}; another app's ${app} on the transition also names the field, and whether it stops the transition was not tested` }
-      : row);
+    items.push(deleteRuleRow(ix, ref, field, stops.get(key) ?? null, besides.get(key) ?? null));
   }
 
   for (const rt of ix.requestTypesOf(field.id)) {
@@ -561,15 +698,20 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
     // [E4] the scheme kept the field's row, without allowedOperations, while the field was in the trash; restore gave it back
     const place = `${q(scheme.name)} keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was`;
     // a scheme no live project uses is listed but not counted (the Fields page counts only schemes with a live project)
+    const required = requiredInScheme(ix, scheme.id, field.id);
+    if (required !== null && hasLiveProject(ix, scheme)) {
+      // the scheme requires the field (or requires it on some work types): a required-field validator on a field in the
+      // trash stopped checking it [E4], but whether the scheme's own requirement still refuses creates was not tested,
+      // and the entry lists no allowed operations meanwhile, so it cannot be made optional
+      items.push(requiredSchemeRow(ix, field, scheme, place, required));
+      continue;
+    }
     items.push(hasLiveProject(ix, scheme)
       ? verdict('fieldSchemes', 'COSMETIC', 'F-10', fieldSchemeSubject(ix, scheme, field), place, 'Stays listed in the scheme while the field is in the trash')
       : verdict('fieldSchemes', 'NONE', 'F-10', fieldSchemeSubject(ix, scheme, field), `${place}; no live project uses this scheme, so nobody sees a change there`,
         'Not affected: no live project uses this scheme'));
   }
-  for (const item of ix.configItemsOf(field.id)) {
-    items.push(verdict('fieldConfigs', 'COSMETIC', 'F-10', configItemSubject(ix, item, field), 'Its required/hidden setting disappears with the field',
-      'Its required or hidden setting goes with the field'));
-  }
+  for (const item of ix.configItemsOf(field.id)) items.push(deleteConfigItemRow(ix, field, item));
   for (const ctx of ix.contextsOf(field.id)) {
     items.push(verdict('contexts', 'COSMETIC', 'F-10', contextSubject(ix, ctx, field),
       'The context goes to the trash with the field and is deleted for good after 60 days; restoring the field within that time should bring it back (not tested)',

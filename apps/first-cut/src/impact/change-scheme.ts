@@ -7,15 +7,15 @@ import { numericFieldId, type AutomationRef, type FieldRec, type FieldSchemeItem
 import { linkFor } from './links';
 import { defaultSchemeItem, intersectWorkTypes, isAvailable, requiredForWorkType, schemeLiveness, type SnapshotIndex } from './index';
 import {
-  andList, automationRuleSubject, automationRules, boardProjectIds, boardSubject, chainText, combineParts, componentWords, fieldSchemeSubject,
+  andList, automationRuleSubject, automationRules, boardProjectIds, boardRowSubject, boardSubject, chainText, combineParts, componentWords, fieldSchemeSubject,
   isEditOrCreateAction, isJqlComponent, issuesSubject, jqlSources, jqlSourceSubject, listKeys, lowerFirst, onPortal, projectSubject, q, requestTypeSubject, ruleRefSubject,
   ifWorkflowUsed, ruleHitOf, unsureSchemeWords, verdict, workTypeWords, automationScopeNotLive, automationScopeUnseen, ifScopeLive, hiddenLabels, ifHiddenLive, workflowHiddenOnScheme,
-  boardReachIds, transitionObjectName, transitionScreenEvidence, transitionTail, workflowProjectIds, usageUnreadWords, workflowUsageUnreadWhy,
+  boardLocationOut, boardShownIds, transitionObjectName, transitionScreenEvidence, transitionTail, workflowProjectIds, usageUnreadWords, workflowUsageUnreadWhy,
 } from './dependents';
 import type { HiddenProject, PartVerdict, Subject, UsageUnknown } from './dependents';
 import { editScreensHolding, issuesOfTypes, jqlFieldUse, unknownWhy, type JqlFieldUse } from './change-screen';
 import { intersectCovers, jqlCoverIds, orderByNamesField } from './jql-scope';
-import { isBuiltInRule, requiresField } from './rule-words';
+import { copiesInto, isBuiltInRule, isCopyValueRule, isUpdateFieldRule, requiresField, ruleTypeLabel, trashTestedRule } from './rule-words';
 import { clearsItsField } from '../crawl/rule-scan';
 import { unseenProjectsByScheme } from '../crawl/field-schemes';
 import { transitionsOnScreens, workflowProjectsRead } from '../crawl/transition-screens';
@@ -32,6 +32,7 @@ import {
   SET_REQUIRED_CREATE_SCREENS_UNKNOWN, SET_REQUIRED_DATA_SCREENS_UNKNOWN, SET_OPTIONAL_CREATE_SCREENS_UNKNOWN, SET_OPTIONAL_REQUIRED_ON_FORM_VERDICT,
   SET_REQUIRED_OPTIONAL_ON_FORM_VERDICT, SET_REQUIRED_TRANSITION_SCREEN_UNKNOWN_VERDICT, transitionScreenUnknownTail,
   SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT, REMOVE_FS_VALIDATOR_BESIDE_RULE, FORM_LOSES_FIELD_VERDICT, formHoldOf,
+  SET_REQUIRED_RULE_UNCHANGED_VERDICT, SET_REQUIRED_WRITING_POST_FUNCTION_VERDICT,
 } from './verdicts';
 import { fit, keyList, lowerLead, named } from './summary';
 import { onDeadProjects } from './dead-projects';
@@ -140,7 +141,17 @@ function scopeOf(ix: SnapshotIndex, field: FieldRec, scheme: FieldSchemeRec, wor
   return { scheme, item, holds, asked, affected, reach, forTypes };
 }
 
+/**
+ * The keys of these projects for a sentence or "what": at most SENTENCE_KEY_MAX, then "and N more projects" (keyList),
+ * so a default field scheme with hundreds of projects does not make every row a wall of keys. A row's projectKeys, its
+ * link and its JQL keep every key (jqlKeysOf).
+ */
 function keysOf(reach: readonly Reach[]): string {
+  return keyList(reach.map((r) => r.key));
+}
+
+/** Every key of these projects, for a JQL text (a link, the live count): never shortened. */
+function jqlKeysOf(reach: readonly Reach[]): string {
   return reach.map((r) => r.key).join(', ');
 }
 
@@ -164,7 +175,7 @@ function nobodyWords(ix: SnapshotIndex, scheme: FieldSchemeRec): string {
   const live = [...new Set(scheme.projectIds)].filter((p) => ix.projectsById.has(p));
   return live.length === 0
     ? (unseenWords(ix, scheme) === null ? 'no live project uses the scheme' : 'no project the app can see uses the scheme')
-    : `none of the projects using ${q(scheme.name)} (${ix.projectKeys(live).join(', ')}) has the affected work types`;
+    : `none of the projects using ${q(scheme.name)} (${keyList(ix.projectKeys(live))}) has the affected work types`;
 }
 
 /**
@@ -262,20 +273,53 @@ function withUnsureNote(ix: SnapshotIndex, items: readonly ImpactItem[], reach: 
     const doubtful = hit.filter((k) => unsure.has(k));
     if (doubtful.length === 0) return item;
     const only = doubtful.length === hit.length;
+    // the summary forms match the row's own words (fit drops any that run long); the consequence names at most
+    // SENTENCE_KEY_MAX keys
     const keys = doubtful.join(', ');
+    const shortKeys = keyList(doubtful);
     const uses = doubtful.length === 1 ? 'uses' : 'use';
     const why = unsureSchemeWords(ix, doubtful.map((k) => unsure.get(k)!));
     // the setRequiredInFieldScheme scheme row says what happens to the scheme itself, which holds whichever scheme the
     // projects use: only what it means for them is conditional, and its summary stays as it is
     if (isSchemeSettingRow(item)) {
-      return { ...item, consequence: `${item.consequence}; ${why}, so what this means for ${keys} holds only if ${doubtful.length === 1 ? 'it uses' : 'they use'} ${schemeName}` };
+      return { ...item, consequence: `${item.consequence}; ${why}, so what this means for ${shortKeys} holds only if ${doubtful.length === 1 ? 'it uses' : 'they use'} ${schemeName}` };
     }
     const note = `${why}, so this holds there only if ${doubtful.length === 1 ? 'it uses' : 'they use'} ${schemeName}`;
     // when it rests only on such projects, the summary is said as holding only if they use this scheme
     const effect = only && item.effect === 'BREAKS' ? 'MAY_CHANGE' : item.effect;
-    const summary = only ? unsureSummary(item.summary, item.effect, effect, keys, uses, fieldName, workTypeNames, keptNames(ix, item)) : item.summary;
+    const summary = only ? unsureSummary(item.summary, item.effect, effect, keys, uses, fieldName, workTypeNames, keptNames(ix, item))
+      : mixedUnsureSummary(item.summary, [item.projectKeys, hit], doubtful);
     return { ...item, effect, consequence: `${item.consequence}; ${note}`, summary };
   });
+}
+
+/**
+ * The summary of a row that names projects known to use the scheme and projects listed on more than one field scheme
+ * (doubtful), whose consequence says it holds for the doubtful ones only if they use this scheme: the summary never
+ * states the outcome for them without that condition. Its list of projects (any of `lists`, as written or as keyList
+ * shortens it) keeps the others and says the doubtful ones with the condition ('Start work stops requiring Severity in
+ * APPS (ITS: if it uses this scheme)'), or 'and maybe ITS', or leaves them out; a summary that names no doubtful project
+ * stays as it is.
+ */
+export function mixedUnsureSummary(summary: string, lists: readonly (readonly string[])[], doubtful: readonly string[]): string {
+  const doubt = new Set(doubtful);
+  const names = (s: string): boolean => doubtful.some((k) => new RegExp(`(^|[^A-Z0-9_])${escapeRe(k)}($|[^A-Z0-9_])`).test(s));
+  if (!names(summary)) return summary;
+  const d = keyList(doubtful);
+  const cond = `if ${doubtful.length === 1 ? 'it uses' : 'they use'} this scheme`;
+  const forms: string[] = [];
+  for (const list of lists) {
+    const sure = list.filter((k) => !doubt.has(k));
+    if (sure.length === 0 || sure.length === list.length) continue;
+    for (const written of new Set([list.join(', '), keyList(list)])) {
+      if (!summary.includes(` in ${written}`)) continue;
+      const kept = keyList(sure);
+      forms.push(summary.replace(` in ${written}`, ` in ${kept} (${d}: ${cond})`), summary.replace(` in ${written}`, ` in ${kept} and maybe ${d}`),
+        summary.replace(` in ${written}`, ` in ${kept}`));
+    }
+  }
+  return fit(...forms.filter((f) => !names(f.replace(` (${d}: ${cond})`, '').replace(` and maybe ${d}`, ''))),
+    `${summary} (${d}: ${cond})`, 'Holds in the projects known to use this scheme, not certain in the others');
 }
 
 /** The names a row's summary may name besides the field: the transition's (a workflow row), and the object's own. */
@@ -380,6 +424,27 @@ export function removesFromWholeScheme(ix: SnapshotIndex, fieldId: string, schem
     const before = ix.fieldWorkTypesUnder(scheme, fieldId, p);
     const list = before === 'all' ? ix.projectWorkTypes(p) : before;
     return list !== null && list.every((w) => workTypeIds.includes(w));
+  });
+}
+
+/**
+ * Whether the change reaches some live project of S on only some of the work types that project offers: the change
+ * names work types the project has others besides, or the scheme gives the field only some work types (its
+ * restrictedToWorkTypes), so the change reaches only the workflows of those work types, which the crawl cannot tell
+ * apart (text.ts WORKFLOW_WORK_TYPES_LINE). A project whose work types are not known counts when the change or the
+ * scheme names work types. True also for a removal that leaves the field on no work type of S, when the scheme gave it
+ * only some.
+ */
+export function reachesSomeWorkTypes(ix: SnapshotIndex, fieldId: string, schemeId: string, workTypeIds?: readonly string[]): boolean {
+  const scheme = ix.fieldSchemesById.get(schemeId);
+  if (!scheme || !scheme.fieldIds.includes(fieldId)) return false;
+  const asked = workTypeIds === undefined || workTypeIds.length === 0 ? null : new Set(workTypeIds);
+  return [...new Set(scheme.projectIds)].filter((p) => ix.projectsById.has(p)).some((p) => {
+    const held = ix.fieldWorkTypesUnder(scheme, fieldId, p);
+    const offered = ix.projectWorkTypes(p);
+    if (offered === null) return asked !== null || held !== 'all';
+    const reached = offered.filter((w) => (held === 'all' || held.includes(w)) && (asked === null || asked.has(w)));
+    return reached.length > 0 && reached.length < offered.length;
   });
 }
 
@@ -499,7 +564,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
   const onFor = (projectIds: readonly string[]): string => onWords(projectIds).on;
   /** 'Bug issues in APPS' / 'Bug issues in APPS and Ask a question issues in ITS', or the keys when none keeps the field */
   const leaves = (projectIds: readonly string[]): string => {
-    if (onFor(projectIds) === '') return ix.projectKeys(projectIds).join(', ');
+    if (onFor(projectIds) === '') return keyList(ix.projectKeys(projectIds));
     return typedIn(reach.filter((r) => projectIds.includes(r.projectId)), '');
   };
 
@@ -520,7 +585,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const n = numericFieldId(field.id);
     const scopeOfGroup = (g: readonly Reach[]): string => {
       const types = g[0]!.workTypeIds;
-      return `project in (${keysOf(g)})${types === 'all' ? '' : ` AND issuetype in (${[...types].join(', ')})`}`;
+      return `project in (${jqlKeysOf(g)})${types === 'all' ? '' : ` AND issuetype in (${[...types].join(', ')})`}`;
     };
     const held = n === null ? null
       : groups.length === 1 ? `${scopeOfGroup(groups[0]!)} AND cf[${n}] is not EMPTY`
@@ -604,9 +669,9 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       return { text: open.consequence(keys, w.on, w.located, use, sorts, `as far as its project clause covers ${reach.length === 1 ? 'it' : 'them'}`), summary: open.summary(use, null, sorts), hit: [] };
     }
     const hit = reach.map((r) => r.projectId).filter((p) => cover.includes(p));
-    if (hit.length === 0) return { text: REMOVE_FS_JQL_OUTSIDE(board, cover.length === 0 ? '' : listKeys(ix.projectKeys(cover)), keys), summary: REMOVE_FS_JQL_OUTSIDE_SUMMARY(board), hit };
+    if (hit.length === 0) return { text: REMOVE_FS_JQL_OUTSIDE(board, cover.length === 0 ? '' : keyList(ix.projectKeys(cover)), keys), summary: REMOVE_FS_JQL_OUTSIDE_SUMMARY(board), hit };
     const w = onWords(hit);
-    const hitKeys = ix.projectKeys(hit).join(', ');
+    const hitKeys = keyList(ix.projectKeys(hit));
     return { text: open.consequence(hitKeys, w.on, w.located, use, sorts), summary: open.summary(use, hitKeys, sorts), hit };
   };
   const sortsBy = (texts: readonly (string | null | undefined)[]): boolean =>
@@ -663,18 +728,23 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
   // a board estimates (or ranks) in its location project: it breaks when the field leaves every work type there; where
   // the location keeps the field, only the issues it shows from projects of R lose their estimates (which those are
   // was not read); a board with no location project follows the projects it shows. The projects it shows are its
-  // location and Jira's board list less any its filter or sub-filter rules out (boardReachIds: `project != PAPI`), so
-  // a row never says it estimates issues from a project it cannot show
+  // location and Jira's board list less any its filter or sub-filter rules out (`project != PAPI`), and less its
+  // location when they name other projects only (boardShownIds), so a row never says it estimates issues from a
+  // project it cannot show
   for (const board of ix.snapshot.boards) {
     if (board.estimationFieldId !== field.id && board.rankFieldId !== field.id) continue;
-    const shownIds = boardReachIds(ix, board);
+    // the projects it shows issues from: without its location when its filter or sub-filter rules it out or does not
+    // name it (boardShownIds); each row names only the projects it is about (boardRowSubject)
+    const shownIds = boardShownIds(ix, board);
     const hit = shownIds.filter((p) => inR.has(p));
     const location = board.projectId;
     const locationInR = location !== null && inR.has(location);
+    const locationOut = boardLocationOut(ix, board);
     if (hit.length === 0) {
-      // its JQL rules out its own location, a project of R: it shows no issue from there, but the location loses the
-      // field (unless it keeps it on other work types), and what Jira does with such a board was not tested
-      if (location === null || !locationInR || shownIds.includes(location) || keeping.has(location)) continue;
+      // its filter or sub-filter rules out or does not name its own location, a project of R: it shows no issue from
+      // there, but the location loses the field (unless it keeps it on other work types), and what Jira does with such
+      // a board was not tested
+      if (location === null || !locationInR || shownIds.includes(location) || keeping.has(location) || locationOut === null) continue;
       const loc = ix.projectKey(location);
       // what the projects it shows (none in R) have: only those where the field is available keep it; the others never
       // had it (or, when S is the last scheme holding it, none has it), so the sentence names who keeps it
@@ -695,19 +765,19 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       for (const [use, id] of [['estimates with', board.estimationFieldId], ['ranks issues with', board.rankFieldId]] as const) {
         if (id !== field.id) continue;
         const what = use === 'estimates with' ? 'estimates' : 'ranking';
-        const subject = { ...boardSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)} and is located in ${loc}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`), projectKeys: [loc] };
+        const subject = boardRowSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)} and is located in ${loc}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`, [location]);
         items.push(verdict('boards', 'MAY_CHANGE', 'F-13', subject,
-          `${q(field.name)} leaves ${leaves([location])}, where the board is located; its JQL rules out ${loc}, so it shows no issue from there, ${shownHas}; what Jira does with a board whose location lacks the field it ${use === 'estimates with' ? 'estimates with' : 'ranks with'} was not tested`,
+          `${q(field.name)} leaves ${leaves([location])}, where the board is located; ${locationOut}, so it shows no issue from there, ${shownHas}; what Jira does with a board whose location lacks the field it ${use === 'estimates with' ? 'estimates with' : 'ranks with'} was not tested`,
           fit(`The board's location ${loc} loses the field, its effect on ${what} was not tested`, `The board's location loses the field, its effect on ${what} was not tested`)));
       }
       continue;
     }
-    const where = ix.projectKeys(hit).join(', ');
+    const where = keyList(ix.projectKeys(hit));
     // the board breaks only where the field leaves every work type; where it stays on others, only some issues lose it
-    const partly = location !== null && locationInR ? keeping.has(location) : onFor(hit) !== '';
+    const partly = location !== null && locationInR && shownIds.includes(location) ? keeping.has(location) : onFor(hit) !== '';
     for (const [use, id] of [['estimates with', board.estimationFieldId], ['ranks issues with', board.rankFieldId]] as const) {
       if (id !== field.id) continue;
-      const subject = { ...boardSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`), projectKeys: ix.projectKeys(hit) };
+      const subject = boardRowSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`, hit);
       const what = use === 'estimates with' ? 'estimates' : 'ranking';
       if (location !== null && !locationInR) {
         const loc = ix.projectKey(location);
@@ -746,7 +816,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
             ? `; the board is located in ${locKey}; if ${locKey} uses ${S}, the location lacks the field, and what Jira does with a board whose location lacks the field was not tested`
             : keptSure.includes(location) || keptUnknown.includes(location) ? ''
               : `; the board is located in ${locKey}, and what Jira does with a board whose location lacks the field was not tested`;
-        const keys = (ids: readonly string[]): string => ix.projectKeys(ids).join(', ');
+        const keys = (ids: readonly string[]): string => keyList(ix.projectKeys(ids));
         const why = [
           ...(keptSure.length > 0 ? [`the field stays in ${keys(keptSure)}, whose issues the board can also show`] : []),
           ...(keptUnknown.length > 0 ? [`whether the field is available in ${keys(keptUnknown)}, whose issues the board can also show, is unknown (${unknownWhy(ix, keptUnknown)})`] : []),
@@ -775,15 +845,22 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
   // built-in required-field validators [E2, E3] (rule-words.ts isBuiltInRule)
   const builtInRequired = (ref: WorkflowRuleRef): boolean => requiresField(ref) && isBuiltInRule(ref);
   const ruleRefs = ix.ruleRefsOf(field.id);
-  const besides = new Map<string, 'postFunction' | 'condition'>();
+  // any other rule on the transition counts: a post function or condition, built-in or another app's, and a validator
+  // that is not a built-in required-field one (another app's validator may refuse an issue with no value); the most
+  // telling one is kept: a post function, then a condition, then a validator, another app's before a built-in one
+  const besideRank = (b: { kind: WorkflowRuleRef['ruleKind']; app: boolean }): number =>
+    (b.kind === 'postFunction' ? 0 : b.kind === 'condition' ? 2 : 4) + (b.app ? 0 : 1);
+  const besides = new Map<string, { kind: WorkflowRuleRef['ruleKind']; app: boolean }>();
   for (const ref of ruleRefs) {
-    if (builtInRequired(ref) || (ref.ruleKind !== 'postFunction' && ref.ruleKind !== 'condition')) continue;
+    if (builtInRequired(ref)) continue;
     const key = `${ref.workflowId}/${ref.transitionId}`;
-    if (besides.get(key) !== 'postFunction') besides.set(key, ref.ruleKind);
+    const next = { kind: ref.ruleKind, app: !isBuiltInRule(ref) };
+    const had = besides.get(key);
+    if (had === undefined || besideRank(next) < besideRank(had)) besides.set(key, next);
   }
   const transitionOrder = [...new Set(ruleRefs.map((r) => `${r.workflowId}/${r.transitionId}`))];
   const rank = (ref: WorkflowRuleRef): number => transitionOrder.indexOf(`${ref.workflowId}/${ref.transitionId}`) * 2
-    + (!builtInRequired(ref) && (ref.ruleKind === 'postFunction' || ref.ruleKind === 'condition') ? 0 : 1);
+    + (builtInRequired(ref) ? 1 : 0);
   // the work types a project of S the app cannot see loses, in words: its work types are not known, so the change's own
   // (none for a change that takes the field out of S)
   const hiddenOn = whole ? '' : ` on ${workTypeWords(ix, scope.affected === 'all' ? asked : scope.affected)} issues`;
@@ -794,7 +871,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     // live. With no project of R the app can see, the scheme row says what changes for such a project is not known
     const hidden = reach.length > 0 ? hiddenOnS(ix, ref.workflowId, scheme.id, hit, unread) : [];
     if (hit.length === 0 && hidden.length === 0) continue;
-    const hitKeys = hidden.length > 0 ? hiddenLabels(hidden) : ix.projectKeys(hit).join(', ');
+    const hitKeys = hidden.length > 0 ? hiddenLabels(hidden) : keyList(ix.projectKeys(hit));
     const subject = { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) };
     const t = q(ref.transitionName);
     const { on, located } = hidden.length > 0 ? { on: hiddenOn, located: false } : onWords(hit);
@@ -803,17 +880,18 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const beside = open === null ? besides.get(`${ref.workflowId}/${ref.transitionId}`) ?? null : null;
     const row = open === null
       ? beside !== null
-        ? verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_BESIDE_RULE(hitKeys, t, q(field.name), beside, on, located),
-          REMOVE_FS_OTHER_RULE_VERDICTS[beside].summary(ref.transitionName, hitKeys, on, located))
+        ? verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_BESIDE_RULE(hitKeys, t, q(field.name), beside.kind, on, located, beside.app),
+          (beside.app ? REMOVE_FS_APP_RULE_VERDICTS : REMOVE_FS_OTHER_RULE_VERDICTS)[beside.kind].summary(ref.transitionName, hitKeys, on, located))
         : verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_VERDICT.consequence(hitKeys, t, q(field.name), on, located),
           REMOVE_FS_VALIDATOR_VERDICT.summary(hitKeys, ref.transitionName, field.name, on, located))
-      : verdict('workflows', open.effect, open.rule, subject, open.consequence(hitKeys, t, on, located), open.summary(ref.transitionName, hitKeys, on, located));
+      : verdict('workflows', open.effect, open.rule, subject, open.consequence(hitKeys, t, on, located, trashTestedRule(ref) !== null), open.summary(ref.transitionName, hitKeys, on, located));
     // short forms of the row's outcome, for when its summary does not fit with the condition
     const some = on === '' ? '' : ' on some work types';
-    const kind = open === null ? beside : ref.ruleKind;
+    const kind = open === null ? beside?.kind ?? null : ref.ruleKind;
+    const appOutcome = open === null ? beside?.app === true : app;
     const outcomes = open === null && beside === null
       ? [...named(field.name, (f) => `${ref.transitionName} ${on === '' ? 'stops' : 'may stop'} requiring ${f}${some}`), `The transition ${on === '' ? 'stops' : 'may stop'} requiring the field${some}`]
-      : kind === 'validator' ? (app ? [`the validator on ${ref.transitionName} may stop checking the field or refuse issues${some}`, `the validator may stop checking the field or refuse issues${some}`]
+      : kind === 'validator' ? (appOutcome ? [`the validator on ${ref.transitionName} may stop checking the field or refuse issues${some}`, `the validator may stop checking the field or refuse issues${some}`]
         : [`the validator on ${ref.transitionName} may stop checking the field${some}`, `the validator may stop checking the field${some}`])
         : kind === 'postFunction' ? [`${ref.transitionName} may fail${some} once the field leaves`, `the transition may fail${some} once the field leaves`]
           : [`${ref.transitionName} may stop being offered${some}`, `the transition may stop being offered${some}`];
@@ -842,7 +920,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const F = q(field.name);
     const screenName = q(ix.screensById.get(screenId)?.name ?? screenId);
     const to = transitionTail(ix, tr.workflowId, tr.transitionId, T, tr.toStatusName);
-    const keysText = hidden.length > 0 ? hiddenLabels(hidden) : ix.projectKeys(hit).join(', ');
+    const keysText = hidden.length > 0 ? hiddenLabels(hidden) : keyList(ix.projectKeys(hit));
     const { on, located } = hidden.length > 0 || notAsked ? { on: hiddenOn, located: false } : onWords(hit);
     const place = located ? on.trim() : `${on.trim() === '' ? '' : `${on.trim()} `}in ${keysText}`;
     const some = on === '' ? '' : ' on some work types';
@@ -911,7 +989,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       const scopeIds = [...new Set(rule.projectIds)];
       const hiddenOnS = scopeIds.filter((p) => !ix.projectsById.has(p) && warnedOnS.has(p));
       const outside = scopeIds.filter((p) => !hiddenOnS.includes(p) && (ix.projectsById.has(p) || ix.unseenProjectKey(p) !== null));
-      const hiddenKeys = ix.projectKeys(hiddenOnS).join(', ');
+      const hiddenKeys = keyList(ix.projectKeys(hiddenOnS));
       // scoped only to ids the app cannot see that may be live (nothing tells them from deleted projects): whether JQL
       // validates does not depend on the project, so the rule's JQL row holds if one of them is live
       const unseen = global ? null : automationScopeUnseen(ix, rule.projectIds);
@@ -924,12 +1002,12 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       const where = global ? 'The rule is global'
         : hiddenOnS.length === 0 ? `The rule is scoped to ${listKeys(ix.projectKeys(outside))}, outside the projects that lose the field`
           : outside.length === 0 ? `The rule is scoped to ${hiddenKeys}, which the app cannot see (see Not covered), so what else changes for it there is not known`
-            : `The rule is scoped to ${ix.projectKeys(outside).join(', ')}, outside the projects that lose the field, and to ${hiddenKeys}, which the app cannot see (see Not covered), so what else changes for it in ${hiddenKeys} is not known`;
+            : `The rule is scoped to ${keyList(ix.projectKeys(outside))}, outside the projects that lose the field, and to ${hiddenKeys}, which the app cannot see (see Not covered), so what else changes for it in ${hiddenKeys} is not known`;
       items.push(verdict('automation', 'MAY_CHANGE', 'F-29', subject, `${where}, but ${jqlLastPart(jqlRefs)} ${RULE_NOT_RUN}`,
         lastUnsure ? 'Its JQL may name a field JQL no longer knows (not settled)' : REMOVE_FS_JQL_CONDITION.lastSummary));
       continue;
     }
-    const hitKeys = ix.projectKeys(hit).join(', ');
+    const hitKeys = keyList(ix.projectKeys(hit));
     const { on, located } = onWords(hit);
     const inHit = located ? on : `${on} in ${hitKeys}`;
     const subject: Subject = { ...automationRuleSubject(ix, rule, field), projectKeys: ix.projectKeys(hit) };
@@ -980,12 +1058,6 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     items[0] = { ...head, consequence: `${head.consequence}; whether ${S} is then the last field scheme with a live project that holds the field is not known either, and the filter and board rows say what follows if it is` };
   }
   return withUnsureNote(ix, items, reach, S, field.name);
-}
-
-/** An Update field post function (system:update-field, or the legacy update-field functions). */
-function isUpdateFieldRule(ref: WorkflowRuleRef): boolean {
-  const t = ref.ruleType.toLowerCase();
-  return t === 'system:update-field' || t.includes('updateissuefield') || t.includes('updateissuecustomfield');
 }
 
 /**
@@ -1181,7 +1253,7 @@ export function setRequiredInFieldSchemeItems(ix: SnapshotIndex, field: FieldRec
   const unseen = changed.length === 0 ? unseenWords(ix, scheme) : null;
   // "already <word> on every work type they have" only when the change reaches every work type of the scheme's
   // projects; otherwise none of the scheme's live projects has a work type that changes
-  const liveKeys = ix.projectKeys([...new Set(scheme.projectIds)].filter((p) => ix.projectsById.has(p))).join(', ');
+  const liveKeys = keyList(ix.projectKeys([...new Set(scheme.projectIds)].filter((p) => ix.projectsById.has(p))));
   const nobodyWhy = scope.reach.length === 0 ? nobodyWords(ix, scheme)
     : scope.affected === 'all' ? `in the projects using ${S} (${keysOf(scope.reach)}) it is already ${word} on every work type they have`
       : `none of the projects using ${S} (${liveKeys}) has those work types`;
@@ -1199,6 +1271,32 @@ export function setRequiredInFieldSchemeItems(ix: SnapshotIndex, field: FieldRec
       ...(unseen === null ? [] : [`The field becomes ${word} in this scheme, unknown effect on projects the app cannot see`])))];
   if (changed.length === 0) return items;
   return withUnsureNote(ix, setRequiredRows(ix, field, scope, required, items), scope.reach, S, field.name);
+}
+
+/**
+ * setRequiredInFieldScheme x a workflow rule on the field that the change leaves as it is (SET_REQUIRED_RULE_UNCHANGED_
+ * VERDICT): listed for the projects of `pool` whose workflow it is, said as holding where the workflow's projects are not
+ * known or not visible, as the other rule rows. Null when no project of the pool uses the workflow.
+ */
+function ruleUnchangedRow(ix: SnapshotIndex, field: FieldRec, ref: WorkflowRuleRef, pool: readonly string[], required: boolean,
+  hiddenFor: (workflowId: string, hit: readonly string[], unread: unknown) => HiddenProject[], S: string): ImpactItem | null {
+  const { hit, unread } = ruleHitOf(ix, ref.workflowId, pool);
+  const hidden = hiddenFor(ref.workflowId, hit, unread);
+  if (hit.length === 0 && hidden.length === 0) return null;
+  const keys = ix.projectKeys(hit);
+  const app = !isBuiltInRule(ref);
+  const kind = ref.ruleKind === 'postFunction' ? 'post function' : ref.ruleKind;
+  const words = app ? `another app's ${kind}` : `its ${q(ruleTypeLabel(ref.ruleType, ref.ruleSubType))} ${kind}`;
+  // what the rule does with the field, as far as its type tells: another app's rule only names it
+  const does = app ? 'names'
+    : ref.ruleKind !== 'postFunction' ? 'checks'
+      : isCopyValueRule(ref) ? (copiesInto(ref) ? 'copies a value into' : 'copies a value from')
+        : isUpdateFieldRule(ref) || clearsItsField(ref) ? 'sets' : 'names';
+  const open = SET_REQUIRED_RULE_UNCHANGED_VERDICT;
+  const row = verdict('workflows', open.effect, required ? 'FS-01' : 'FS-02', { ...ruleRefSubject(ix, ref, field), projectKeys: keys },
+    open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keyList(keys), q(field.name), words, required ? 'required' : 'optional', does),
+    open.summary(ref.transitionName, app ? `app's ${kind}` : kind));
+  return unread ? ifWorkflowUsed(row, ref, keys, field.name, unread) : hidden.length > 0 ? ifHiddenLive(row, ref, hidden, field.name, [], S) : row;
 }
 
 /** The rows of setRequiredInFieldSchemeItems after the scheme row, for a scheme with projects in R. */
@@ -1287,7 +1385,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
         : screenCase === 'marks'
           ? `its screen ${q(ix.screensById.get(screenId!)?.name ?? screenId!)} stops marking the field required${onTypes} ${seen}`
           : 'making it optional in the scheme does not remove the validator';
-      const hitKeys = hidden.length > 0 ? hiddenLabels(hidden) : ix.projectKeys(hit).join(', ');
+      const hitKeys = hidden.length > 0 ? hiddenLabels(hidden) : keyList(ix.projectKeys(hit));
       const row = verdict('workflows', 'NONE', 'FS-02', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) },
         `Transition ${q(ref.transitionName)} in ${hitKeys} still requires ${q(field.name)} through its validator; ${tail}`,
         validatorRowSummary(ref.transitionName, field.name, false, screenCase, onTypes !== ''));
@@ -1322,7 +1420,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       const keys = ix.projectKeys(hit);
       const open = SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT;
       const row = verdict('workflows', open.effect, open.rule, { ...ruleRefSubject(ix, ref, field), projectKeys: keys },
-        open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keys.join(', '), q(field.name), onTypes, still ? issuesOfTypes(ix, stopTypes) : undefined),
+        open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keyList(keys), q(field.name), onTypes, still ? issuesOfTypes(ix, stopTypes) : undefined),
         open.summary(ref.transitionName, field.name, still));
       const outcomes = still
         ? [`${ref.transitionName} still clears the field, which some work types no longer require`, `${ref.transitionName} clears the field, now optional on some work types`,
@@ -1331,6 +1429,13 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
           'the transition still clears the field the scheme stops requiring'];
       items.push(unread ? ifWorkflowUsed(row, ref, keys, field.name, unread, outcomes)
         : hidden.length > 0 ? ifHiddenLive(row, ref, hidden, field.name, outcomes, S) : row);
+    }
+    // any other rule on the field (a condition, a validator that is not a required-field one, a post function the crawl
+    // did not record as clearing it) works as before: listed, as every other change kind lists it
+    for (const ref of ix.ruleRefsOf(field.id)) {
+      if (requiresField(ref) || (ref.ruleKind === 'postFunction' && clearsItsField(ref))) continue;
+      const row = ruleUnchangedRow(ix, field, ref, [...inR], false, hiddenFor, S);
+      if (row !== null) items.push(row);
     }
     // a request type whose form shows the field as required, its work type stopping being required: whether the form's
     // flag comes from the scheme or from the request type itself was not read
@@ -1449,7 +1554,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
     const t = q(ref.transitionName);
     const screen = q(ix.screensById.get(screenId)?.name ?? screenId);
     const keys = ix.projectKeys(hit);
-    const keysText = hidden.length > 0 ? hiddenLabels(hidden) : keys.join(', ');
+    const keysText = hidden.length > 0 ? hiddenLabels(hidden) : keyList(keys);
     const wrap = (row: ImpactItem, outcomes: readonly string[]): ImpactItem => (unread ? ifWorkflowUsed(row, ref, keys, field.name, unread, outcomes)
       : hidden.length > 0 ? ifHiddenLive(row, ref, hidden, field.name, outcomes, S) : row);
     const to = transitionTail(ix, ref.workflowId, ref.transitionId, ref.transitionName, ref.toStatusName);
@@ -1495,7 +1600,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
         ? transitionScreenUnknownTail(q(ix.screensById.get(screenId!)?.name ?? screenId!), 'now also marks')
         : 'making it required in the scheme adds nothing there';
     const row = verdict('workflows', 'NONE', 'FS-01', { ...ruleRefSubject(ix, ref, field), projectKeys: keys },
-      `Transition ${q(ref.transitionName)} in ${hidden.length > 0 ? hiddenLabels(hidden) : keys.join(', ')} already requires ${q(field.name)} through its validator; ${tail}`,
+      `Transition ${q(ref.transitionName)} in ${hidden.length > 0 ? hiddenLabels(hidden) : keyList(keys)} already requires ${q(field.name)} through its validator; ${tail}`,
       validatorRowSummary(ref.transitionName, field.name, true, screenCase, what !== 'issues'));
     const outcomes = validatorRowOutcomes(ref.transitionName, field.name, true, screenCase, what !== 'issues');
     items.push(unread ? ifWorkflowUsed(row, ref, keys, field.name, unread, outcomes)
@@ -1512,7 +1617,7 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       groups.set(sig, [...(groups.get(sig) ?? []), r]);
     }
     const scopeOfGroup = (sig: string, group: readonly Reach[]): string =>
-      `project in (${keysOf(group)})${sig === 'all' ? '' : ` AND issuetype in (${sig})`}`;
+      `project in (${jqlKeysOf(group)})${sig === 'all' ? '' : ` AND issuetype in (${sig})`}`;
     const entries = [...groups.entries()];
     const jql = entries.length === 1
       ? `${scopeOfGroup(entries[0]![0], entries[0]![1])} AND ${clause}`
@@ -1530,9 +1635,22 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
   // an Update field post function on the field in a workflow of R: one the crawl recorded as clearing the field
   // (clearsItsField) leaves the issues it moves without a value the scheme now requires; for any other the value it
   // sets is not recorded, so the row says what follows if it clears the field (nothing was run either way)
+  // A "Copy value from other field" post function that copies into the field, and another app's post function (or a
+  // built-in one of a type the app does not know) that names it, may leave it empty too (SET_REQUIRED_WRITING_POST_
+  // FUNCTION_VERDICT); any other rule on the field (a condition, a validator that is not a required-field one, a copy
+  // from the field) works as before (SET_REQUIRED_RULE_UNCHANGED_VERDICT)
   for (const ref of ix.ruleRefsOf(field.id)) {
+    if (requiresField(ref)) continue;
     const clears = clearsItsField(ref);
-    if (ref.ruleKind !== 'postFunction' || !(clears || isUpdateFieldRule(ref))) continue;
+    const writes = ref.ruleKind !== 'postFunction' ? null
+      : clears || isUpdateFieldRule(ref) ? 'update' as const
+        : isCopyValueRule(ref) && isBuiltInRule(ref) ? (copiesInto(ref) ? 'copy' as const : null)
+          : 'other' as const;
+    if (writes === null) {
+      const row = ruleUnchangedRow(ix, field, ref, newly.map((r) => r.projectId), true, hiddenFor, S);
+      if (row !== null) items.push(row);
+      continue;
+    }
     const { hit: hitIds, unread } = ruleHitOf(ix, ref.workflowId, newly.map((r) => r.projectId));
     const hit = newly.filter((r) => hitIds.includes(r.projectId));
     const hidden = hiddenFor(ref.workflowId, hitIds, unread);
@@ -1541,11 +1659,21 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
     // transition-screen row says them ('issues' when every work type does somewhere)
     const typeLists = hidden.length > 0 ? [hiddenTypes] : hit.map((r) => r.workTypeIds);
     const what = typeLists.some((t) => t === 'all') ? 'issues' : issuesOfTypes(ix, [...new Set(typeLists.flatMap((t) => (t === 'all' ? [] : t)))]);
-    const open = clears ? SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT : SET_REQUIRED_POST_FUNCTION_VERDICT;
     // a project the app cannot see: which of its edit screens show the field was not read
     const edits = hidden.length > 0 ? 'which edit screens there show the field is not known' : editAsks(ix, field, hit, transitionScreens.values());
-    const row = verdict('workflows', open.effect, open.rule, { ...ruleRefSubject(ix, ref, field), projectKeys: hit.map((r) => r.key) },
-      open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keysOf(hit), q(field.name), edits, what), open.summary(ref.transitionName, field.name, what));
+    const subject = { ...ruleRefSubject(ix, ref, field), projectKeys: hit.map((r) => r.key) };
+    const keysText = hidden.length > 0 ? hiddenLabels(hidden) : keysOf(hit);
+    let row: ImpactItem;
+    if (writes === 'update') {
+      const open = clears ? SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT : SET_REQUIRED_POST_FUNCTION_VERDICT;
+      row = verdict('workflows', open.effect, open.rule, subject, open.consequence(q(ref.transitionName), keysText, q(field.name), edits, what), open.summary(ref.transitionName, field.name, what));
+    } else {
+      const open = SET_REQUIRED_WRITING_POST_FUNCTION_VERDICT;
+      const how = writes === 'copy' ? { kind: 'copy' as const }
+        : { kind: 'other' as const, words: isBuiltInRule(ref) ? `a ${q(ruleTypeLabel(ref.ruleType, ref.ruleSubType))} post function` : "another app's post function" };
+      row = verdict('workflows', open.effect, open.rule, subject, open.consequence(q(ref.transitionName), keysText, q(field.name), edits, what, how),
+        open.summary(ref.transitionName, field.name, what, writes === 'copy'));
+    }
     const outcomes = [`${ref.transitionName} may leave ${what} without a required value`, `${ref.transitionName} may leave some issues without a required value`, 'the transition may leave some issues without a required value'];
     items.push(unread ? ifWorkflowUsed(row, ref, hit.map((r) => r.key), field.name, unread, outcomes)
       : hidden.length > 0 ? ifHiddenLive(row, ref, hidden, field.name, outcomes, S) : row);
@@ -1617,10 +1745,10 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
     const keys = ix.projectKeys(hit);
     items.push(verdict('automation', global ? 'MAY_CHANGE' : 'BREAKS', 'F-27', {
       objectKind: 'automationRule', objectId: action.ruleId, objectName: action.ruleName, projectKeys: keys,
-      what: `Rule ${q(action.ruleName)} has a Create issue action ${global ? '(global rule)' : `in ${keys.join(', ')}`} that does not set ${q(field.name)}`,
+      what: `Rule ${q(action.ruleName)} has a Create issue action ${global ? '(global rule)' : `in ${keyList(keys)}`} that does not set ${q(field.name)}`,
       link: null, evidence: `sets: ${action.setFieldIds.join(', ') || 'no custom field'}`,
     }, global
-      ? `If the rule creates issues in ${keys.join(', ')}, its Create issue action fails: it does not set the now-required field`
+      ? `If the rule creates issues in ${keyList(keys)}, its Create issue action fails: it does not set the now-required field`
       : "The rule's Create issue action fails: it does not set the now-required field",
     global ? 'Its Create issue action may fail: it does not set the now-required field' : 'Its Create issue action fails: it does not set the now-required field'));
   }

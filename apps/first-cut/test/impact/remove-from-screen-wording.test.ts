@@ -3,8 +3,10 @@
 // summary for a project that has other create screens.
 import { describe, expect, it } from 'vitest';
 import { impactOf } from '../../src/impact/engine';
+import { whenShown } from '../../src/impact/change-screen';
 import { summaryFits } from '../../src/impact/summary';
 import type { ImpactItem, ImpactReport } from '../../src/impact/types';
+import { F, SCREEN, quillbrookSnapshot } from '../fixtures/snapshot';
 import { QF, QP, QS, QSCREEN, WORKFLOW, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
 
 const all = (r: ImpactReport): ImpactItem[] => r.groups.flatMap((g) => g.items);
@@ -47,5 +49,29 @@ describe('removeFromScreen x a required field on one of several create screens o
     const pdash = all(impactOf(s, QF.targetRelease, { kind: 'removeFromScreen', screenId: QSCREEN.pdashDefault })).find((i) => i.rule === 'F-26' && i.objectId === QP.PDASH)!;
     expect(pdash.effect).toBe('BREAKS');
     expect(pdash.summary).toBe('Creating issues in PDASH is refused without Target release date, now off the create screen');
+  });
+});
+
+describe('removeFromScreen project rows say when users see the screen in plain words', () => {
+  it('whenShown keeps the order create, edit, view and names no operation as "on this screen"', () => {
+    expect(whenShown(['create'])).toBe('on this screen when creating issues');
+    expect(whenShown(['view', 'edit'])).toBe('on this screen when editing or viewing issues');
+    expect(whenShown(['view', 'create', 'edit'])).toBe('on this screen when creating, editing or viewing issues');
+    expect(whenShown([])).toBe('on this screen');
+  });
+
+  it('no removeFromScreen sentence, on either field model, says "as mapped" or lists operations with slashes', () => {
+    const cases: [ImpactReport, string][] = [];
+    for (const screenId of Object.values(SCREEN)) for (const fieldId of Object.values(F)) cases.push([impactOf(quillbrookSnapshot(), fieldId, { kind: 'removeFromScreen', screenId }), `${fieldId} ${screenId}`]);
+    for (const screenId of Object.values(QSCREEN)) for (const fieldId of Object.values(QF)) cases.push([impactOf(fs(), fieldId, { kind: 'removeFromScreen', screenId }), `${fieldId} ${screenId}`]);
+    let projectRows = 0;
+    for (const [r, label] of cases) {
+      for (const i of all(r)) {
+        expect([label, i.consequence]).not.toEqual([label, expect.stringContaining('as mapped')]);
+        expect([label, i.consequence]).not.toEqual([label, expect.stringMatching(/\b(?:create|edit|view)\/(?:edit|view)\b/)]);
+        if (i.objectKind === 'project' && /no longer see (?:the field|it) on this screen/.test(i.consequence)) projectRows += 1;
+      }
+    }
+    expect(projectRows).toBeGreaterThan(0);
   });
 });

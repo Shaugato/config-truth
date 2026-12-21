@@ -6,10 +6,10 @@ import type { JiraFetch, JiraInit } from '../src/jira/fetch';
 import { FIELD_SCHEMES_REFUSAL } from '../src/impact/field-model';
 import { STAGE_OUTPUTS, emptySnapshot } from '../src/model/types';
 import type { AutomationRef, Snapshot } from '../src/model/types';
-import { VALUE_COUNT_APPROXIMATE_NOTE, VALUE_COUNT_RETRY, configHidesFieldRefusal, configLacksFieldRefusal, contextsReadIn, emptyValuesJql, withWorkTypesByScheme, jqlCheckErrorsOf, makeRunId, narrowContextRefusal, siteBaseUrl, unsupportedJqlNote, valueCountNoteAsksRetry, valueCountStatusNote, workTypesByScheme } from '../src/resolver-deps';
+import { VALUE_COUNT_APPROXIMATE_NOTE, VALUE_COUNT_RETRY, jqlProjectKey, quoteJqlProjectKeys, configHidesFieldRefusal, configLacksFieldRefusal, contextsReadIn, emptyValuesJql, withWorkTypesByScheme, jqlCheckErrorsOf, makeRunId, narrowContextRefusal, siteBaseUrl, unsupportedJqlNote, valueCountNoteAsksRetry, valueCountStatusNote, workTypesByScheme } from '../src/resolver-deps';
 import { notCovered } from '../src/impact/text';
 import { fieldOptions, fieldSummaries, impactOf } from '../src/impact/engine';
-import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, schemeLacksFieldRefusal } from '../src/resolver';
+import { FIELD_NAME_MAX, LOCKED_CONTEXT_REFUSAL, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, schemeLacksFieldRefusal } from '../src/resolver';
 import { ADMIN_CHECK_FAILED, FORBIDDEN, jiraAdminCheck, screenLacksFieldRefusal } from '../src/resolver';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -1283,7 +1283,7 @@ describe('field.valueCount shows no count for JQL Jira cannot use on the field',
     expect(jqlCheckErrorsOf(null)).toBeNull();
     expect(jqlCheckErrorsOf({ queries: ['a'] })).toBeNull();
     expect(unsupportedJqlNote(['Field \'cf[10003]\' is not searchable.'])).toBe("Jira cannot count this field's values with JQL: Field 'cf[10003]' is not searchable.");
-    expect(unsupportedJqlNote([])).toBe("Jira cannot count this field's values with JQL: Jira rejected the JQL.");
+    expect(unsupportedJqlNote([])).toBe('Jira rejected the JQL, so no count is shown.');
   });
 
   it('the fixture preview and the resolver give the same Rank answer (the fixture applies the resolver\'s rule)', async () => {
@@ -2796,5 +2796,172 @@ describe("Jira's hourly app quota: a 429 that a retry in a moment cannot get pas
     // a burst 429 still asks to try again in a moment
     const b = harness({ fetch: quota429({ 'ratelimit-reason': 'jira-burst-based', 'retry-after': '2' }), now: at });
     expect(valueCountNoteAsksRetry(expectOk(await b.methods['field.valueCount']({ fieldId: 'customfield_10031' })).note)).toBe(true);
+  });
+});
+
+describe('locked fields on a field-configuration site: Restrict to projects is refused, as delete and rename are', () => {
+  it('field.impact refuses narrowContext of Rank and Story points estimate with LOCKED_CONTEXT_REFUSAL; the fixture transport answers the same; an unlocked field is judged', async () => {
+    const h = harness();
+    const snap = quillbrookSnapshot();
+    await storeSnapshot(h.store, snap);
+    const fx = createFixtureTransport();
+    fx.backend.snapshot = quillbrookSnapshot();
+    fx.backend.latest = { runId: snap.runId, asOf: snap.asOf };
+    expect(LOCKED_CONTEXT_REFUSAL).toBe('Jira locks this field: its contexts cannot be changed.');
+    for (const fieldId of [F.rank, F.storyPoints]) {
+      expect(snap.fields.find((f) => f.id === fieldId)?.isLocked).toBe(true);
+      for (const keepProjectIds of [[], [P.APPS]]) {
+        const change = { kind: 'narrowContext', keepProjectIds };
+        const err = expectError(await h.methods['field.impact']({ fieldId, change }), 'BAD_REQUEST');
+        expect(err.message).toBe(LOCKED_CONTEXT_REFUSAL);
+        const fa = await fx.invoke('field.impact', { fieldId, change: change as never });
+        expect(fa.ok ? null : fa.error).toEqual(err);
+      }
+      expect(() => checkChangeAgainst(snap, { kind: 'narrowContext', keepProjectIds: [] }, fieldId)).toThrow(LOCKED_CONTEXT_REFUSAL);
+    }
+    // an unlocked field with a global context (Severity) is still judged
+    expect(expectOk(await h.methods['field.impact']({ fieldId: F.severity, change: { kind: 'narrowContext', keepProjectIds: [P.APPS] } })).change).toEqual({ kind: 'narrowContext', keepProjectIds: [P.APPS] });
+    // without the field id the lock is not known, so nothing is refused for it
+    expect(() => checkChangeAgainst(snap, { kind: 'narrowContext', keepProjectIds: [] })).not.toThrow();
+    // on a field-schemes site the change is not one Jira has at all: that refusal comes first, also for a locked field
+    const schemes = harness();
+    await storeSnapshot(schemes.store, fixtureSnapshot());
+    expect(expectError(await schemes.methods['field.impact']({ fieldId: FX_FIELD.rank, change: { kind: 'narrowContext', keepProjectIds: [] } }), 'NOT_ON_THIS_SITE').message).toBe(FIELD_SCHEMES_REFUSAL);
+  });
+});
+
+describe('Jira\'s hourly app quota is recognised by one test, shared by the crawl and the resolver', () => {
+  it('resolver-deps re-exports src/jira/fetch.ts\'s jiraLongWaitOf and longWaitTime (the same functions), and the admin check names the time from them', async () => {
+    const fetchMod = await import('../src/jira/fetch');
+    const deps = await import('../src/resolver-deps');
+    expect(deps.jiraLongWaitOf).toBe(fetchMod.jiraLongWaitOf);
+    expect(deps.longWaitTime).toBe(fetchMod.longWaitTime);
+    expect(deps.JIRA_QUOTA_REASON_PREFIX).toBe(fetchMod.JIRA_QUOTA_REASON_PREFIX);
+    expect(deps.LONG_RETRY_AFTER_S).toBe(fetchMod.LONG_RETRY_AFTER_S);
+    const at = new Date('2026-12-20T14:29:13.000Z');
+    const res = { status: 429, headers: { get: (h: string) => ({ 'ratelimit-reason': 'jira-quota-tenant-based', 'retry-after': '1847' } as Record<string, string>)[h.toLowerCase()] ?? null } };
+    const wait = fetchMod.jiraLongWaitOf(res, at);
+    expect(wait).not.toBeNull();
+    // the crawl's stage error and the admin check say the same cause and the same time
+    const err = new fetchMod.JiraLongWaitError('/rest/api/3/field/search', '', wait!, at);
+    expect(err.message).toContain('Jira’s hourly limit on this app’s calls is used up');
+    expect(err.message).toContain('15:00 UTC');
+    await expect(jiraAdminCheck(async () => res as never, () => at)('712020:admin')).rejects.toMatchObject({
+      message: 'Config Truth could not check that you are a Jira admin: Jira’s hourly limit on this app’s calls is used up. Try again after 15:00 UTC.',
+    });
+  });
+});
+
+describe('project keys that are reserved JQL words: the issue-search JQL quotes each key Jira does not read bare', () => {
+  // A read-only probe on the test site (22 Dec 2026, strict jql/parse): a bare reserved word in a project list is
+  // refused ("'GO' is a reserved JQL word ..."; IS gives "Expecting either a value, list or function but got 'IS'"),
+  // and the quoted form parses. This fake check applies that rule to every `project in (...)` list it is given.
+  const RESERVED = new Set(['GO', 'IS', 'SET', 'VIEW', 'USER', 'MAX', 'START']);
+  function reservedWordErrors(jql: string): string[] {
+    const out: string[] = [];
+    for (const m of jql.matchAll(/project in \(([^()]*)\)/g)) {
+      for (const k of (m[1] ?? '').split(',').map((s) => s.trim())) {
+        if (!RESERVED.has(k)) continue;
+        out.push(k === 'IS'
+          ? `Error in the JQL Query: Expecting either a value, list or function but got 'IS'. You must surround 'IS' in quotation marks to use it as a value. (line 1, character 19)`
+          : `Error in the JQL Query: '${k}' is a reserved JQL word. You must surround it in quotation marks to use it in a query. (line 1, character 19)`);
+      }
+    }
+    return out;
+  }
+  /** The fixture with PAPI's key changed to GO and PDASH's to IS: both use the Default field scheme. */
+  function reservedKeySnapshot(): Snapshot {
+    const snap = fixtureSnapshot();
+    const keys: Record<string, string> = { PAPI: 'GO', PDASH: 'IS' };
+    return { ...snap, projects: snap.projects.map((p) => (keys[p.key] ? { ...p, key: keys[p.key] as string } : p)) };
+  }
+  const T = FX_FIELD.targetReleaseDate;
+  const QUOTED = 'project in ("GO", "IS") AND cf[10118] is EMPTY';
+
+  it('Make required: the data row\'s evidence, its Open link and the live count all use the quoted keys, and the count parses clean', async () => {
+    const f = countingJira({ status: 200, body: { count: 3 } }, reservedWordErrors);
+    const h = harness({ fetch: f.fetch });
+    await storeSnapshot(h.store, reservedKeySnapshot());
+    const rep = unpackImpactReport(expectOk(await h.methods['field.impact']({ fieldId: T, change: { kind: 'setRequiredInFieldScheme', schemeId: FX_SCHEME.default, required: true } })));
+    const row = rep.groups.filter((g) => g.area === 'data').flatMap((g) => g.items).find((it) => it.evidence !== null && / is EMPTY$/.test(it.evidence));
+    expect(row?.evidence).toBe(QUOTED);
+    expect(row?.link).toBe(`/issues/?jql=${encodeURIComponent(QUOTED)}`);
+    expect(reservedWordErrors(row?.evidence ?? '')).toEqual([]);
+    const v = expectOk(await h.methods['field.valueCount']({ fieldId: T, requiredIn: { schemeId: FX_SCHEME.default } }));
+    expect(v).toEqual({ count: 3, approximate: true, jql: QUOTED, note: VALUE_COUNT_APPROXIMATE_NOTE });
+    expect(JSON.parse(f.calls[0]?.init?.body ?? '{}')).toEqual({ queries: [QUOTED] });
+    expect(JSON.parse(f.calls[1]?.init?.body ?? '{}')).toEqual({ jql: QUOTED });
+    // emptyValuesJql gives the same text the page's row shows (the page shows the count only on the row whose evidence it is)
+    expect(emptyValuesJql(reservedKeySnapshot(), T, { schemeId: FX_SCHEME.default })).toBe(row?.evidence);
+  });
+
+  it('Remove from field scheme: the "may hold values" row\'s link quotes the keys; a filter\'s own JQL is left as written', async () => {
+    const h = harness();
+    await storeSnapshot(h.store, reservedKeySnapshot());
+    const rep = unpackImpactReport(expectOk(await h.methods['field.impact']({ fieldId: T, change: { kind: 'removeFromFieldScheme', schemeId: FX_SCHEME.default } })));
+    const issueRows = rep.groups.flatMap((g) => g.items).filter((it) => it.objectKind === 'issues');
+    expect(issueRows.length).toBeGreaterThan(0);
+    for (const it of issueRows) {
+      const jql = decodeURIComponent((it.link ?? '').replace(/^\/issues\/\?jql=/, ''));
+      expect(jql, it.what).toContain('project in ("GO", "IS")');
+      expect(reservedWordErrors(jql), it.what).toEqual([]);
+    }
+    // a filter row's evidence is the filter's JQL exactly as saved, never rewritten
+    const sev = unpackImpactReport(expectOk(await h.methods['field.impact']({ fieldId: FX_FIELD.severity, change: { kind: 'delete' } })));
+    const filterRow = sev.groups.flatMap((g) => g.items).find((it) => it.objectKind === 'filter' && it.objectId === '10052');
+    expect(filterRow?.evidence).toMatch(/^project in \(APPS, ITS\) AND Severity = "S1 Critical"/);
+  });
+
+  it('the fixture preview gives the same quoted JQL and link', async () => {
+    const tr = createFixtureTransport();
+    const a = await tr.invoke('field.impact', { fieldId: FX_FIELD.severity, change: { kind: 'setRequiredInFieldScheme', schemeId: FX_SCHEME.its, required: true } });
+    if (!a.ok) throw new Error('expected ok');
+    const row = unpackImpactReport(a.value as ImpactAnswer).groups.flatMap((g) => g.items).find((it) => it.objectKind === 'issues');
+    expect(row?.evidence).toBe('project in (ITS) AND cf[10114] is EMPTY');
+    expect(row?.link).toBe(`/issues/?jql=${encodeURIComponent('project in (ITS) AND cf[10114] is EMPTY')}`);
+  });
+
+  it('quoteJqlProjectKeys quotes only the keys Jira does not read bare, escapes quotes and backslashes, and gives quoted JQL back unchanged', () => {
+    expect(quoteJqlProjectKeys('project in (GO, PDASH) AND cf[10118] is EMPTY')).toBe('project in ("GO", PDASH) AND cf[10118] is EMPTY');
+    expect(quoteJqlProjectKeys('((project in (IS) AND issuetype in (10012)) OR (project in (APPS, SET) AND issuetype in (10049))) AND cf[1] is EMPTY'))
+      .toBe('((project in ("IS") AND issuetype in (10012)) OR (project in (APPS, "SET") AND issuetype in (10049))) AND cf[1] is EMPTY');
+    const once = quoteJqlProjectKeys('project in (VIEW, USER) AND cf[2] is not EMPTY');
+    expect(once).toBe('project in ("VIEW", "USER") AND cf[2] is not EMPTY');
+    expect(quoteJqlProjectKeys(once)).toBe(once);
+    expect(jqlProjectKey('A"B\\C')).toBe('"A\\"B\\\\C"');
+    // no project list: unchanged
+    expect(quoteJqlProjectKeys('cf[10114] is not EMPTY')).toBe('cf[10114] is not EMPTY');
+  });
+
+  it('jqlProjectKey: an ordinary key stays bare; a reserved word (any case), EMPTY, NULL, DURING, a stop word, a lower-case or digit-led key is quoted', () => {
+    for (const k of ['APPS', 'PDASH', 'ITS', 'OPS', 'DEV', 'HR', 'A1', 'AB_C', 'EVER', 'NOW', 'THAN']) expect(jqlProjectKey(k), k).toBe(k);
+    // refused bare on the test site (22 Dec 2026, strict jql/parse), or read as the keyword (EMPTY, NULL)
+    for (const k of ['GO', 'IS', 'DO', 'IF', 'ON', 'TO', 'SET', 'MAX', 'USER', 'VIEW', 'START', 'WAS', 'CHANGED', 'DURING', 'ORDER', 'BY', 'AND', 'OR', 'NOT', 'IN', 'EMPTY', 'NULL', 'TRUE', 'CF', 'NOTIN', 'LIKE']) expect(jqlProjectKey(k), k).toBe(`"${k}"`);
+    // stop words Atlassian lists, and keys Jira would not read as written
+    for (const k of ['IT', 'NO', 'THE', 'ALL', 'go', 'Apps', '1A', 'A-B', 'A B']) expect(jqlProjectKey(k), k).toBe(`"${k}"`);
+  });
+
+  it('the issue-search link of a scheme with 520 four-letter keys stays under Jira\'s 8,190-character limit (only keys that need quotes are quoted)', () => {
+    const keys = Array.from({ length: 520 }, (_, i) => `P${String(i).padStart(3, '0')}`.replace(/\d/g, (d) => String.fromCharCode(65 + Number(d))));
+    expect(new Set(keys).size).toBe(520);
+    const jql = quoteJqlProjectKeys(`project in (${keys.join(', ')}) AND cf[10118] is EMPTY`);
+    expect(jql).toBe(`project in (${keys.join(', ')}) AND cf[10118] is EMPTY`);
+    const link = `/issues/?jql=${encodeURIComponent(jql)}`;
+    // the probe measured 5,259 characters for this link bare (200) and 8,379 with every key quoted (414)
+    expect(link.length).toBeLessThan(8190);
+  });
+
+  it('a JQL check error that is not about the field (a reserved word) says Jira rejected the JQL, never that the field cannot be counted', async () => {
+    const reserved = reservedWordErrors('project in (GO) AND cf[1] is EMPTY');
+    expect(unsupportedJqlNote(reserved)).toBe(`Jira rejected the JQL, so no count is shown: ${reserved[0]}`);
+    expect(unsupportedJqlNote(["The value 'NOPE' does not exist for the field 'project'."])).toBe("Jira rejected the JQL, so no count is shown: The value 'NOPE' does not exist for the field 'project'.");
+    // an operator error, or one naming the field, still says the field cannot be counted
+    expect(unsupportedJqlNote(["The operator 'is' is not supported by the 'cf[10019]' field."])).toMatch(/^Jira cannot count this field's values with JQL: /);
+    expect(unsupportedJqlNote(["Field 'cf[10003]' is not searchable."])).toMatch(/^Jira cannot count this field's values with JQL: /);
+    // through field.valueCount: a check refusing the JQL for another reason gives that note
+    const h = harness({ fetch: countingJira({ status: 200, body: { count: 0 } }, reserved).fetch });
+    const v = expectOk(await h.methods['field.valueCount']({ fieldId: 'customfield_10117' }));
+    expect(v.count).toBeNull();
+    expect(v.note).toBe(`Jira rejected the JQL, so no count is shown: ${reserved[0]}`);
   });
 });

@@ -6,7 +6,7 @@ import { deleteItems } from './change-delete';
 import { renameItems } from './change-rename';
 import { hideItems, removeFromScreenItems } from './change-screen';
 import { narrowContextItems } from './change-context';
-import { removeFromFieldSchemeItems, removesFromWholeScheme, setRequiredInFieldSchemeItems } from './change-scheme';
+import { reachesSomeWorkTypes, removeFromFieldSchemeItems, removesFromWholeScheme, setRequiredInFieldSchemeItems } from './change-scheme';
 import { headline, notCovered, totalsOf } from './text';
 import { onePerObject } from './dependents';
 import { inclusionItems } from './inclusions';
@@ -128,8 +128,12 @@ export function impactOf(snapshot: Snapshot, fieldId: string, change: ChangeSpec
   const items = itemsFor(snapshot, fieldId, change);
   const field = snapshot.fields.find((f) => f.id === fieldId);
   const fieldName = field?.name ?? fieldId;
-  // work types named, but all the field has in the scheme: a whole removal, for which the work-type line says nothing
-  const wholeScheme = change.kind === 'removeFromFieldScheme' && removesFromWholeScheme(buildIndex(snapshot), fieldId, change.schemeId, change.workTypeIds);
+  // work types named, but all the field has in the scheme: a whole removal. The work-type line follows whether some
+  // project gets the change on only some of its work types (the change's or the scheme's), whole removal or not
+  const scheme = change.kind === 'removeFromFieldScheme' || change.kind === 'setRequiredInFieldScheme' ? change : null;
+  const ix = scheme === null ? null : buildIndex(snapshot);
+  const wholeScheme = change.kind === 'removeFromFieldScheme' && ix !== null && removesFromWholeScheme(ix, fieldId, change.schemeId, change.workTypeIds);
+  const someWorkTypes = scheme !== null && ix !== null && reachesSomeWorkTypes(ix, fieldId, scheme.schemeId, scheme.workTypeIds);
   return {
     fieldId,
     fieldName,
@@ -137,7 +141,7 @@ export function impactOf(snapshot: Snapshot, fieldId: string, change: ChangeSpec
     asOf: snapshot.asOf,
     totals: totalsOf(items),
     groups: groupItems(items),
-    notCovered: notCovered(snapshot, change, items, { wholeScheme }),
+    notCovered: notCovered(snapshot, change, items, { wholeScheme, someWorkTypes }),
     headline: headline(change, fieldName, snapshot, items),
   };
 }

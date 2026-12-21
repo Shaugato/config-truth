@@ -9,6 +9,7 @@ import { BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, DELETE_JQL_ALSO_SORTS } from '../..
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { Snapshot } from '../../src/model/types';
 import { plannedChanges } from '../../scripts/crawl-local';
+import { pageImpactOf } from '../../src/resolver-deps';
 import { QF, QFILTER, QP, QRT, QS, WORKFLOW, WT, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
 import { items } from './helpers';
 
@@ -47,14 +48,15 @@ describe('delete x filter 10053 states only the sort effect, never "search still
 });
 
 describe('the live outputs are the current engine\'s answer', () => {
-  it.runIf(existsSync(LIVE_SNAPSHOT))('every report in scripts/out/live/impact equals impactOf over scripts/out/live/snapshot.json for its own change', () => {
+  it.runIf(existsSync(LIVE_SNAPSHOT))('every report in scripts/out/live/impact equals the page\'s answer (pageImpactOf: impactOf with the issue-search project keys quoted) over scripts/out/live/snapshot.json for its own change', () => {
     const snap = live();
     let checked = 0;
     for (const dir of readdirSync(new URL('impact/', LIVE_DIR))) {
       for (const file of readdirSync(new URL(`impact/${dir}/`, LIVE_DIR))) {
         const saved = JSON.parse(readFileSync(new URL(`impact/${dir}/${file}`, LIVE_DIR), 'utf8')) as Partial<ImpactReport>;
         if (saved.change === undefined || saved.groups === undefined) continue; // options.json, valueCount.json
-        const fresh = JSON.parse(JSON.stringify(impactOf(snap, dir, saved.change as ChangeSpec))) as ImpactReport;
+        // the runner writes field.impact's answer, which is pageImpactOf (src/resolver.ts)
+        const fresh = JSON.parse(JSON.stringify(pageImpactOf(snap, dir, saved.change as ChangeSpec))) as ImpactReport;
         expect({ file: `${dir}/${file}`, report: saved }).toEqual({ file: `${dir}/${file}`, report: fresh });
         checked++;
       }
@@ -233,7 +235,7 @@ describe('every ImpactItem carries a one-line summary', () => {
       'BREAKS automationRule:01900000-0000-7000-8000-00000000a001': 'The rule stops running: its trigger watches Severity, which is deleted',
       'COSMETIC screen:10062': 'The field leaves the screen, restoring it puts it back',
       'COSMETIC fieldScheme:35': 'Stays listed in the scheme while the field is in the trash',
-      'COSMETIC fieldScheme:36': 'Stays listed in the scheme while the field is in the trash',
+      'MAY_CHANGE fieldScheme:36': 'Creates in APPS may still require Severity while it is in the trash (not tested)',
       'COSMETIC context:10237': 'The context goes to the trash with the field',
     });
   });

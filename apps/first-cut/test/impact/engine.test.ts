@@ -10,8 +10,9 @@ describe('impactOf: delete', () => {
     expect(report.groups.map((g) => g.area)).toEqual(['data', 'jql', 'boards', 'workflows', 'portal', 'automation', 'screens', 'fieldConfigs', 'contexts']);
     // one item per automation rule: "Escalate Sev-1 incidents" has three references, "Mirror severity" one
     expect(areaCounts(report)).toEqual({ data: 1, jql: 4, boards: 2, workflows: 3, portal: 1, automation: 2, screens: 3, fieldConfigs: 1, contexts: 2 });
-    // the cf[N] board and the two required-field validators may change, not break (jira-behaviour-evidence E4)
-    expect(totals(report)).toEqual({ BREAKS: 10, MAY_CHANGE: 3, COSMETIC: 6, NONE: 0 });
+    // the cf[N] board, the two required-field validators and the field configuration that requires the field may
+    // change, not break (jira-behaviour-evidence E4)
+    expect(totals(report)).toEqual({ BREAKS: 10, MAY_CHANGE: 4, COSMETIC: 5, NONE: 0 });
   });
 
   it('stored values: one BREAKS F-11 item reaching every project (global context)', () => {
@@ -52,10 +53,10 @@ describe('impactOf: delete', () => {
     expect(resolve).toMatchObject({ objectKind: 'transition', objectId: 'its-incident/31', objectName: 'Resolve (ITS incident workflow)', projectKeys: ['ITS'] });
     expect(resolve?.what).toBe('Validator "Field required" on transition "Resolve" (to "Resolved") in workflow "ITS incident workflow" names "Severity"');
     expect(resolve?.consequence).toBe('Transition "Resolve" no longer requires "Severity" while the field is in the trash: Jira lets it complete without a value; workflow "ITS incident workflow" is used in ITS');
-    expect(resolve?.evidence).toBe('FieldRequiredValidator at configuration.fieldIds[0]; the transition shows a screen; workflow scheme "ITS workflow scheme"; tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back');
+    expect(resolve?.evidence).toBe('FieldRequiredValidator at configuration.fieldIds[0]; the transition shows a screen; workflow scheme "ITS workflow scheme"; tested for a built-in required-field validator: it keeps naming the field while the field is in the trash, and restoring the field brings the old behaviour back');
     // ViewWorkflow.jspa is a dead link on the test site; the transition page redirects to the new editor with the transition selected
     expect(resolve?.link).toBe('/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=ITS%20incident%20workflow&workflowTransition=31');
-    expect(escalate?.evidence).toBe('FieldRequiredValidator at configuration.fieldIds[0]; the transition shows no screen; workflow scheme "ITS workflow scheme"; tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back');
+    expect(escalate?.evidence).toBe('FieldRequiredValidator at configuration.fieldIds[0]; the transition shows no screen; workflow scheme "ITS workflow scheme"; tested for a built-in required-field validator: it keeps naming the field while the field is in the trash, and restoring the field brings the old behaviour back');
     expect(triage?.consequence).toBe('Transition "Triage" fails while the field is in the trash: Jira answers with a 422, "We can\'t perform this action because a rule in this work item\'s workflow references the Severity field, which is in the trash. Ask your Jira admin to restore the field or remove the rule from the workflow." (the wording Jira gave when a post function named a different field in the trash); workflow "APPS bug workflow" is used in APPS');
   });
 
@@ -81,15 +82,15 @@ describe('impactOf: delete', () => {
     expect(mirror?.what).toBe('Rule "Mirror severity to customer impact" (ENABLED) refers to "Severity" by id in its action "jira.issue.edit": customfield_10050');
   });
 
-  it('screens, field configurations and contexts are cosmetic (F-10), screens carry the scheme chain', () => {
+  it('screens and contexts are cosmetic (F-10), a field configuration that requires the field may change, screens carry the scheme chain', () => {
     expect(effects(report, 'screens')).toEqual(['COSMETIC F-10', 'COSMETIC F-10', 'COSMETIC F-10']);
     const [create, viewEdit, appsBug] = items(report, 'screens');
     expect(create).toMatchObject({ objectKind: 'screen', objectId: SCREEN.itsCreate, objectName: 'ITS incident create', projectKeys: ['ITS'], consequence: 'The field leaves the screen while it is in the trash; restoring it puts it back', link: '/secure/admin/ConfigureFieldScreen.jspa?id=10100' });
     expect(create?.evidence).toBe('Screen "ITS incident create" -> scheme "ITS incidents" (create) -> issue type screen scheme "ITS" -> project ITS');
     expect(viewEdit?.evidence).toBe('Screen "ITS incident view and edit" -> scheme "ITS incidents" (default) -> issue type screen scheme "ITS" -> project ITS');
     expect(appsBug?.projectKeys).toEqual(['APPS']);
-    expect(effects(report, 'fieldConfigs')).toEqual(['COSMETIC F-10']);
-    expect(items(report, 'fieldConfigs')[0]).toMatchObject({ objectId: CONFIG.itsIncident, projectKeys: ['ITS'], what: 'Field configuration "ITS incident fields" makes "Severity" required', consequence: 'Its required/hidden setting disappears with the field' });
+    expect(effects(report, 'fieldConfigs')).toEqual(['MAY_CHANGE F-10']);
+    expect(items(report, 'fieldConfigs')[0]).toMatchObject({ objectId: CONFIG.itsIncident, projectKeys: ['ITS'], what: 'Field configuration "ITS incident fields" makes "Severity" required', consequence: 'It requires the field; whether Jira still refuses creates in ITS without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it); restoring the field should bring the setting back (not tested)' });
     expect(effects(report, 'contexts')).toEqual(['COSMETIC F-10', 'COSMETIC F-10']);
     expect(items(report, 'contexts')[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every project except ITS, which has its own context, all issue types');
     // Jira puts a project in one context per field: ITS has its own, so the global context reaches the other three
@@ -98,7 +99,7 @@ describe('impactOf: delete', () => {
   });
 
   it('headline counts every breaking item; projects are those the broken objects reach, the stored values add their own count', () => {
-    expect(report.headline).toBe('Deleting "Severity" breaks 10 things across 2 projects (any values stored in 4 projects); 3 things may change.');
+    expect(report.headline).toBe('Deleting "Severity" breaks 10 things across 2 projects (any values stored in 4 projects); 4 things may change.');
     expect(report).toMatchObject({ fieldId: F.severity, fieldName: 'Severity', change: { kind: 'delete' }, asOf: '2026-12-18T09:00:00.000Z' });
   });
 

@@ -52,11 +52,11 @@ import type { AnswerOf, FieldOptions, FieldSummary } from '../../../src/api';
 import type { FieldModel } from '../../../src/impact/field-model';
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../../src/impact/types';
 import type { FieldOptionsAnswer, RequiredInScope, UnpackedImpactReport, ValueCountPayload } from '../../../src/resolver-deps';
-import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, VALUE_COUNT_SCOPE, renameRefusal, valueCountNoteAsksRetry } from '../../../src/resolver-deps';
+import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_CONTEXT_REFUSAL, LOCKED_FIELD_REFUSAL, VALUE_COUNT_SCOPE, renameRefusal, valueCountNoteAsksRetry } from '../../../src/resolver-deps';
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
   EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
-  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, noLinkReason, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
+  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
   rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
@@ -256,6 +256,15 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const removeScheme = schemeFor('removeFromFieldScheme');
   const requiredScheme = schemeFor('setRequiredInFieldScheme');
   const locked = summary?.field.isLocked === true;
+  /**
+   * Jira's refusal of a change to a field it locks: delete and rename, and, on a field-configuration site, restricting
+   * the field to projects (a change to its contexts). Jira lets an admin change no part of a locked field's configuration
+   * (support.atlassian.com, "What are locked fields?"); the resolver refuses the same (checkChangeAgainst).
+   */
+  const lockRefusal = (k: Kind): string | null =>
+    !locked ? null : k === 'delete' || k === 'rename' ? LOCKED_FIELD_REFUSAL : k === 'narrowContext' ? LOCKED_CONTEXT_REFUSAL : null;
+  /** What the lock rules out, as the page says it: the contexts too when this site's changes include restricting to projects. */
+  const lockedWhat = `Jira locks this field, so it cannot be deleted or renamed${offered.includes('narrowContext') ? ', and its contexts cannot be changed' : ''}.`;
   const flagsOf = (s: SchemeOption): WorkTypeFlags => opts?.workTypeRequiredByScheme[s.id] ?? [];
 
   /** Work types a scheme holds the field for: its projects' work types (all of the site's when unknown), within the field's own restriction. */
@@ -284,7 +293,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   /** Why a chip is disabled, or null when its change can be evaluated. */
   function chipBlock(k: Kind): string | null {
     if (notInSnapshot) return NOT_IN_SNAPSHOT_CHIP;
-    if (locked && (k === 'delete' || k === 'rename')) return LOCKED_FIELD_REFUSAL;
+    const lockBlock = lockRefusal(k);
+    if (lockBlock !== null) return lockBlock;
     if (k === 'removeFromScreen' && opts && screens.length === 0) return 'The field sits on no screen in the snapshot.';
     // the options call failed: there is no screen to pick, so the change cannot be judged
     if (k === 'removeFromScreen' && !opts && options.load.state === 'error') return 'The field’s screens could not be read.';
@@ -442,7 +452,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const chipsSettled = opts !== null || options.load.state === 'error';
   /** said only once every chip's state is known: before that, a change named here could still turn out not to apply */
   const lockedNote = locked && chipsSettled && available.length > 0
-    ? `Jira locks this field, so it cannot be deleted or renamed. ${andList(available.map(chipLabel))} still ${available.length === 1 ? 'applies' : 'apply'}.`
+    ? `${lockedWhat} ${andList(available.map(chipLabel))} still ${available.length === 1 ? 'applies' : 'apply'}.`
     : null;
 
   function pickScheme(id: string) {
@@ -476,7 +486,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
 
   const schemeKind: SchemeKind | null = effectiveKind === 'removeFromFieldScheme' || effectiveKind === 'setRequiredInFieldScheme' ? effectiveKind : null;
   // a field the snapshot does not hold has one notice, not a reason per chip
-  const blockedChips = notInSnapshot ? [] : offered.map((k) => ({ k, block: chipBlock(k) })).filter((c) => c.block !== null && c.block !== SCREENS_LOADING && !(locked && (c.k === 'delete' || c.k === 'rename')));
+  const blockedChips = notInSnapshot ? [] : offered.map((k) => ({ k, block: chipBlock(k) })).filter((c) => c.block !== null && c.block !== SCREENS_LOADING && lockRefusal(c.k) === null);
   /**
    * What the section says while it cannot yet show a change: field.options (the lock and the change options) has not
    * answered. Without it the section would be disabled chips with no text, their reasons only in hover titles.
@@ -673,7 +683,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
             ? 'None of these changes applies to this field; each chip says why.'
             : options.load.state === 'error'
               ? // the options failed: whether the field sits on a screen (or in a field scheme that can take a change) is not known
-                'Jira locks this field, so it cannot be deleted or renamed. Whether the other changes apply is not known until the change options are read.'
+                `${lockedWhat} Whether the other changes apply is not known until the change options are read.`
               : 'Jira locks this field and none of these changes apply to it.'}
         </Notice>
       ) : null}
@@ -985,7 +995,7 @@ function ImpactRow({ it, baseUrl, siteReading, liveCount, workTypeNames, livePro
               ) : null}
               {search !== null ? (
                 <>
-                  <div className="row-details__label">Issue search behind Open</div>
+                  <div className="row-details__label">{linkTooLong(baseUrl, it.link) ? 'Issue search (too long to open from here)' : 'Issue search behind Open'}</div>
                   <pre className="evidence__body">{search}</pre>
                 </>
               ) : null}
@@ -1006,7 +1016,7 @@ function ImpactRow({ it, baseUrl, siteReading, liveCount, workTypeNames, livePro
         <RuleTag rule={it.rule} />
       </td>
       <td>
-        <LinkButton url={siteUrl(baseUrl, it.link)} label="Open" noLink={noLinkReason(baseUrl, it.link, siteReading)} onOpen={onOpen} />
+        <LinkButton url={openableUrl(baseUrl, it.link)} label="Open" noLink={noLinkReason(baseUrl, it.link, siteReading)} onOpen={onOpen} />
       </td>
     </tr>
   );

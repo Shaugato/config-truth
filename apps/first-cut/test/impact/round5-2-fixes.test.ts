@@ -113,9 +113,10 @@ describe('delete and removeFromFieldScheme workflow summaries name their subject
 describe('delete x a field-scheme row says the scheme keeps listing the field while it is in the trash [E4]', () => {
   it('summary and consequence follow E4: kept, without allowedOperations, restored with the field', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'delete' });
-    const row = find(r, 'fieldScheme', QS.apps);
+    // scheme 35 does not require Severity (scheme 36, which does, gets the row of a required entry)
+    const row = find(r, 'fieldScheme', QS.its);
     expect(row).toMatchObject({ effect: 'COSMETIC', rule: 'F-10', summary: 'Stays listed in the scheme while the field is in the trash' });
-    expect(row?.consequence).toBe('"Quillbrook Apps field scheme" keeps listing the field while it is in the trash (Jira\'s API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was');
+    expect(row?.consequence).toBe('"Jira Service Management Field Configuration Scheme for Space ITS" keeps listing the field while it is in the trash (Jira\'s API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was');
     expect(row?.consequence).not.toContain('goes with the field');
   });
 });

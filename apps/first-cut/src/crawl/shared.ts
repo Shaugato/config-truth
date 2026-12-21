@@ -84,8 +84,8 @@ export const EXPERIMENTAL_API: JiraInit = { headers: { 'X-ExperimentalApi': 'opt
 /**
  * Collects a paged listing that is a stage's first call. Returns null (after warning) when the first page of a fresh
  * run (`ctx.cursor === null`) answers 401/403/404; any other error, a 401/403/404 on a later page, or one on a resumed
- * invocation (the listing re-read after a checkpoint, when the records stored so far must not be wiped and the stage
- * must not read as unlicensed) propagates, so the stage fails with its reason.
+ * invocation (the listing re-read after a checkpoint, when the stage must not read as unlicensed) propagates, so the
+ * stage fails with its reason (and the consumer removes the records stored so far: dropFailedStageRecords).
  */
 export async function collectFirstCall<T>(ctx: StageContext, stage: string, pages: AsyncGenerator<T[], void, void>, explanation: string): Promise<T[] | null> {
   const out: T[] = [];

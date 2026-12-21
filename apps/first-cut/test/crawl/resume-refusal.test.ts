@@ -1,5 +1,7 @@
 // A first-call refusal on a RESUMED invocation (the listing re-read after a checkpoint) must not wipe
 // what earlier invocations stored, nor record the stage as "not licensed". It fails the stage, which keeps its reason.
+// The consumer then removes the failed stage's records (dropFailedStageRecords; test/crawl/failed-stage-records.test.ts),
+// so a published run never serves part of a stage every report says was not read.
 import { describe, expect, it } from 'vitest';
 import { runCrawlEvent, wasSkipped } from '../../src/crawl/consumer';
 import { boardsStage } from '../../src/crawl/boards';
@@ -86,7 +88,7 @@ describe('a first-call refusal on a resumed invocation', () => {
       expect(second.warnings.some((w) => w.includes('on first call'))).toBe(false);
     });
 
-    it(`${c.name}: through the consumer the resumed stage is failed with its reason, not skipped as unlicensed`, async () => {
+    it(`${c.name}: through the consumer the resumed stage is failed with its reason, not skipped as unlicensed, and leaves nothing`, async () => {
       const { first, cursor, stored } = await checkpointed(c);
       const run: CrawlStatus = { runId: RUN_ID, startedAt: '2026-12-20T00:00:00.000Z', finishedAt: null, state: 'running', stages: emptySnapshot(RUN_ID, '').stages, lastEventAt: null };
       const at = STAGES.indexOf(c.runner.stage);
@@ -104,7 +106,8 @@ describe('a first-call refusal on a resumed invocation', () => {
       expect(meta.status).toBe('failed');
       expect(meta.error).toMatch(/401/);
       expect(wasSkipped(c.runner.stage, meta)).toBe(false);
-      expect(await first.store.readArray(RUN_ID, c.stored)).toEqual(stored);
+      expect(meta.count).toBe(0);
+      expect(await first.store.readArray(RUN_ID, c.stored)).toEqual([]);
     });
   }
 

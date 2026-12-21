@@ -363,7 +363,9 @@ export const BY_DISPLAY_NAME_NOTE =
 /**
  * A custom field is indexed under its JQL clause names (from GET /rest/api/3/field), which are exactly the names Jira's
  * JQL accepts for it; the display name from field/search can differ (customfield_10042 is "Project" there, but its
- * clause names are cf[10042] and Project[AtlassianProject]). A field with no clause names is indexed under its display
+ * clause names are cf[10042] and Project[AtlassianProject], and only the whole quoted `"Project[AtlassianProject]"`
+ * reaches it: with the bracket outside the quotes, `Project[AtlassianProject]` or `"Project"[AtlassianProject]`, Jira
+ * reads it as the system clause `project`, refsOf). A field with no clause names is indexed under its display
  * name when displayNameClauses gives it one (a field GET /field leaves out for the app), and otherwise not at all: Jira
  * gives no clause names to a listed field JQL cannot search (on the test site Responders, Status pages), so a name
  * that only such a field has names nothing Jira can resolve. A field GET /field leaves out because no project uses it
@@ -418,6 +420,16 @@ function refsOf(tok: Token, place: 'where' | 'orderBy', idx: NameIndex): JqlRefF
     return [{ fieldId: `customfield_${tok.numericId}`, form: 'ID', asWritten: tok.raw, place }];
   }
   if (tok.kind !== 'string' && tok.kind !== 'word') return [];
+  // a `name[key]` whose bracket is outside any quotes (`Project[AtlassianProject]`, `"Project"[AtlassianProject]`) and
+  // whose name is a system clause (or the saved-filter clause) is that clause, even when a custom field lists the whole
+  // bracketed name: custom field "Project" lists `Project[AtlassianProject]`, yet `Project[AtlassianProject] = PAPI`
+  // counts PAPI's issues as `project = PAPI`, and `"Project"[AtlassianProject] = APPS` counts APPS's 12 issues and
+  // `... is not EMPTY` every issue; only the whole quoted `"Project[AtlassianProject]"` (base undefined) reaches the
+  // custom field (read-only probes on the test site, 22 Dec 2026; src/impact/jql-scope.ts headNames)
+  if (tok.base !== undefined) {
+    const base = written(tok.base);
+    if (idx.systemClauses.has(base) || FILTER_CLAUSES.has(base)) return [];
+  }
   const whole = refsOfName(tok.value, tok.kind === 'string' && tok.base === undefined, true, tok.raw, place, idx);
   if (whole.length > 0 || tok.base === undefined) return whole;
   // `Severity[Foo]`, `"Customer impact" [ "Dropdown" ]`: Jira resolves the name and ignores the key (jqlClauseNames).
@@ -694,42 +706,39 @@ function positiveClause(tokens: readonly Token[], a: number, b: number): { head:
  * How jqlProjectSet reads a clause head. `project`: the lower-cased names Jira reads as the system project clause,
  * `project` and the system project field's clause names from GET /rest/api/3/field (["project","spaceJira"] on the
  * test site: strict jql/parse accepts `spaceJira in (APPS, ITS)` and it counts the same issues as `project in (APPS,
- * ITS)`, read-only probe, 21 Dec 2026). `isCustomName`: whether a custom field answers to this lower-cased whole name
- * in JQL, so a bracketed `name[key]` that is a custom field's own clause name is not read as `name`.
+ * ITS)`, read-only probe, 21 Dec 2026).
  */
 export interface JqlClauseHeads {
   project: ReadonlySet<string>;
-  isCustomName: (name: string) => boolean;
 }
 
-/** Only the literal `project` clause, and no custom field names: what jqlProjectSet uses when given no heads. */
-export const PLAIN_CLAUSE_HEADS: JqlClauseHeads = { project: new Set(['project']), isCustomName: () => false };
+/** Only the literal `project` clause: what jqlProjectSet uses when given no heads. */
+export const PLAIN_CLAUSE_HEADS: JqlClauseHeads = { project: new Set(['project']) };
 
 /**
  * The clause heads of a site, read as the impact engine reads them (src/impact/jql-scope.ts jqlProjectScope and
- * headIs): `project` plus the system field `project`'s clause names; a custom field's clause names, or its display
- * name when the crawl matches it by display name (displayNameClauses).
+ * headIs): `project` plus the system field `project`'s clause names.
  */
-export function jqlClauseHeadsOf(fields: readonly JqlNamedField[], systemFields: readonly JqlNamedField[]): JqlClauseHeads {
+export function jqlClauseHeadsOf(systemFields: readonly JqlNamedField[]): JqlClauseHeads {
   const project = new Set<string>(['project']);
   for (const s of systemFields) if (s.id === 'project') for (const n of s.clauseNames) if (norm(n) !== '') project.add(norm(n));
-  const custom = new Set<string>();
-  for (const f of fields) for (const n of f.clauseNames) if (norm(n) !== '') custom.add(norm(n));
-  for (const key of displayNameClauses(fields, systemFields).values()) custom.add(key);
-  return { project, isCustomName: (name) => custom.has(name.trim()) };
+  return { project };
 }
 
 /**
- * Whether a clause head resolves to one of `names` (lower-cased): by its whole name, or, for a bracketed `name[key]`
- * whose whole name no custom field answers to, by the name alone (jqlClauseNames: Jira ignores the key, so
- * `project[x] = APPS` counts the issues of `project = APPS` and `filter[x] = 10052` those of `filter = 10052`, read-only
- * probe on the test site, 21 Dec 2026).
+ * Whether a clause head resolves to one of `names` (lower-cased): by its whole name, or, for a bracketed `name[key]`, by
+ * the name alone (jqlClauseNames: Jira ignores the key, so `project[x] = APPS` counts the issues of `project = APPS` and
+ * `filter[x] = 10052` those of `filter = 10052`, read-only probe on the test site, 21 Dec 2026). That holds whenever the
+ * bracket is outside the quotes, even when a custom field answers to the whole bracketed name: `Project[AtlassianProject]
+ * = PAPI` counted PAPI's issues and `"Project"[AtlassianProject] = APPS` APPS's (read-only probes on the test site, 22 Dec
+ * 2026), though custom field "Project" lists `Project[AtlassianProject]` among its clause names. Only the whole quoted
+ * `"Project[AtlassianProject]"` (no bracket outside the quotes: jqlClauseNames gives the whole name alone) is the
+ * custom field. The engine's headIs reads heads the same way.
  */
-function headIsOneOf(head: Token, names: ReadonlySet<string>, heads: JqlClauseHeads): boolean {
+function headIsOneOf(head: Token, names: ReadonlySet<string>): boolean {
   const [whole, base] = jqlClauseNames(head);
   if (whole === undefined) return false;
-  if (names.has(whole)) return true;
-  return base !== undefined && !heads.isCustomName(whole) && names.has(base);
+  return names.has(whole) || (base !== undefined && names.has(base));
 }
 
 /** The stored filters a saved-filter clause value names (by id, or by name in any letter case; a shared name names each). */
@@ -755,8 +764,8 @@ function clauseProjectIds(tokens: readonly Token[], a: number, b: number, ctx: P
   if (clause === null) return null;
   const ids = new Set<string>();
   // the saved-filter clause first, as the engine's clauseScope reads it
-  const isFilter = headIsOneOf(clause.head, FILTER_CLAUSES, ctx.heads);
-  if (!isFilter && headIsOneOf(clause.head, ctx.heads.project, ctx.heads)) {
+  const isFilter = headIsOneOf(clause.head, FILTER_CLAUSES);
+  if (!isFilter && headIsOneOf(clause.head, ctx.heads.project)) {
     for (const v of clause.values) {
       const id = ctx.resolve(v);
       if (id !== null) ids.add(id);

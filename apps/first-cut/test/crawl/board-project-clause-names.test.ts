@@ -1,8 +1,10 @@
 // The boards stage reads a board filter's project limit the way Jira and the impact engine do:
 // - a project clause is `project` or any clause name GET /rest/api/3/field gives the system field `project`
 //   (["project","spaceJira"] on the test site);
-// - a bracketed `name[key]` reads as `name` (`project[x] = APPS`, `filter[x] = 10052`), unless the whole bracketed name
-//   is a custom field's own clause name (`Project[AtlassianProject]`).
+// - a bracketed `name[key]` reads as `name` (`project[x] = APPS`, `filter[x] = 10052`); with the bracket outside the
+//   quotes it does so even when the whole bracketed name is a custom field's own clause name (`Project[AtlassianProject]
+//   = APPS` and `"Project"[AtlassianProject] = APPS` are `project = APPS`, read-only probes on the test site, 22 Dec
+//   2026); only the whole quoted `"Project[AtlassianProject]"` is the custom field.
 // Read-only probe on the test site, 21 Dec 2026: strict jql/parse accepts `spaceJira = APPS`, `spaceJira in (APPS, ITS)`,
 // `project[x] = APPS` and `filter[x] = 10052`; approximate-count gives 12 for `project = APPS` and `spaceJira = APPS`,
 // 20 for `spaceJira in (APPS, ITS)`, 12 for `project[x] = APPS` and 3 for `filter[x] = 10052`.
@@ -51,7 +53,7 @@ const includedFrom = (filters: readonly FilterRec[]): IncludedFilters => (v) =>
 const meta = (stage: StageMeta['stage'], status: StageMeta['status']): StageMeta =>
   ({ stage, status, startedAt: null, finishedAt: null, count: 1, calls: 0, warnings: [], error: null });
 
-const heads = jqlClauseHeadsOf(FIELDS, SYSTEM);
+const heads = jqlClauseHeadsOf(SYSTEM);
 const inc = includedFrom([f10052]);
 const sorted = (ids: readonly string[] | null | undefined) => (ids == null ? ids : [...ids].sort());
 
@@ -95,11 +97,9 @@ function snapshotOf(boards: BoardRec[], filters: FilterRec[]) {
 }
 
 describe('jqlClauseHeadsOf', () => {
-  it('reads the project clause names from the system field `project` and the custom fields\' own clause names', () => {
+  it('reads the project clause names from the system field `project`', () => {
     expect([...heads.project].sort()).toEqual(['project', 'spacejira']);
-    expect(heads.isCustomName('project[atlassianproject]')).toBe(true);
-    expect(heads.isCustomName('severity')).toBe(true);
-    expect(heads.isCustomName('project[x]')).toBe(false);
+    expect([...jqlClauseHeadsOf([]).project]).toEqual(['project']);
   });
 });
 
@@ -118,11 +118,23 @@ describe('jqlProjectSet reads every project clause name and bracketed heads as t
     expect(sorted(jqlProjectSet('savedFilter[y] in (10052)', resolve, inc, heads))).toEqual(['10036', '10039']);
   });
 
-  it('a custom field\'s own bracketed clause name is not the project clause; negations still limit nothing', () => {
-    expect(jqlProjectSet('Project[AtlassianProject] = APPS', resolve, inc, heads)).toBeNull();
+  it('unquoted `Project[AtlassianProject]` is the project clause, the quoted custom field\'s own name is not; negations still limit nothing', () => {
+    expect(jqlProjectSet('Project[AtlassianProject] = APPS', resolve, inc, heads)).toEqual(['10036']);
+    expect(jqlProjectSet('"Project[AtlassianProject]" = APPS', resolve, inc, heads)).toBeNull();
     expect(jqlProjectSet('spaceJira != APPS', resolve, inc, heads)).toBeNull();
     expect(jqlProjectSet('spaceJira in (APPS) OR reporter is EMPTY', resolve, inc, heads)).toBeNull();
     expect(jqlProjectSet('NOT project[x] = APPS', resolve, inc, heads)).toBeNull();
+  });
+
+  it('a quoted name with the bracket outside the quotes, `"Project"[AtlassianProject]`, is the project clause too', () => {
+    // read-only probe on the test site, 22 Dec 2026: `"Project"[AtlassianProject] = APPS` counted APPS's 12 issues and
+    // `"Project"[AtlassianProject] in (APPS, ITS)` 20, as `project`; the whole quoted name is custom field "Project"
+    expect(jqlProjectSet('"Project"[AtlassianProject] = APPS AND Severity = "S1 Critical"', resolve, inc, heads)).toEqual(['10036']);
+    expect(sorted(jqlProjectSet('"Project"[AtlassianProject] in (APPS, ITS)', resolve, inc, heads))).toEqual(['10036', '10039']);
+    expect(sorted(jqlProjectSet('"project" [x] in (APPS, ITS)', resolve, inc, heads))).toEqual(['10036', '10039']);
+    expect(sorted(jqlProjectSet('"filter"[x] = 10052', resolve, inc, heads))).toEqual(['10036', '10039']);
+    expect(jqlProjectSet('"Project[AtlassianProject]" = APPS', resolve, inc, heads)).toBeNull();
+    expect(findJqlFieldRefs('"Project"[AtlassianProject] = APPS', FIELDS, SYSTEM)).toEqual([]);
   });
 
   it('without heads only `project` and its bracketed form are the project clause', () => {
@@ -135,6 +147,7 @@ describe('jqlProjectSet reads every project clause name and bracketed heads as t
     const cases = [
       'spaceJira in (APPS, ITS) AND Severity = "S1 Critical"', 'spaceJira = APPS', '"spaceJira" = APPS', 'project[x] = APPS AND Severity = "S1 Critical"',
       'project[x] in (APPS, ITS)', 'filter[x] = 10052 AND assignee is EMPTY', 'savedFilter[y] in (10052)', 'Project[AtlassianProject] = APPS',
+      '"Project[AtlassianProject]" = APPS', '"Project"[AtlassianProject] = APPS', '"Project"[AtlassianProject] in (APPS, ITS)',
       'spaceJira in (APPS) OR reporter is EMPTY', '"Target release date" <= endOfMonth(1)',
     ];
     let compared = 0;
@@ -158,6 +171,7 @@ describe('boards stage: a board filter limited by `spaceJira`, `project[x]` or `
     ['spaceJira', 'spaceJira in (APPS, ITS) AND Severity = "S1 Critical" AND statusCategory != Done ORDER BY created DESC'],
     ['project[x]', 'project[x] in (APPS, ITS) AND Severity = "S1 Critical" AND statusCategory != Done ORDER BY created DESC'],
     ['filter[x]', 'filter[x] = 10052 AND Severity = "S1 Critical"'],
+    ['"Project"[AtlassianProject]', '"Project"[AtlassianProject] in (APPS, ITS) AND Severity = "S1 Critical" AND statusCategory != Done ORDER BY created DESC'],
   ];
   for (const [label, jql] of spellings) {
     it(`${label}: board 42 is stored with APPS and ITS, and the Severity delete report names only those projects for it`, async () => {

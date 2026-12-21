@@ -5,7 +5,7 @@ import { summaryFits } from '../../src/impact/summary';
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { Snapshot } from '../../src/model/types';
 import { CONFIG, F, P, SCREEN, quillbrookSnapshot } from '../fixtures/snapshot';
-import { QBOARD, QF, QP, QRT, QS, QSCREEN, WORKFLOW, WT, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
+import { QBOARD, QF, QFILTER, QP, QRT, QS, QSCREEN, WORKFLOW, WT, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
 import { items } from './helpers';
 
 const all = (r: ImpactReport): ImpactItem[] => r.groups.flatMap((g) => g.items);
@@ -67,6 +67,8 @@ describe('remove from a field scheme, a board located in a project of R that may
   function apsOnDefault(): Snapshot {
     const s = fs();
     s.fieldSchemes = s.fieldSchemes.map((x) => (x.id === QS.defaultScheme ? { ...x, projectIds: [...x.projectIds, QP.APPS] } : x));
+    // its filter names both projects: a filter naming only PAPI would show no issue from its location APPS
+    s.filters = s.filters.map((f) => (f.id === QFILTER.papiBoard ? { ...f, jql: 'project in (APPS, PAPI) ORDER BY Rank ASC' } : f));
     s.boards = s.boards.map((b) => (b.id === QBOARD.papi ? { ...b, projectKey: 'APPS', projectId: QP.APPS, projectIds: [QP.APPS, QP.PAPI] }
       // board 43 stays located in PAPI, which uses the scheme, and shows APPS too
       : b.id === QBOARD.platform ? { ...b, projectIds: [QP.PAPI, QP.PDASH, QP.APPS] } : b));

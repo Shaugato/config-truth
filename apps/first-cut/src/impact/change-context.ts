@@ -5,7 +5,7 @@ import { FIELD_SCHEMES_REFUSAL } from './field-model';
 import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, keyList, named } from './summary';
 import type { SnapshotIndex } from './index';
 import {
-  automationRuleSubject, automationRules, boardReachIds, boardSubject, componentWords, contextReach, contextSubject, isEditOrCreateAction,
+  automationRuleSubject, automationRules, boardLocationOut, boardRowSubject, boardShownIds, componentWords, contextReach, contextSubject, isEditOrCreateAction,
   issuesSubject, q, requestTypeSubject, ruleRefSubject, verdict, ifWorkflowUsed, ruleHitOf,
 } from './dependents';
 import { jqlTextItems } from './change-screen';
@@ -31,7 +31,7 @@ function ruleOutcomes(ref: WorkflowRuleRef, fieldName: string): string[] {
 
 /** A rule on a transition of a workflow used by one of the dropped projects. */
 function ruleItem(ix: SnapshotIndex, field: FieldRec, ref: WorkflowRuleRef, hit: readonly string[]): ImpactItem {
-  const keys = ix.projectKeys(hit).join(', ');
+  const keys = keyList(ix.projectKeys(hit));
   const subject = { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) };
   const t = q(ref.transitionName);
   if (requiresField(ref)) {
@@ -67,7 +67,7 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
     items.push(verdict('contexts', 'COSMETIC', 'F-10', contextSubject(ix, ctx, field),
       `Today the context covers ${scope}; after the change the field is available only in ${keyList(ix.projectKeys(keepProjectIds)) || 'no project'}`,
       keepProjectIds.length === 0 ? 'The field is then available in no project'
-        : fit(`The field is then available only in ${ix.projectKeys(keepProjectIds).join(', ')}`, 'The field is then available only in the projects kept')));
+        : fit(`The field is then available only in ${keyList(ix.projectKeys(keepProjectIds))}`, 'The field is then available only in the projects kept')));
   }
 
   for (const projectId of lost) {
@@ -95,37 +95,39 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
   }
 
   // the projects a board shows: its location and Jira's board list, less any its filter or sub-filter rules out
-  // (boardReachIds: `project != PDASH`), so a row never says it estimates issues from a project it cannot show
+  // (`project != PDASH`) and less its location when its filter or sub-filter names other projects only
+  // (boardShownIds), so a row never says it estimates issues from a project it cannot show
   for (const board of ix.snapshot.boards) {
     if (board.estimationFieldId !== field.id && board.rankFieldId !== field.id) continue;
-    const shown = boardReachIds(ix, board);
+    const shown = boardShownIds(ix, board);
     const hit = shown.filter((p) => lostSet.has(p));
     if (hit.length === 0) {
-      // its JQL rules out its own location, a dropped project: it shows no issue from there, but the location loses the
-      // field, and what Jira does with such a board was not tested
+      // its filter or sub-filter rules out or does not name its own location, a dropped project: it shows no issue from
+      // there, but the location loses the field, and what Jira does with such a board was not tested
       const location = board.projectId;
-      if (location === null || !lostSet.has(location) || shown.includes(location)) continue;
+      const out = boardLocationOut(ix, board);
+      if (location === null || !lostSet.has(location) || shown.includes(location) || out === null) continue;
       const loc = ix.projectKey(location);
       for (const [use, id] of [['estimates with', board.estimationFieldId], ['ranks issues with', board.rankFieldId]] as const) {
         if (id !== field.id) continue;
         const what = use === 'estimates with' ? 'estimates' : 'ranking';
         items.push(verdict('boards', 'MAY_CHANGE', 'F-13',
-          { ...boardSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)} and is located in ${loc}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`), projectKeys: [loc] },
-          `The field is no longer available in ${loc}, where the board is located; its JQL rules out ${loc}, so it shows no issue from there; what Jira does with a board whose location lacks the field it ${use === 'estimates with' ? 'estimates with' : 'ranks with'} was not tested`,
+          boardRowSubject(ix, board, `Board ${q(board.name)} ${use} ${q(field.name)} and is located in ${loc}`, `${use === 'estimates with' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`, [location]),
+          `The field is no longer available in ${loc}, where the board is located; ${out}, so it shows no issue from there; what Jira does with a board whose location lacks the field it ${use === 'estimates with' ? 'estimates with' : 'ranks with'} was not tested`,
           fit(`The board's location ${loc} loses the field, its effect on ${what} was not tested`, `The board's location loses the field, its effect on ${what} was not tested`)));
       }
       continue;
     }
-    const where = ix.projectKeys(hit).join(', ');
+    const where = keyList(ix.projectKeys(hit));
     if (board.estimationFieldId === field.id) {
       items.push(verdict('boards', 'BREAKS', 'F-13',
-        { ...boardSubject(ix, board, `Board ${q(board.name)} estimates with ${q(field.name)} (shows issues from ${where})`, `estimationFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
+        boardRowSubject(ix, board, `Board ${q(board.name)} estimates with ${q(field.name)} (shows issues from ${where})`, `estimationFieldId=${field.id}`, hit),
         `The field is no longer available in ${where}; the estimation statistic becomes unavailable there`,
         fit(`Estimates stop for issues in ${where}`, 'Estimates stop for issues in the dropped projects')));
     }
     if (board.rankFieldId === field.id) {
       items.push(verdict('boards', 'BREAKS', 'F-13',
-        { ...boardSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(field.name)} (shows issues from ${where})`, `rankFieldId=${field.id}`), projectKeys: ix.projectKeys(hit) },
+        boardRowSubject(ix, board, `Board ${q(board.name)} ranks issues with ${q(field.name)} (shows issues from ${where})`, `rankFieldId=${field.id}`, hit),
         `The field is no longer available in ${where}; the board can no longer order those issues`,
         fit(`The board can no longer rank issues in ${where}`, 'The board can no longer rank issues in the dropped projects')));
     }
@@ -137,7 +139,7 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
     const global = rule.projectIds.length === 0;
     const hit = global ? lost : rule.projectIds.filter((p) => lostSet.has(p));
     if (hit.length === 0) continue;
-    const keys = ix.projectKeys(hit).join(', ');
+    const keys = keyList(ix.projectKeys(hit));
     const thens = rule.refs.map((ref) => isEditOrCreateAction(ref) ? `${componentWords(ref)} can no longer set the field there`
       : ref.componentKind === 'trigger' ? `${componentWords(ref)} no longer fires there` : `${componentWords(ref)} on the field resolves to nothing there`);
     const then = [...new Set(thens)].join('; ');

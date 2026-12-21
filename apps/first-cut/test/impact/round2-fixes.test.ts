@@ -58,7 +58,7 @@ describe('removeFromScreen x a screenless required-field validator (F-30)', () =
   it('names the way out (REST edit); BREAKS where no edit screen holds the field, MAY_CHANGE when another edit screen does', () => {
     const r = impactOf(fs(), QF.customerImpact, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
     expect(items(r, 'workflows')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-30' });
-    expect(items(r, 'workflows')[0]?.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)');
+    expect(items(r, 'workflows')[0]?.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
     const s = fs();
     // ITS also edits on a second screen that holds the field
     s.screens.push({ id: '10099', name: 'IT desk edit screen', description: '' });

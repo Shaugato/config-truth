@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { impactOf } from '../../src/impact/engine';
 import { linkFor } from '../../src/impact/links';
-import { emptyValuesJql } from '../../src/resolver-deps';
+import { emptyValuesJql, pageImpactOf } from '../../src/resolver-deps';
 import type { ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { FilterRec, JqlFieldRef, Snapshot } from '../../src/model/types';
 import { QBOARD, QF, QFILTER, QS, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
@@ -100,7 +100,8 @@ describe('issue-search links on the stored-values rows', () => {
 
   it('"Make required": the "without a value" row opens exactly the search the live count uses', () => {
     const s = fs();
-    const r = impactOf(s, QF.effortPoints, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true });
+    // the row as the page gets it (the resolver quotes the project keys in its JQL)
+    const r = pageImpactOf(s, QF.effortPoints, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true });
     const row = all(r).find((i) => i.area === 'data' && i.evidence !== null && / is EMPTY$/.test(i.evidence));
     expect(row).toBeDefined();
     expect(row?.link).toBe(`/issues/?jql=${encodeURIComponent(row!.evidence!)}`);

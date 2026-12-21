@@ -4,7 +4,8 @@
 // Every rule configuration (conditions, also nested conditionsTree, validators, post functions) goes through
 // rule-scan.ts. Writes `workflows`, `workflowSchemes`,
 // `workflowRuleRefs`; every workflow record also carries the transitions that show a screen and whether its projects were
-// read (transition-screens.ts). Cursor (newer API only): `<seq>:<id of the last workflow read>`; a resume searches again from the
+// read (transition-screens.ts). On both paths the system workflow "jira" also gets the projects on Jira's Default
+// Workflow Scheme (default-workflow-scheme.ts). Cursor (newer API only): `<seq>:<id of the last workflow read>`; a resume searches again from the
 // start, reads every workflow the store does not hold yet, and drops stored workflows (and their refs) no longer listed.
 import { JiraHttpError, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
@@ -12,6 +13,7 @@ import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeO
 import type { RuleLike } from './rule-scan';
 import type { StageContext, StageResult, StageRunner } from './stage';
 import { asArr, asObj, bool, fetchOpts, idStr, mergeByKey, seqCursor, skipReason, str } from './shared';
+import { SYSTEM_WORKFLOW_NAME, projectsOnDefaultWorkflowScheme } from './default-workflow-scheme';
 import { crawlWorkflowsV2, searchWorkflowsV2 } from './workflows-v2';
 import { screensHoldingCustomFields } from './transition-screens';
 import type { TransitionScreenRec, WorkflowRecWithScreens } from './transition-screens';
@@ -151,7 +153,14 @@ async function classicPath(ctx: StageContext, known: ReadonlySet<string>): Promi
     for (const r of raw) {
       const parsed = parseWorkflow(r, known);
       if (!parsed) continue;
-      workflows.push(parsed.workflow);
+      const wf = parsed.workflow;
+      // the projects on the Default Workflow Scheme (stored without an id) may be missing from expand=projects
+      if (wf.isDefault || wf.name === SYSTEM_WORKFLOW_NAME) {
+        const onDefault = await projectsOnDefaultWorkflowScheme(ctx, wf.projectIds);
+        if (onDefault === null) wf.projectsRead = false;
+        else wf.projectIds = [...wf.projectIds, ...onDefault];
+      }
+      workflows.push(wf);
       for (const s of parsed.schemes) if (!schemes.has(s.id)) schemes.set(s.id, s);
       refs.push(...parsed.refs);
     }

@@ -20,7 +20,7 @@
 // next one under it); when it is gone, every configuration whose items are not stored yet is read (a configuration
 // with no hidden or required custom field stores none, so it is read again). Items of configurations no longer listed
 // are dropped. A cursor naming the last configuration means only the scheme calls remain.
-import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
+import { JiraHttpError, JiraLongWaitError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import { fieldModelOf } from '../impact/field-model';
 import { FIELD_SCHEMES_UNUSED_PREFIX } from './field-schemes';
 import type { FieldConfigItem, FieldConfigRec, FieldConfigSchemeRec, Stage, StageMeta } from '../model/types';
@@ -39,8 +39,8 @@ export const NOT_USED_WARNING =
 /**
  * True when the site runs field schemes: the fieldSchemes stage ended done, or (when its outcome does not tell) the
  * field-schemes list answers 200 with at least one scheme. False when that stage was skipped on a 404 or found no
- * scheme, or the probe got any HTTP error or listed no scheme; the legacy reads then decide. A network failure (no
- * answer at all) propagates.
+ * scheme, or the probe got any HTTP error but a long wait or listed no scheme; the legacy reads then decide. A network
+ * failure (no answer at all) and a long wait (JiraLongWaitError: Jira's hourly app quota) propagate.
  */
 async function usesFieldSchemes(ctx: StageContext): Promise<boolean> {
   const model = ctx.stages ? fieldModelOf({ stages: ctx.stages as Record<Stage, StageMeta> }) : 'unknown';
@@ -60,7 +60,8 @@ async function usesFieldSchemes(ctx: StageContext): Promise<boolean> {
     ctx.log(`fieldConfigs: ${FIELD_SCHEMES_PROBE_PATH} lists no field scheme; reading the legacy field configurations`);
     return false;
   } catch (e) {
-    if (e instanceof JiraHttpError) {
+    // Jira's hourly app quota says nothing about the model, and every later call would get it too: it ends the run
+    if (e instanceof JiraHttpError && !(e instanceof JiraLongWaitError)) {
       ctx.log(`fieldConfigs: ${e.status} on ${FIELD_SCHEMES_PROBE_PATH}; reading the legacy field configurations`);
       return false;
     }

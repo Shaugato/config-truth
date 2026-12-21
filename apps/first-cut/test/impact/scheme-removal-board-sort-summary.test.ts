@@ -16,7 +16,7 @@ describe('removeFromFieldScheme: the sort caveat of a board summary', () => {
     const r = impactOf(fs(), QF.targetRelease, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     const b = all(r).find((i) => i.objectKind === 'board' && i.objectId === QBOARD.platform)!;
     const f = all(r).find((i) => i.objectKind === 'filter' && i.objectId === QFILTER.nextRelease)!;
-    expect(b.summary).toBe('Not affected: the board matches any stored values (sorting in PAPI, PDASH not tested)');
+    expect(b.summary).toBe('Not affected: board JQL matches any stored values (sorting in PAPI, PDASH not tested)');
     expect(f.summary).toBe('Not affected: still matches any stored values (sorting in PAPI, PDASH not tested)');
     expect(summaryFits(b.summary)).toBe(true);
   });

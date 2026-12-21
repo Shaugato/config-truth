@@ -2,7 +2,7 @@
 // describe names the evidence section; the sentences are checked word for word where they quote Jira.
 import { describe, expect, it } from 'vitest';
 import { impactOf } from '../../src/impact/engine';
-import { TRASHED_RULE_NOTE } from '../../src/impact/verdicts';
+import { trashedRuleNote } from '../../src/impact/verdicts';
 import { BOARD, F, FILTER, P, quillbrookSnapshot } from '../fixtures/snapshot';
 import { QF, QP, QS, QSCREEN, WORKFLOW, quillbrookFieldSchemesSnapshot } from './fixtures-fs';
 import { effects, items } from './helpers';
@@ -40,10 +40,12 @@ describe('E4/E7: deleting a field (trash) and the workflow rules that name it', 
     expect(close?.consequence).toContain('was not tested (a required-field validator stopped checking it)');
   });
 
-  it("the rules keep naming the field while it is in the trash: the evidence carries the observation, not Atlassian's removal note", () => {
-    for (const item of items(report, 'workflows')) {
-      expect(item.evidence).toContain(TRASHED_RULE_NOTE);
-      expect(item.evidence).not.toContain('Atlassian:');
+  it("the rules keep naming the field while it is in the trash: the evidence carries the observation for the rules tried, not Atlassian's removal note", () => {
+    const rows = items(report, 'workflows');
+    for (const ref of quillbrookSnapshot().workflowRuleRefs.filter((r) => r.fieldId === F.severity)) {
+      const item = rows.find((i) => i.objectId === `${ref.workflowId}/${ref.transitionId}`);
+      expect(item?.evidence).toContain(trashedRuleNote(ref));
+      expect(item?.evidence).not.toContain('Atlassian:');
     }
   });
 });

@@ -62,7 +62,8 @@ export function fixtureJqlCheckErrors(jql: string): string[] {
 /**
  * Live counts of the "issues without a value" JQL the engine writes in the data row of "Make required in field scheme",
  * for every field and scheme of the fixture with no work type ticked, and for some single work types, read on the site
- * on 20 Dec 2026 (read-only approximate-count). The fixture counts from FIXTURE_ISSUES (fixtureEmptyCount), so every
+ * on 20 Dec 2026 (read-only approximate-count, with the keys then written bare; a quoted key selects the same project).
+ * The keys here are as the page gets the JQL (quoteJqlProjectKeys: these keys need no quotes). The fixture counts from FIXTURE_ISSUES (fixtureEmptyCount), so every
  * work-type tick has a count; test/ui/fixture.test.ts checks that it gives each count recorded here.
  */
 export const FIXTURE_EMPTY_COUNTS: Record<string, number> = {
@@ -116,7 +117,8 @@ export const FIXTURE_ISSUES: readonly FixtureIssue[] = (() => {
 })();
 
 const SCOPE = /^project in \(([^()]*)\)(?: AND issuetype in \(([^()]*)\))?$/;
-const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+// a project key may be quoted (the page's JQL quotes a key that is a reserved word: quoteJqlProjectKeys in src/resolver-deps.ts)
+const list = (s: string) => s.split(',').map((x) => x.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
 
 /**
  * The count of FIXTURE_ISSUES that the engine's "without a value" JQL selects: `<scope> AND cf[N] is EMPTY`, where the

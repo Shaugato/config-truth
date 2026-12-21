@@ -313,10 +313,10 @@ describe('runCrawlEvent', () => {
 
   it('marks a stage skipped when it read nothing because every item it found was refused', async () => {
     const base = status('r').stages.requestTypes;
-    const deskRefused = 'requestTypes: 403 on /rest/servicedeskapi/servicedesk/34/requesttype; the request types of service desk 34 (ITS) could not be listed (the app is not an agent on this service desk; add it to the Service Desk Team role)';
+    const deskRefused = 'requestTypes: 403 on /rest/servicedeskapi/servicedesk/34/requesttype; the request types of service desk 34 (ITS) could not be listed; the app may not read this service desk: give the app a project role with the Administer projects permission on ITS (the Service Desk Team role makes it only an agent, which is not enough)';
     expect(wasSkipped('requestTypes', { ...base, count: 0, warnings: [deskRefused] })).toBe(true);
     expect(wasSkipped('requestTypes', { ...base, count: 0, warnings: ['requestTypes: 400 on /rest/servicedeskapi/servicedesk/34/requesttype/36/field?expand=hiddenFields; x'] })).toBe(true);
-    expect(wasSkipped('requestTypes', { ...base, count: 0, warnings: ['requestTypes: no service desk is visible to the app; add the app to the Service Desk Team role on each JSM project'] })).toBe(true);
+    expect(wasSkipped('requestTypes', { ...base, count: 0, warnings: ['requestTypes: no service desk is visible to the app; give the app a project role with the Administer projects permission on each service desk project (the Service Desk Team role makes it only an agent, which is not enough)'] })).toBe(true);
     // something was read: done, with its warnings
     expect(wasSkipped('requestTypes', { ...base, count: 2, warnings: [deskRefused] })).toBe(false);
     // the warning must name this stage

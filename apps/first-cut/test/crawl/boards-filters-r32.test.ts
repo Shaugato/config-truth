@@ -277,9 +277,10 @@ describe('boards stage: the projects a board reaches', () => {
     expect((await f.ctx.read('boards'))[0]?.projectIds).toEqual([]);
   });
 
-  it('a filter with a project clause keeps Jira\'s list and adds the projects the JQL names', async () => {
+  it('a filter with a project clause stores the projects the JQL names; Jira\'s list, which they hold, is not asked for', async () => {
     const f = await runBoards(boardRoutes([{ ...B43, id: 42, name: 'Quillbrook incident board', filterId: '10052', listed: [{ id: '10039' }] }], []));
-    expect((await f.ctx.read('boards'))[0]?.projectIds).toEqual(['10039', '10036']);
+    expect((await f.ctx.read('boards'))[0]?.projectIds).toEqual(['10036', '10039']);
+    expect(f.ctx.counter.calls).toBe(2 + 2);
   });
 });
 

@@ -4,11 +4,11 @@
   "change": {
     "kind": "delete"
   },
-  "asOf": "2026-12-21T14:07:22.634Z",
+  "asOf": "2026-12-21T17:06:16.111Z",
   "totals": {
     "BREAKS": 5,
-    "MAY_CHANGE": 1,
-    "COSMETIC": 4,
+    "MAY_CHANGE": 2,
+    "COSMETIC": 3,
     "NONE": 0
   },
   "notCovered": [
@@ -22,7 +22,7 @@
     "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
     "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)"
   ],
-  "headline": "Deleting \"Severity\" breaks 5 things across 2 projects (any values stored in 2 projects); 1 thing may change.",
+  "headline": "Deleting \"Severity\" breaks 5 things across 2 projects (any values stored in 2 projects); 2 things may change.",
   "groups": [
     {
       "area": "data",
@@ -127,7 +127,7 @@
           ],
           "what": "Validator \"Field required\" on transition \"Start work\" (to \"In Progress\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
           "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=21",
-          "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows a screen; workflow scheme \"Quillbrook incident workflow scheme\"; tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back",
+          "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows a screen; workflow scheme \"Quillbrook incident workflow scheme\"; tested for a built-in required-field validator: it keeps naming the field while the field is in the trash, and restoring the field brings the old behaviour back",
           "summary": "Start work stops requiring Severity while the field is in the trash",
           "consequence": "Transition \"Start work\" no longer requires \"Severity\" while the field is in the trash: Jira lets it complete without a value; workflow \"Quillbrook incident workflow\" is used in APPS, ITS"
         },
@@ -144,7 +144,7 @@
           ],
           "what": "Post function \"Update field\" on transition \"Reopen\" (to \"To Do\") in workflow \"Quillbrook incident workflow\" names \"Severity\"",
           "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=41",
-          "evidence": "system:update-field at parameters.field; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"; tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back",
+          "evidence": "system:update-field at parameters.field; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"; tested for a built-in Update field post function: it keeps naming the field while the field is in the trash, and restoring the field brings the old behaviour back",
           "summary": "Reopen fails while Severity is in the trash",
           "consequence": "Transition \"Reopen\" fails while the field is in the trash: Jira answers with a 422, \"We can't perform this action because a rule in this work item's workflow references the Severity field, which is in the trash. Ask your Jira admin to restore the field or remove the rule from the workflow.\" (the wording Jira gave when a post function named a different field in the trash); workflow \"Quillbrook incident workflow\" is used in APPS, ITS"
         }
@@ -194,7 +194,7 @@
           "consequence": "\"Jira Service Management Field Configuration Scheme for Space ITS\" keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was"
         },
         {
-          "effect": "COSMETIC",
+          "effect": "MAY_CHANGE",
           "area": "fieldSchemes",
           "rule": "F-10",
           "objectKind": "fieldScheme",
@@ -206,8 +206,8 @@
           "what": "Field scheme \"Quillbrook Apps field scheme\" holds \"Severity\" (required); used by APPS",
           "link": null,
           "evidence": "required=true; workTypes=all; remove=allowed; changeRequired=allowed",
-          "summary": "Stays listed in the scheme while the field is in the trash",
-          "consequence": "\"Quillbrook Apps field scheme\" keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was"
+          "summary": "Creates in APPS may still require Severity while it is in the trash (not tested)",
+          "consequence": "\"Quillbrook Apps field scheme\" keeps listing the field while it is in the trash (Jira's API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was; it is required there; whether Jira still refuses creates in APPS without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it), and the entry cannot be made optional meanwhile"
         }
       ]
     },

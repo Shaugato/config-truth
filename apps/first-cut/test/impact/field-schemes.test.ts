@@ -59,7 +59,7 @@ describe('index on a field-schemes snapshot', () => {
 });
 
 describe('delete and rename on a field-schemes site', () => {
-  it('delete Severity: values only where a scheme holds it; one item per filter; the field scheme rows are cosmetic (F-10)', () => {
+  it('delete Severity: values only where a scheme holds it; one item per filter; the field scheme rows are cosmetic (F-10), but one that requires the field may change', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'delete' });
     expect(items(r, 'data')[0]?.projectKeys).toEqual(['APPS', 'ITS']);
     expect(items(r, 'jql').map(label)).toEqual(['BREAKS F-06 10052 APPS,ITS', 'BREAKS F-06 10053 APPS,ITS']);
@@ -72,18 +72,18 @@ describe('delete and rename on a field-schemes site', () => {
     expect(items(r, 'boards').map(label)).toEqual(['BREAKS F-06 42 APPS,ITS']);
     expect(items(r, 'workflows').map(label)).toEqual([`MAY_CHANGE F-09 ${WORKFLOW}/21 APPS,ITS`, `BREAKS F-09 ${WORKFLOW}/41 APPS,ITS`]);
     expect(items(r, 'workflows')[0]?.evidence).toContain('workflow scheme "Quillbrook incident workflow scheme"');
-    expect(items(r, 'fieldSchemes').map(label)).toEqual(['COSMETIC F-10 35 ITS', 'COSMETIC F-10 36 APPS']);
+    expect(items(r, 'fieldSchemes').map(label)).toEqual(['COSMETIC F-10 35 ITS', 'MAY_CHANGE F-10 36 APPS']);
     expect(items(r, 'fieldSchemes')[1]).toMatchObject({
       objectKind: 'fieldScheme', objectName: 'Quillbrook Apps field scheme', link: null,
       what: 'Field scheme "Quillbrook Apps field scheme" holds "Severity" (required); used by APPS',
-      consequence: '"Quillbrook Apps field scheme" keeps listing the field while it is in the trash (Jira\'s API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was',
-      summary: 'Stays listed in the scheme while the field is in the trash',
+      consequence: '"Quillbrook Apps field scheme" keeps listing the field while it is in the trash (Jira\'s API lists no allowed operations for that entry meanwhile), and restoring the field brings its place back as it was; it is required there; whether Jira still refuses creates in APPS without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it), and the entry cannot be made optional meanwhile',
+      summary: 'Creates in APPS may still require Severity while it is in the trash (not tested)',
     });
     expect(items(r, 'contexts')[0]?.what).toBe('Context "Default field context for Severity" holds the options and default-value setting of "Severity" for every project, all issue types (field schemes decide where the field is available)');
     expect(items(r, 'contexts')[0]?.projectKeys).toEqual(['APPS', 'ITS']);
     expect(r.groups.map((g) => g.area)).toEqual(['data', 'jql', 'boards', 'workflows', 'automation', 'screens', 'fieldSchemes', 'contexts']);
     // one item per automation rule (the seeded rule has three references)
-    expect(r.headline).toBe('Deleting "Severity" breaks 6 things across 2 projects (any values stored in 2 projects); 1 thing may change.');
+    expect(r.headline).toBe('Deleting "Severity" breaks 6 things across 2 projects (any values stored in 2 projects); 2 things may change.');
   });
 
   it('delete Target release date: the filter naming it twice is one item, quoted as Jira names the clause; three scheme rows', () => {
@@ -123,7 +123,7 @@ describe('removeFromScreen on a field-schemes site', () => {
     const f26 = items(r, 'screens').filter((i) => i.rule === 'F-26');
     expect(f26.map(label)).toEqual(['BREAKS F-26 10036 APPS']);
     expect(f26[0]?.what).toBe('"Severity" is required in APPS by field scheme "Quillbrook Apps field scheme", and screen "Quillbrook incident screen" is its create screen');
-    expect(f26[0]?.consequence).toBe('Jira refuses to create issues in APPS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "Quillbrook incident screen", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira\'s create metadata are not told about it; users in APPS no longer see the field on create/edit/view as mapped');
+    expect(f26[0]?.consequence).toBe('Jira refuses to create issues in APPS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "Quillbrook incident screen", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira\'s create metadata are not told about it; users in APPS no longer see the field on this screen when creating, editing or viewing issues');
     // one item per project: APPS is the BREAKS row only, ITS the cosmetic one
     expect(items(r, 'screens').map(label)).toEqual([`COSMETIC F-32 ${QSCREEN.incident} APPS,ITS`, 'BREAKS F-26 10036 APPS', 'COSMETIC F-10 10039 ITS']);
     expect(r.totals).toEqual({ BREAKS: 2, MAY_CHANGE: 0, COSMETIC: 2, NONE: 0 });
@@ -135,7 +135,7 @@ describe('removeFromScreen on a field-schemes site', () => {
     const s = fs();
     s.fieldSchemeItems[0] = { ...s.fieldSchemeItems[0]!, isRequired: false, workTypeRequired: [{ workTypeId: WT.bug, isRequired: true }] };
     const r = impactOf(s, QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
-    expect(items(r, 'screens').find((i) => i.rule === 'F-26')?.consequence).toBe('Jira refuses to create "Bug" issues in APPS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "Quillbrook incident screen", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira\'s create metadata are not told about it; users in APPS no longer see the field on create/edit/view as mapped');
+    expect(items(r, 'screens').find((i) => i.rule === 'F-26')?.consequence).toBe('Jira refuses to create "Bug" issues in APPS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "Quillbrook incident screen", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it, and integrations that read Jira\'s create metadata are not told about it; users in APPS no longer see the field on this screen when creating, editing or viewing issues');
   });
 
   it('an optional field breaks no creation; a screenless validator blocks where no edit screen holds the field (F-30)', () => {

@@ -170,5 +170,37 @@
   "unlistedContextProjectIds": [],
   "unreachedConfigIds": null,
   "idleSchemes": [],
+  "summary": {
+    "field": {
+      "id": "customfield_10117",
+      "name": "Effort points",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:float",
+      "schemaType": "number",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:exactnumber",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": null,
+      "clauseNames": [
+        "Effort points[Number]",
+        "Effort points",
+        "cf[10117]"
+      ]
+    },
+    "projectReach": 2,
+    "counts": {
+      "screens": 0,
+      "fieldConfigs": 2,
+      "workflowRules": 0,
+      "filters": 0,
+      "boards": 0,
+      "requestTypes": 0,
+      "automationRules": 0
+    },
+    "dependents": 2
+  },
   "liveDescription": "Relative effort agreed in planning."
 }

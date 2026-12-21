@@ -9,8 +9,9 @@
 // A new stage is not started once less than STAGE_START_RESERVE_MS of the budget is left, so a stage that starts late
 // still has the reserve (plus Forge's 300 s past the budget) before the hard kill.
 import type { JiraFetch } from '../jira/fetch';
-import type { CrawlStatus, Snapshot, Stage, StageMeta } from '../model/types';
-import { STAGES } from '../model/types';
+import { JiraLongWaitError, longWaitCause, longWaitTime } from '../jira/fetch';
+import type { CrawlStatus, JqlFieldRef, Snapshot, Stage, StageMeta } from '../model/types';
+import { STAGES, STAGE_OUTPUTS } from '../model/types';
 import type { SnapshotStore } from '../store/snapshot-store';
 import { SKIP_MARKER, SKIP_MODEL_MARKER, addWarning } from './shared';
 import type { ArrayKey, StageContext, StageRunner } from './stage';
@@ -44,6 +45,8 @@ export interface ConsumerDeps {
    * them, so by default a failed run's finish removes them.
    */
   keepFailedRun?: boolean;
+  /** bytes one invocation's slice of the search for runs earlier versions stored may read (default LEGACY_LISTING_SLICE_BYTES) */
+  legacySliceBytes?: number;
 }
 
 export const DEFAULT_BUDGET_MS = 600_000;
@@ -207,8 +210,8 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
 
   let stage: Stage | null = await acceptEvent(event, status, deps, log);
   if (stage === null) return { ran, handedOver: false };
-  // the run has written nothing yet: the one time a listing of ct:snap: reads only the runs already stored
-  if (STAGES.every((s) => status.stages[s].status === 'pending')) await indexLegacyRuns(deps, log);
+  // until the runs earlier versions stored are all in the run index: one bounded slice of that search per invocation
+  await indexLegacyRuns(deps, log);
   let cursor: string | null = event.stage ? (event.cursor ?? null) : null;
 
   while (stage !== null) {
@@ -250,29 +253,40 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
       stages: status.stages,
     };
 
+    // the cursor of a checkpoint the stage returned; handed over after the try, so that a refused queue push (or a KVS
+    // error while saving) is not taken for the stage failing: it propagates to the caller, which marks the run failed
+    // and unpublished (markRunFailed), as a refused push between two stages does
+    let checkpoint: string | null = null;
     try {
       const result = await runner.run(ctx);
       meta.calls += counter.calls;
       meta.count = result.count;
       if (!result.done) {
-        status.lastEventAt = deps.now().toISOString();
-        await save(deps, status);
-        log(`${stage}: checkpoint at ${result.cursor} after ${counter.calls} calls; handing over`);
-        await handOver(deps, { runId: status.runId, stage, cursor: result.cursor });
-        return { ran, handedOver: true };
+        checkpoint = result.cursor;
+      } else {
+        meta.status = wasSkipped(stage, meta) ? 'skipped' : 'done';
+        meta.finishedAt = deps.now().toISOString();
+        log(`${stage}: ${meta.status}, ${result.count} records in ${counter.calls} calls`);
       }
-      meta.status = wasSkipped(stage, meta) ? 'skipped' : 'done';
-      meta.finishedAt = deps.now().toISOString();
-      log(`${stage}: ${meta.status}, ${result.count} records in ${counter.calls} calls`);
     } catch (e) {
       meta.calls += counter.calls;
       meta.status = 'failed';
       meta.finishedAt = deps.now().toISOString();
-      meta.error = errorLine(e);
+      meta.error = e instanceof JiraLongWaitError ? longWaitStageError(e) : errorLine(e);
       log(`${stage}: failed: ${meta.error}`);
+      await dropFailedStageRecords(deps.store, status.runId, stage, meta, log);
+      if (e instanceof JiraLongWaitError) {
+        await stopForLongWait(deps, status, stage, e, log);
+        return { ran, handedOver: false };
+      }
     }
     status.lastEventAt = deps.now().toISOString();
     await save(deps, status);
+    if (checkpoint !== null) {
+      log(`${stage}: checkpoint at ${checkpoint} after ${counter.calls} calls; handing over`);
+      await handOver(deps, { runId: status.runId, stage, cursor: checkpoint });
+      return { ran, handedOver: true };
+    }
 
     stage = nextStage(status, stage);
     cursor = null;
@@ -285,6 +299,98 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
 
   if (allTerminal(status)) await finish(deps, status, log);
   return { ran, handedOver: false };
+}
+
+/**
+ * The rows of the array the filters and boards stages share (STAGE_OUTPUTS: jqlFieldRefs) that each of them writes: the
+ * filters stage the filter rows, the boards stage the quick filter and sub-filter rows.
+ */
+const SHARED_REF_OWNER: Partial<Record<Stage, (r: JqlFieldRef) => boolean>> = {
+  filters: (r) => r.sourceKind === 'filter',
+  boards: (r) => r.sourceKind !== 'filter',
+};
+
+/**
+ * A failed stage leaves nothing in the run: the records it stored at earlier checkpoints, or earlier in the invocation
+ * that failed, are removed, and its count becomes 0. Otherwise a run published with that stage failed (finish publishes
+ * whenever the core stages are done; stopForLongWait too when no snapshot is stored yet) would serve part of the stage:
+ * every report lists the stage under Not covered as "<Stage> were not read: <reason>", and would still show rows built
+ * from the part read (a filter that breaks, while filters "were not read"), with nothing saying the list stops part way.
+ * jqlFieldRefs, which the filters and boards stages share, loses only the failed stage's rows (SHARED_REF_OWNER). A core
+ * stage's records stay: its failure fails the run, which is never published, and scripts/crawl-local.ts (keepFailedRun)
+ * dumps what such a run read. A KVS error here is thrown: runCrawlEvent's caller then marks the run failed
+ * (markRunFailed), so a run holding part of a failed stage is never published. Answers how many records were removed
+ * (null when a stored array recorded no count).
+ */
+export async function dropFailedStageRecords(store: SnapshotStore, runId: string, stage: Stage, meta: StageMeta, log: (l: string) => void): Promise<number | null> {
+  if (CORE_STAGES.includes(stage)) return 0;
+  let removed: number | null = 0;
+  for (const key of STAGE_OUTPUTS[stage]) {
+    const count = await store.arrayCount(runId, key as ArrayKey);
+    if (count === 0) continue;
+    if (key === 'jqlFieldRefs') {
+      const owned = SHARED_REF_OWNER[stage];
+      if (owned === undefined) throw new Error(`${stage}: no owner rule for the shared jqlFieldRefs rows`);
+      const refs = await store.readArray(runId, 'jqlFieldRefs');
+      const kept = refs.filter((r) => !owned(r));
+      if (kept.length === refs.length) continue;
+      await store.writeArray(runId, 'jqlFieldRefs', kept);
+      if (removed !== null) removed += refs.length - kept.length;
+      continue;
+    }
+    await store.writeArray(runId, key as ArrayKey, []);
+    removed = removed === null || count === null ? null : removed + count;
+  }
+  meta.count = 0;
+  if (removed !== 0) {
+    log(`${stage}: ${removed === null ? 'the' : removed} records it stored before it failed were removed from the run, so reports show the stage as not read`);
+  }
+  return removed;
+}
+
+/**
+ * The error a stage records when Jira answered with a long wait (JiraLongWaitError: the hourly app quota is spent, or a
+ * Retry-After over a minute): what happened and when a new crawl can work, in the words the status page shows.
+ */
+export function longWaitStageError(e: JiraLongWaitError): string {
+  return `${longWaitCause(e.wait)}, so the crawl stopped. Start a new crawl after ${longWaitTime(e.wait, e.at)}`;
+}
+
+/** The warning each stage not yet read gets when the crawl stopped for a long wait. */
+export function longWaitSkipWarning(stage: Stage, e: JiraLongWaitError): string {
+  return `${stage}: not read because ${longWaitCause(e.wait)}`;
+}
+
+/**
+ * Ends the run after `failedStage` got a long wait from Jira: every call until then gets the same answer, so no later
+ * stage is started (each would fail on its first call, after waiting for nothing). Each stage not yet read is skipped
+ * with longWaitSkipWarning. When a snapshot is stored, the run fails and is not published: the stored snapshot stays,
+ * rather than one where the stages after the stop are missing. With none stored the run ends as any other does
+ * (finish): published when its core stages are done, so the stages read before the stop are shown, and the stopped
+ * ones are in Not covered.
+ */
+async function stopForLongWait(deps: ConsumerDeps, status: CrawlStatus, failedStage: Stage, e: JiraLongWaitError, log: (l: string) => void): Promise<void> {
+  const at = deps.now().toISOString();
+  for (const s of STAGES) {
+    const m = status.stages[s];
+    if (s === failedStage || isTerminal(m)) continue;
+    m.status = 'skipped';
+    m.finishedAt = at;
+    m.warnings.push(longWaitSkipWarning(s, e));
+  }
+  status.lastEventAt = at;
+  log(`run ${status.runId} stopped at ${failedStage}: ${longWaitStageError(e)}`);
+  const latest = await deps.store.getLatest();
+  if (latest === null || latest.runId === status.runId) {
+    await save(deps, status);
+    await finish(deps, status, log);
+    return;
+  }
+  status.finishedAt = at;
+  status.state = 'failed';
+  await save(deps, status);
+  log(`run ${status.runId} failed: the snapshot of run ${latest.runId} stays`);
+  await removeOtherRuns(deps, [latest.runId, ...(deps.keepFailedRun ? [status.runId] : [])], log);
 }
 
 async function save(deps: ConsumerDeps, status: CrawlStatus): Promise<void> {
@@ -357,14 +463,18 @@ async function removeOtherRuns(deps: ConsumerDeps, keep: readonly string[], log:
 }
 
 /**
- * Indexes the runs earlier versions stored (SnapshotStore indexLegacyRuns), when a run starts. A KVS error is logged,
- * not thrown: the crawl goes on, and the next crawl start tries again.
+ * Indexes the runs earlier versions stored (SnapshotStore indexLegacyRuns: the latest snapshot by name, the others by a
+ * listing of ct:snap: read one bounded slice per invocation), at each crawl invocation until that is done. A KVS error
+ * is logged, not thrown: the crawl goes on, and the next invocation goes on with the search.
  */
 async function indexLegacyRuns(deps: ConsumerDeps, log: (l: string) => void): Promise<void> {
   try {
-    const found = await deps.store.indexLegacyRuns();
-    if (found.length > 0) log(`runs an earlier version of the app stored: ${found.join(', ')}; a finished crawl removes them, except the latest snapshot`);
+    const r = await deps.store.indexLegacyRuns(deps.legacySliceBytes);
+    if (r.found.length > 0) log(`runs an earlier version of the app stored: ${r.found.join(', ')}; a finished crawl removes them, except the latest snapshot`);
+    if (r.error !== undefined) log(`runs an earlier version of the app stored could not all be looked for now (${errorLine(r.error)}); the search goes on at the next invocation`);
+    else if (r.gaveUp) log('the search for runs an earlier version of the app stored was given up after too many invocations; keys of a run it did not reach may stay stored');
+    else if (!r.done) log('the search for runs an earlier version of the app stored goes on at the next invocation');
   } catch (e) {
-    log(`runs an earlier version of the app stored could not be looked for now (${errorLine(e)}); they are looked for when the next crawl starts`);
+    log(`runs an earlier version of the app stored could not all be looked for now (${errorLine(e)}); the search goes on at the next invocation`);
   }
 }

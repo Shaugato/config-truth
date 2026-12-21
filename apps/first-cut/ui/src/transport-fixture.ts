@@ -1,13 +1,13 @@
 // The fixture transport: answers every method from the in-memory Quillbrook snapshot through the real engine and the
 // resolver's own payload checks, change checks, import merge and error answer (src/resolver-deps.ts), so the page can be
 // opened as static/admin/index.html?fixture=1 outside Forge and shows the same answers, refusals and messages included. A started crawl advances one stage per
-// crawl.status poll (about 3 s each on the Overview), so the activity trace can be watched and screenshotted.
+// crawl.status poll (every 3 s on the Overview in fixture mode: Overview.tsx POLL_TIMING.fixtureMs), so the activity trace can be watched and screenshotted.
 import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
-import { fieldSummaries, impactOf } from '../../src/impact/engine';
+import { fieldSummaries } from '../../src/impact/engine';
 import type { CrawlStatus, Snapshot, Stage } from '../../src/model/types';
 import { STAGES, emptySnapshot, numericFieldId } from '../../src/model/types';
 import {
-  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, packImpactReport, parseChange, parseValueCountPayload,
+  VALUE_COUNT_APPROXIMATE_NOTE, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, packImpactReport, pageImpactOf, parseChange, parseValueCountPayload,
   toAnswerError, uncountableAnswer,
 } from '../../src/resolver-deps';
 import type { FieldOptionsAnswer } from '../../src/resolver-deps';
@@ -121,7 +121,7 @@ export class FixtureBackend {
         const snap = this.snapshotOrThrow();
         checkChangeAgainst(snap, change, fieldId);
         // as the resolver sends it (the page's useAnswer unpacks it)
-        return packImpactReport(impactOf(snap, fieldId, change));
+        return packImpactReport(pageImpactOf(snap, fieldId, change));
       }
       case 'field.options': {
         const fieldId = fieldIdOf(payload);

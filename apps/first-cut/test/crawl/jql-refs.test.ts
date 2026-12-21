@@ -86,8 +86,36 @@ describe('findJqlFieldRefs', () => {
     expect(refs('"Project[AtlassianProject]" is not EMPTY', fields, system)).toEqual([
       { fieldId: 'customfield_10042', form: 'NAME', asWritten: '"Project[AtlassianProject]"', place: 'where' },
     ]);
+    // unquoted, Jira reads it as the system clause `project` (read-only probe on the test site, 22 Dec 2026: it counted
+    // PAPI's issues for `= PAPI` and every issue for `is not EMPTY`), so it names no custom field
+    expect(refs('Project[AtlassianProject] is not EMPTY', fields, system)).toEqual([]);
+    expect(refs('Project[AtlassianProject] = PAPI ORDER BY Project[AtlassianProject]', fields, system)).toEqual([]);
     // with no system fields recorded (a partial crawl) the display name still is not a clause name of the field
     expect(refs('project = APPS', fields, [])).toEqual([]);
+  });
+
+  it('reads a quoted name with the bracket outside the quotes, "Project"[AtlassianProject], as the system clause project', () => {
+    // read-only probe on the test site, 22 Dec 2026: `"Project"[AtlassianProject] = APPS` counted APPS's 12 issues,
+    // `... in (APPS, ITS)` 20 and `... is not EMPTY` every issue, and strict jql/parse gave it the same field structure as
+    // unquoted `Project[AtlassianProject]`; only the whole quoted `"Project[AtlassianProject]"` is custom field "Project"
+    const atlassianProject = { id: 'customfield_10042', name: 'Project', clauseNames: ['cf[10042]', 'Project[AtlassianProject]'] };
+    const fields = [...FIELDS, atlassianProject];
+    const system = [...SYSTEM_FIELDS, { id: 'project', name: 'Project', clauseNames: ['project', 'spaceJira'] }];
+    expect(refs('"Project"[AtlassianProject] = APPS', fields, system)).toEqual([]);
+    expect(refs("'Project' [AtlassianProject] in (APPS, ITS) ORDER BY \"Project\"[AtlassianProject]", fields, system)).toEqual([]);
+    expect(refs('"Project"[AtlassianProject] = APPS AND Severity = "S1 Critical"', fields, system)).toEqual([
+      { fieldId: 'customfield_10001', form: 'NAME', asWritten: 'Severity', place: 'where' },
+    ]);
+    // the saved-filter clause the same way: `"filter"[x] = 10052` is `filter = 10052`, never a field
+    expect(refs('"filter"[x] = 10052', fields, system)).toEqual([]);
+    // a quoted custom field name with a key outside the quotes is still that field (`"Customer impact"[x]`)
+    expect(refs('"Severity"[Dropdown] = "S1 Critical"', fields, system)).toEqual([
+      { fieldId: 'customfield_10001', form: 'NAME', asWritten: '"Severity"[Dropdown]', place: 'where' },
+    ]);
+    // the whole quoted name is still the custom field
+    expect(refs('"Project[AtlassianProject]" = APPS', fields, system)).toEqual([
+      { fieldId: 'customfield_10042', form: 'NAME', asWritten: '"Project[AtlassianProject]"', place: 'where' },
+    ]);
   });
 
   it('indexes a custom field under its clause names only, never under its display name', () => {

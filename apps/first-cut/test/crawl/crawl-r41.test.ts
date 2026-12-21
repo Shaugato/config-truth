@@ -208,10 +208,10 @@ describe('a saved-filter clause naming a filter the crawl did not read reaches N
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('boards: the board project list is refused', () => {
-  it('keeps the warning and stores the projects its read filter JQL names, so a change in ITS reaches the board', async () => {
+  it('is not asked for when the read filter JQL names the projects: they are stored, so a change in ITS reaches the board', async () => {
     const { f, boards } = await runBoards(boardRoutes(42, '10052', null), [f10052]);
-    expect(f.warnings).toEqual(['boards: 403 on /rest/agile/1.0/board/42/project; the projects board 42 (Board 42) shows issues from could not be read']);
-    expect(gapWarnings(meta('boards', 'done', f.warnings))).toEqual(f.warnings);
+    expect(f.warnings).toEqual([]);
+    expect(gapWarnings(meta('boards', 'done', f.warnings))).toEqual([]);
     expect([...(boards[0]?.projectIds ?? [])].sort()).toEqual(['10036', '10039']);
     // Effort points leaves ITS's scheme: the board estimates ITS issues with it
     const snap = schemesSnapshot(boards, [f10052]);

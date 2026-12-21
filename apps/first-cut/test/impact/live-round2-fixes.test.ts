@@ -85,7 +85,7 @@ describe('5. removeFromScreen x a required-field validator on that transition sc
   it('BREAKS says "from Jira\'s screens" and that a REST edit can still set the field (E5)', () => {
     const start = items(impactOf(fs(), QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident }), 'workflows').find((i) => i.objectId === `${WORKFLOW}/21`);
     expect(start).toMatchObject({ effect: 'BREAKS', rule: 'F-30', projectKeys: ['APPS', 'ITS'] });
-    expect(start?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Start work" from Jira\'s screens in APPS, ITS: the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)');
+    expect(start?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Start work" from Jira\'s screens in APPS, ITS: the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
   });
 
   it('where another edit screen still holds the field, the value can be set there first: MAY_CHANGE', () => {
@@ -304,7 +304,8 @@ describe('20. the Fields page scheme count matches the counted scheme rows of de
     expect(count).toBe(2);
     for (const change of [{ kind: 'delete' }, { kind: 'rename', newName: 'Impact level' }] as const) {
       const rows = items(impactOf(s, QF.severity, change), 'fieldSchemes');
-      expect(rows.map((i) => `${i.objectId} ${i.effect}`)).toEqual([`${QS.ctsit} NONE`, `${QS.its} COSMETIC`, `${QS.apps} COSMETIC`]);
+      // scheme 36 requires Severity: its row may change on delete (whether Jira still asks for it was not tested)
+      expect(rows.map((i) => `${i.objectId} ${i.effect}`)).toEqual([`${QS.ctsit} NONE`, `${QS.its} COSMETIC`, `${QS.apps} ${change.kind === 'delete' ? 'MAY_CHANGE' : 'COSMETIC'}`]);
       expect(rows.filter((i) => i.effect !== 'NONE')).toHaveLength(count);
       expect(rows[0]?.consequence).toContain('no live project uses this scheme, so nobody sees a change there');
     }

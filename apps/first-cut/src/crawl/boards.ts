@@ -5,16 +5,18 @@
 // The lists are merged by id. A 400/401/403/404 on the service-desk list is a warning when a service-desk project was
 // recorded (its boards are missing), else a log line; on a resume it keeps the stored boards located in a
 // service-desk project. Per board: GET /rest/agile/1.0/board/{id}/configuration (400/403/404: a warning, and the board's other
-// reads are skipped), /quickfilter (paged) and /project (paged; 400/403/404 is a warning and an empty list, from which
-// the filter's JQL still decides as below; with neither the configuration nor the filter read, BoardRec.projectIds
-// stays empty, which it reads as unread). Projects: Jira lists a project for a board when the board's filter JQL guarantees issues
-// from it, or when an issue of it is on the board now (jira-software.json, /board/{boardId}/project), so the list alone
-// cannot tell "names no project" from "names projects". The filter's JQL decides (jqlProjectSet): with a guaranteed
-// project set, BoardRec.projectIds is the list plus the projects the JQL names (an AND-ed `filter = 10052` limits them
+// reads are skipped), /quickfilter (paged) and, only when the board's filter JQL was not read (no configuration, no
+// filter, the filter could not be read, or its JQL names a project value no recorded project matches), /project (paged; 400/403/404 is a warning and an empty list; with neither
+// the configuration nor the filter read, BoardRec.projectIds stays empty, which it reads as unread). Projects: Jira
+// lists a project for a board when the board's filter JQL guarantees issues from it, or when an issue of it is on the
+// board now (jira-software.json, /board/{boardId}/project), so the list alone cannot tell "names no project" from
+// "names projects", and with the JQL read it adds nothing the JQL does not give: a project limit holds every project
+// the list could name, and with none every recorded project is stored. The filter's JQL decides (jqlProjectSet): with a guaranteed
+// project set, BoardRec.projectIds is the projects the JQL names (plus the list, when it was read; an AND-ed `filter = 10052` limits them
 // as filter 10052's where clause does; a project clause is `project` or any clause name GET /field gives the system
 // project field, `spaceJira` on the test site, and a bracketed `project[x]` / `filter[x]` reads as `project` / `filter`: the
 // same rule as the engine's jqlProjectScope and headIs, jqlClauseHeadsOf); with none (no project clause,
-// or one inside an OR, negated, or by function), every project the projects stage recorded plus the list (test-site board 43,
+// or one inside an OR, negated, or by function), every project the projects stage recorded (test-site board 43,
 // filter '"Target release date" <= endOfMonth(1) ...'). A filter naming only a deleted project gives an empty set: the
 // board shows nothing. When the filter's JQL was not read, an empty list records every project (logged). A board
 // filter the filters stage did not store is read by id (GET /rest/api/3/filter/{id}, for the projects) and is always a
@@ -26,7 +28,8 @@
 // where-clause rows of the filters they name (filter-inclusions.ts). Writes `boards`; APPENDS board-sourced rows to the
 // `jqlFieldRefs` the filters stage wrote (the board's main filter is covered there). A 401/403/404 on the software list
 // of a fresh run means no Jira Software: boards is written empty and jqlFieldRefs is left as it was; on a resume it
-// fails the stage, so the boards read before the checkpoint stay and the stage does not read as unlicensed. Cursor:
+// fails the stage, so it does not read as unlicensed (the consumer then removes the boards read before the checkpoint:
+// dropFailedStageRecords). Cursor:
 // `<seq>:<id of the last board read>`; a resume lists the boards again and reads every listed board the store does not
 // hold yet (never an index into the new list, which a board deleted since the checkpoint would shift), and drops
 // stored boards (and their refs) no longer listed.
@@ -156,6 +159,15 @@ async function fillBoard(ctx: StageContext, board: BoardRec, inputs: BoardInputs
     if (!o || id === null) continue;
     board.quickFilters.push({ id, name: str(o['name']) ?? '', jql: redactJqlUsers(str(o['jql']) ?? '', inputs.users) });
   }
+  // With the configuration and the filter read, the filter's JQL alone decides (boardProjectIds): Jira's list holds only
+  // projects the JQL guarantees or whose issues are on the board now, which the JQL's project limit already holds (or,
+  // with no limit, every recorded project does), so the call would change nothing. It is still made when the JQL names
+  // a project value no recorded project matches (one the projects stage did not record, or a deleted one): then the
+  // JQL's set can be short of what Jira lists.
+  if (cfgRead && board.filterId !== null && filter !== null && namesOnlyRecordedProjects(filter, inputs)) {
+    board.projectIds = boardProjectIds(ctx, board, [], cfgRead, filter, inputs);
+    return;
+  }
   let projects: unknown[];
   try {
     projects = await collect(pageOffset<unknown>(ctx.fetch, `${base}/project`, PAGE, fetchOpts(ctx)));
@@ -203,6 +215,21 @@ async function boardFilter(ctx: StageContext, board: BoardRec, filterId: string,
   }
   ctx.warn(`boards: the filter ${filterId} (${late.name}) of ${label(board)} is not among the filters read: its JQL was read for the board's projects only, so the fields it names are not in the reports`);
   return late;
+}
+
+/**
+ * True when every project value the filter's JQL names (through saved-filter clauses too) is a recorded project's id,
+ * key or name, so the JQL's project set (jqlProjectSet) is whole and Jira's /project list cannot add to it.
+ */
+function namesOnlyRecordedProjects(filter: FilterRec, inputs: BoardInputs): boolean {
+  const resolve = projectResolver(inputs.projects);
+  let unmatched = false;
+  jqlProjectSet(filter.jql, (value) => {
+    const id = resolve(value);
+    if (id === null) unmatched = true;
+    return id;
+  }, includedFilters(inputs), inputs.heads);
+  return !unmatched;
 }
 
 /** BoardRec.projectIds from Jira's list and the board filter's JQL (see the header). */
@@ -286,7 +313,7 @@ export const boardsStage: StageRunner = {
     const fields = await ctx.read('fields');
     const systemFields = await ctx.read('systemFields');
     const filters = await ctx.read('filters');
-    const inputs: BoardInputs = { projects, filtersById: new Map(filters.map((f) => [f.id, f])), lateFilters: new Map(), users: jqlUserFieldsOf(fields, systemFields), heads: jqlClauseHeadsOf(fields, systemFields) };
+    const inputs: BoardInputs = { projects, filtersById: new Map(filters.map((f) => [f.id, f])), lateFilters: new Map(), users: jqlUserFieldsOf(fields, systemFields), heads: jqlClauseHeadsOf(systemFields) };
     const filterRefs = new Map<string, JqlFieldRef[]>();
     for (const r of existingRefs) if (r.sourceKind === 'filter') filterRefs.set(r.sourceId, [...(filterRefs.get(r.sourceId) ?? []), r]);
     // An unread inclusion is a warning (it reaches Not covered) unless the filters stage itself was not read: then Not

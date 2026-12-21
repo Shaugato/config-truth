@@ -11,11 +11,12 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Answer, MethodName } from '../../src/api';
 import type { Snapshot } from '../../src/model/types';
+import { STAGES } from '../../src/model/types';
 import { CONFIG, F, P, quillbrookSnapshot } from '../fixtures/snapshot';
 import { notCovered } from '../../src/impact/text';
 import { impactOf } from '../../src/impact/engine';
 import type { ChangeSpec } from '../../src/impact/types';
-import { FIELD_NAME_MAX, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, SAME_NAME_REFUSAL } from '../../src/resolver-deps';
+import { FIELD_NAME_MAX, LOCKED_CONTEXT_REFUSAL, LOCKED_FIELD_REFUSAL, NAME_TOO_LONG_REFUSAL, SAME_NAME_REFUSAL } from '../../src/resolver-deps';
 import { readableDates } from '../../ui/src/format';
 import { unseenProjectWarning } from '../../src/crawl/field-schemes';
 import { FX_FIELD, FX_SCHEME, fixtureSnapshot } from '../../ui/src/fixture-snapshot';
@@ -709,6 +710,48 @@ describe.skipIf(!HAS_JSDOM)('pages', () => {
     expect(opened).toEqual([`https://example.atlassian.net/issues/?jql=${encodeURIComponent('project in (ITS) AND cf[10114] is EMPTY')}`]);
   });
 
+  it('a report row whose issue search is too long for one Jira address has a disabled Open button that says why, and its JQL under Details', async () => {
+    const opened: string[] = [];
+    const base = createFixtureTransport();
+    // 820 four-letter keys: the address is past the length at which Jira answers 414
+    const keys = Array.from({ length: 820 }, (_, i) => `K${String(i).padStart(3, '0')}`.replace(/\d/g, (d) => String.fromCharCode(65 + Number(d))));
+    const longJql = `project in (${keys.join(', ')}) AND cf[10114] is not EMPTY`;
+    const transport: Transport = {
+      ...base,
+      async invoke(method, payload) {
+        const a = await base.invoke(method, payload);
+        if (method !== 'field.impact' || !a.ok) return a;
+        // a "may hold values" row of a scheme with many projects: no evidence of its own, the search only in the link
+        const rep = structuredClone(a.value) as import('../../src/impact/types').ImpactReport;
+        for (const g of rep.groups) for (const it of g.items) if (g.area === 'data' && it.objectKind === 'issues') { it.evidence = null; it.link = `/issues/?jql=${encodeURIComponent(longJql)}`; }
+        return { ok: true, value: rep } as typeof a;
+      },
+      async open(url) {
+        opened.push(url);
+      },
+    };
+    const el = win.document.createElement('div');
+    win.document.body.appendChild(el);
+    const root = client.createRoot(el);
+    const { FieldPage } = await import('../../ui/src/pages/Field');
+    await act(() => root.render(React.createElement(FieldPage, { transport, fieldId: FX_FIELD.severity, baseUrl: 'https://example.atlassian.net', onBack: () => {} })));
+    const m: Mounted = { el, calls: [], unmount: async () => { await act(() => root.unmount()); el.remove(); } };
+    mounted.push(m);
+    await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report');
+    await act(() => chip(el, 'Make required in field scheme').click());
+    await waitFor(() => headline(m).startsWith('Making'), 'the requirement report');
+    const row = [...el.querySelectorAll('tr')].find((r) => (r.textContent ?? '').includes('without a value in "Severity"'));
+    const open = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => (b.textContent ?? '').startsWith('Open'));
+    if (!open) throw new Error('no Open button on the data row');
+    expect(open.disabled).toBe(true);
+    expect(open.title).toBe('No link: this search is too long for one Jira address. Its JQL is under Details.');
+    await act(() => open.click());
+    expect(opened).toEqual([]);
+    const details = row?.querySelector('.row-details');
+    expect(details?.textContent ?? '').toContain('Issue search (too long to open from here)');
+    expect(details?.textContent ?? '').toContain(longJql);
+  });
+
   it('the Automation page says what is sent: every rule id, and for each field reference the rule, the component and the text', async () => {
     const m = await mountPage('automation');
     await settle();
@@ -795,17 +838,17 @@ describe.skipIf(!HAS_JSDOM)('page checks (jsdom, fixture transport)', () => {
   const crawlBtn = (m: Mounted) => [...m.el.querySelectorAll<HTMLButtonElement>('button')].find((b) => /crawl/i.test(b.textContent ?? ''));
   const statusCalls = (m: Mounted) => m.calls.filter((c) => c.method === 'crawl.status').length;
 
-  it('Overview: the "queued … polls every 3 seconds" notice goes once the started run finishes, and says it finished', async () => {
+  it('Overview: the "queued … checks its progress" notice goes once the started run finishes, and says it finished', async () => {
     const m = await mountPage('overview');
     await waitFor(() => crawlBtn(m)?.textContent === 'Start crawl' && crawlBtn(m)?.disabled === false, 'the crawl status');
     await act(() => crawlBtn(m)?.click());
-    await waitFor(() => (m.el.textContent ?? '').includes('queued. This page polls every 3 seconds while it runs.'), 'the queued notice');
+    await waitFor(() => (m.el.textContent ?? '').includes('queued. This page checks its progress while it runs.'), 'the queued notice');
     const runId = m.backend.current?.runId ?? '';
     // the run ends on the backend; the page sees it at its next poll
     for (let i = 0; i < 30 && m.backend.current?.state === 'running'; i++) m.backend.tick();
     expect(m.backend.current?.state).toBe('done');
     await waitFor(() => (m.el.textContent ?? '').includes(`Crawl ${runId} finished and stored its snapshot.`), 'the finished notice', 8000);
-    expect(m.el.textContent).not.toContain('queued. This page polls every 3 seconds');
+    expect(m.el.textContent).not.toContain('queued. This page checks its progress');
     expect(crawlBtn(m)?.textContent).toBe('Start crawl');
   }, 15000);
 
@@ -2225,6 +2268,21 @@ describe.skipIf(!HAS_JSDOM)('Field page on a field-configuration site: Hide and 
     expect(m.el.textContent).not.toContain('every project loses the field');
     expect(chip(m.el, 'Delete').getAttribute('aria-pressed')).toBe('true');
   });
+
+  it('a field Jira locks (Rank): Restrict to projects is disabled with the lock reason, the lock note names the contexts, and no context change is asked for', async () => {
+    const m = await mountPage('field', { fieldId: F.rank, backend: fieldConfigSite() });
+    await waitFor(() => !chip(m.el, 'Remove from screen').title.startsWith('Reading') && !(m.el.textContent ?? '').includes('Reading the field…'), 'the options', 15000);
+    await settle(300);
+    const restrict = chip(m.el, 'Restrict to projects');
+    expect(restrict.disabled).toBe(true);
+    expect(restrict.title).toBe(LOCKED_CONTEXT_REFUSAL);
+    expect(chip(m.el, 'Delete').title).toBe(LOCKED_FIELD_REFUSAL);
+    const text = m.el.textContent ?? '';
+    expect(text).toContain('Jira locks this field, so it cannot be deleted or renamed, and its contexts cannot be changed.');
+    expect(text).not.toMatch(/Restrict to projects[^.]*still appl/);
+    expect(smalls(m).some((s) => s.startsWith('Restrict to projects:'))).toBe(false);
+    expect(impactCalls(m, 'narrowContext')).toEqual([]);
+  });
 });
 
 describe.skipIf(!HAS_JSDOM)('Field page, Restrict to projects: unread contexts are never read as no project or every project, and long key lists are shortened', () => {
@@ -2306,6 +2364,9 @@ describe.skipIf(!HAS_JSDOM)('Field page, Restrict to projects: unread contexts a
       fieldId: F.storyPoints,
       backend: fieldConfigSite((s) => {
         s.projects = [...s.projects, ...extra];
+        // the fixture's Story points estimate is locked, and Jira does not let an admin change a locked field's contexts
+        // (Restrict to projects is refused for it): unlocked here, since this test is about the long key lists
+        for (const f of s.fields) if (f.id === F.storyPoints) f.isLocked = false;
       }),
     });
     await waitFor(() => optionsSettled(m) && !chip(m.el, 'Restrict to projects').disabled, 'the options', 15000);
@@ -2981,5 +3042,36 @@ describe.skipIf(!HAS_JSDOM)('a field the latest snapshot does not hold, and page
     const m = await mountPage('overview');
     await waitFor(() => (m.el.textContent ?? '').includes('Start crawl'), 'the crawl card');
     expect(m.el.textContent).toContain(JIRA_QUOTA_NOTE);
+  });
+
+  it('a crawl that stopped because Jira\u2019s hourly limit is used up: the Overview shows the stage\u2019s time to start again and why each later stage was not read', async () => {
+    const { JiraLongWaitError, jiraLongWaitOf } = await import('../../src/jira/fetch');
+    const { longWaitStageError, longWaitSkipWarning } = await import('../../src/crawl/consumer');
+    const at = new Date('2026-12-20T14:29:13.000Z');
+    const headers: Record<string, string> = { 'ratelimit-reason': 'jira-quota-global-based', 'retry-after': '1847' };
+    const wait = jiraLongWaitOf({ status: 429, headers: { get: (h: string) => headers[h.toLowerCase()] ?? null } }, at);
+    if (!wait) throw new Error('no long wait');
+    const e = new JiraLongWaitError('/rest/api/3/field/customfield_10114/context', '', wait, at);
+    const m = await mountPage('overview', {
+      backend: (b) => {
+        b.start();
+        const c = b.current;
+        if (!c) throw new Error('no run');
+        c.state = 'failed';
+        c.finishedAt = at.toISOString();
+        for (const s of STAGES) {
+          const meta = c.stages[s];
+          if (s === 'projects' || s === 'fields') Object.assign(meta, { status: 'done', startedAt: at.toISOString(), finishedAt: at.toISOString() });
+          else if (s === 'contexts') Object.assign(meta, { status: 'failed', error: longWaitStageError(e), startedAt: at.toISOString(), finishedAt: at.toISOString() });
+          else Object.assign(meta, { status: 'skipped', finishedAt: at.toISOString(), warnings: [longWaitSkipWarning(s, e)] });
+        }
+      },
+    });
+    await waitFor(() => (m.el.textContent ?? '').includes('Start a new crawl after 15:00 UTC'), 'the stopped stage', 15000);
+    const rows = [...m.el.querySelectorAll('tbody tr')].map((r) => r.textContent ?? '');
+    expect(rows.find((r) => r.startsWith('Screens'))).toContain('not read because Jira\u2019s hourly limit on this app\u2019s calls is used up');
+    // a skipped stage here is not the field-model skip ("Not used on this site")
+    expect(m.el.textContent).not.toContain('Not used on this site');
+    expect(m.el.textContent).not.toContain('Jira answered 429 for');
   });
 });

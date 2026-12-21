@@ -158,7 +158,8 @@ describe('boards stage', () => {
         ],
         subFilterJql: null,
       },
-      { id: '2', name: 'Support kanban', type: 'kanban', filterId: '10012', projectKey: 'SUP', projectId: '10001', projectIds: ['10001'], estimationFieldId: null, rankFieldId: 'customfield_10019', quickFilters: [], subFilterJql: BOARD_2_CONFIG_RAW.subQuery.query },
+      // board 2's filter names no project: every recorded project (none are seeded here), and its list is not asked for
+      { id: '2', name: 'Support kanban', type: 'kanban', filterId: '10012', projectKey: 'SUP', projectId: '10001', projectIds: [], estimationFieldId: null, rankFieldId: 'customfield_10019', quickFilters: [], subFilterJql: BOARD_2_CONFIG_RAW.subQuery.query },
       { id: '3', name: 'Orphan board', type: 'kanban', filterId: null, projectKey: null, projectId: null, projectIds: [], estimationFieldId: null, rankFieldId: null, quickFilters: [], subFilterJql: null },
     ]);
     expect(await f.ctx.read('jqlFieldRefs')).toEqual([...FILTER_REFS, ...BOARD_REFS]);
@@ -169,11 +170,12 @@ describe('boards stage', () => {
     expect(jira.calls.filter((c) => c.startsWith('/rest/agile/1.0/board?includePrivate=true'))).toHaveLength(2);
     expect(jira.calls.filter((c) => c.startsWith('/rest/agile/1.0/board?projectTypeLocation=service_desk&includePrivate=true'))).toHaveLength(1);
     expect(jira.calls.filter((c) => c.includes('board/1/quickfilter'))).toHaveLength(2);
-    // one paged project call per board: board 1 takes two pages, boards 2 and 3 one each
+    // the project list is read only where the filter's JQL does not decide: board 1 (its JQL names DEV, which no
+    // recorded project matches here) takes two pages, board 3 (configuration not read) one; board 2 (its read filter
+    // limits no project) none
     expect(jira.calls.filter((c) => /\/board\/\d+\/project\?/.test(c))).toEqual([
       '/rest/agile/1.0/board/1/project?startAt=0&maxResults=50',
       '/rest/agile/1.0/board/1/project?startAt=1&maxResults=50',
-      '/rest/agile/1.0/board/2/project?startAt=0&maxResults=50',
       '/rest/agile/1.0/board/3/project?startAt=0&maxResults=50',
     ]);
   });
@@ -203,9 +205,9 @@ describe('boards stage', () => {
     await seededBoards(f);
     expect(await boardsStage.run(f.ctx)).toEqual({ done: true, count: 3 });
     expect((await f.ctx.read('boards')).map((b) => b.projectIds)).toEqual([[], [], []]);
+    // board 2's list is not asked for (its read filter limits no project), so its 400 never comes
     expect(f.warnings).toEqual([
       'boards: 403 on /rest/agile/1.0/board/1/project; the projects board 1 (DEV board) shows issues from could not be read',
-      'boards: 400 on /rest/agile/1.0/board/2/project; the projects board 2 (Support kanban) shows issues from could not be read',
       'boards: 404 on /rest/agile/1.0/board/3/configuration; the configuration of board 3 (Orphan board) could not be read',
     ]);
   });

@@ -58,6 +58,54 @@ export function isBuiltInRule(ref: Pick<WorkflowRuleRef, 'ruleType' | 'path'>): 
   return !low.includes('.') || low.startsWith('com.atlassian.jira.');
 }
 
+/** An Update field post function (system:update-field, or the legacy update-field functions). */
+export function isUpdateFieldRule(ref: Pick<WorkflowRuleRef, 'ruleKind' | 'ruleType'>): boolean {
+  if (ref.ruleKind !== 'postFunction') return false;
+  const t = ref.ruleType.toLowerCase();
+  return t === 'system:update-field' || t.includes('updateissuefield') || t.includes('updateissuecustomfield');
+}
+
+/**
+ * Jira's "Copy value from other field" post function (system:copy-value-from-other-field, with the field to copy to in
+ * parameters.targetFieldKey; the legacy CopyValueFromOtherFieldPostFunction). It writes its target field, and the value
+ * it copies is the source field's, which the crawl does not read.
+ */
+export function isCopyValueRule(ref: Pick<WorkflowRuleRef, 'ruleKind' | 'ruleType'>): boolean {
+  if (ref.ruleKind !== 'postFunction') return false;
+  const t = ref.ruleType.toLowerCase();
+  return t === 'system:copy-value-from-other-field' || t.includes('copyvaluefromotherfield');
+}
+
+/**
+ * Whether a "Copy value from other field" rule ref is the field it copies into: `parameters.targetFieldKey`, or the
+ * legacy `destinationFieldId` (src/crawl/rule-scan.ts keeps the path the field was found at). The source field's ref
+ * (`sourceFieldKey`, `sourceFieldId`) only reads the field.
+ */
+export function copiesInto(ref: Pick<WorkflowRuleRef, 'ruleKind' | 'ruleType' | 'path'>): boolean {
+  return isCopyValueRule(ref) && /targetfieldkey|destinationfieldid/i.test(ref.path);
+}
+
+/** Jira's field-value condition (system:check-field-value, or the legacy ValueFieldCondition). */
+export function isFieldValueCondition(ref: Pick<WorkflowRuleRef, 'ruleKind' | 'ruleType'>): boolean {
+  if (ref.ruleKind !== 'condition') return false;
+  const t = ref.ruleType.toLowerCase();
+  return t === 'system:check-field-value' || t.includes('valuefieldcondition');
+}
+
+/**
+ * The trash experiment's rule this one is, in words, or null when none of them is [jira-behaviour-evidence E4: Jira's
+ * own required-field validator (system:validate-field-value fieldRequired), Update field post function
+ * (system:update-field) and field-value condition (system:check-field-value), on one workflow]. Only those were seen to
+ * keep naming the field while it was in the trash and to work as before on restore.
+ */
+export function trashTestedRule(ref: WorkflowRuleRef): string | null {
+  if (!isBuiltInRule(ref)) return null;
+  if (requiresField(ref)) return 'a built-in required-field validator';
+  if (isUpdateFieldRule(ref)) return 'a built-in Update field post function';
+  if (isFieldValueCondition(ref)) return 'a built-in field-value condition';
+  return null;
+}
+
 /** A validator that requires the field to hold a value (legacy FieldRequiredValidator, or validate-field-value/fieldRequired). */
 export function requiresField(ref: WorkflowRuleRef): boolean {
   return isRequiredFieldValidator(ref.ruleKind, ref.ruleType, ref.ruleSubType);

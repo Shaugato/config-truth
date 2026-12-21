@@ -175,5 +175,37 @@
   "unlistedContextProjectIds": [],
   "unreachedConfigIds": null,
   "idleSchemes": [],
+  "summary": {
+    "field": {
+      "id": "customfield_10114",
+      "name": "Severity",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "TRACKED",
+      "lastUsedAt": "2026-12-20T14:30:33.296+1100",
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": null,
+      "clauseNames": [
+        "cf[10114]",
+        "Severity",
+        "Severity[Dropdown]"
+      ]
+    },
+    "projectReach": 2,
+    "counts": {
+      "screens": 1,
+      "fieldConfigs": 2,
+      "workflowRules": 2,
+      "filters": 2,
+      "boards": 1,
+      "requestTypes": 0,
+      "automationRules": 0
+    },
+    "dependents": 8
+  },
   "liveDescription": "How badly the incident hurts the business: S1 is an outage, S4 a cosmetic defect."
 }

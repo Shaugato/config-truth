@@ -350,6 +350,51 @@ where clause is true. A NOT over an OR group holding such a clause matches nothi
 issues the group's other clauses rule out. The engine follows this in `nameTruths` (`src/impact/jql-scope.ts`); the
 README cites it as "P3 NOT-group probe".
 
+## P4. Bracketed clause heads and reserved-word project keys (read-only probes, 22 Dec 2026)
+
+No writes: approximate counts and strict parses only, with a read-only guard. The custom field
+`customfield_10042` (an Atlassian Project field) lists the clause names `cf[10042]` and `Project[AtlassianProject]`;
+the system field `project` lists `project` and `spaceJira`. No issue holds a value in `customfield_10042`.
+
+| Query | Approximate count |
+|---|---|
+| `Project[AtlassianProject] = PAPI` | 2 (PAPI's issues) |
+| `Project[AtlassianProject] in (APPS, ITS)` / `"Project"[AtlassianProject] in (APPS, ITS)` | 20 / 20 |
+| `"Project"[AtlassianProject] = APPS` | 12 (APPS's issues) |
+| `Project[AtlassianProject] is not EMPTY` / `"Project"[AtlassianProject] is not EMPTY` | 23 / 23 (every issue) |
+| `"Project[AtlassianProject]" = PAPI` / `"Project[AtlassianProject]" is not EMPTY` | 0 / 0 |
+| `cf[10042] is not EMPTY` | 0 |
+
+No strict-parse error on any of these; `jql/parse` gives `"Project"[AtlassianProject]` the same structure as the
+unquoted form.
+
+A strict parse of `project in (GO, PDASH)` answers "Error in the JQL Query: 'GO' is a reserved JQL word. You must
+surround it in quotation marks to use it in a query. (line 1, character 13)"; the quoted `project in ("GO", "PDASH")`
+reports only "The value 'GO' does not exist for the field 'project'." (the site has no project GO). With quoted keys,
+`project in ("PAPI", "PDASH") AND cf[10118] is EMPTY` parses clean and counts 3, and `project in ("ITS") AND cf[10114] is
+EMPTY` parses clean and counts 1.
+
+**Conclusion (OBSERVED):** a `name[key]` whose bracket is outside the quotes, quoted name or not, is the clause
+`name`, even when a custom field lists the whole bracketed name; only the whole quoted `"name[key]"` reaches that
+custom field. The crawl (`refsOf`, `jqlProjectSet` in `src/crawl/jql-refs.ts`) and the engine (`headIs`,
+`systemBracketHead` in `src/impact/jql-scope.ts`) read it so.
+
+Bare keys that look like JQL words (strict parses of `project in (APPS, <key>)`, 22 Dec 2026):
+
+| Bare value | Strict parse |
+|---|---|
+| `GO` | "'GO' is a reserved JQL word. You must surround it in quotation marks to use it in a query." |
+| `IS`, `and` | "Expecting either a value, list or function but got 'IS'." (the same for `and`) |
+| `DURING` | "Expecting either a value, list or function but got 'DURING'.", although `GET /rest/api/3/jql/autocompletedata` leaves `during` out of its `jqlReservedWords` (178 words) |
+| `EMPTY`, `NULL` | no error, but read as the keyword `empty`, not as a project key |
+| `IT`, `NO`, `AT`, `BE`, `THE` | read as plain values ("The value 'IT' does not exist for the field 'project'.") |
+| `ITS` | read as the project key |
+
+**Conclusion (OBSERVED):** JQL the app builds quotes a project key when Jira may not read it bare: one of the
+`jqlReservedWords` in any letter case, `EMPTY`, `NULL`, `DURING`, or a key that is not a plain upper-case key; it also
+quotes the stop words Atlassian's search page lists, which parse bare as values above, since a quoted key means the same (`jqlProjectKey` in `src/resolver-deps.ts`; `pageImpactOf` uses it). An ordinary key stays bare, which
+keeps a long issue-search address short; the page does not offer Open for an address over 8,000 characters.
+
 ## 9. Teardown and verification
 
 Order: boards 45, 44; filters 10058-10061, 10057; projects 10040 and 10041 with `DELETE /rest/api/3/project/{id}?enableUndo=false`

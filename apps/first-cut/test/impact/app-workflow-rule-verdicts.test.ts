@@ -69,11 +69,13 @@ describe('delete: an app post function or condition is MAY_CHANGE, never the bui
     expect(reopen.consequence).toContain("We can't perform this action");
   });
 
-  it('a built-in required-field validator beside an app post function says the app rule may still stop the transition', () => {
+  it('a built-in required-field validator beside an app post function says whether the transition completes depends on the app rule, never that Jira lets it complete', () => {
     const extra: WorkflowRuleRef = { ...base, transitionId: '21', transitionName: 'Start work', toStatusName: 'In Progress', ruleKind: 'postFunction', ruleType: 'connect:remote-workflow-function', fieldId: QF.severity, path: 'parameters.config(JSON).fieldId', hasScreen: true, transitionScreenId: QSCREEN.incident };
     const r = impactOf(withAppRules([extra]), QF.severity, { kind: 'delete' });
     const start = transition(r, '21');
-    expect(start.consequence).toContain("another app's post function on the transition also names the field, and whether it stops the transition was not tested");
+    expect(start.consequence).toContain('transition "Start work" no longer requires "Severity" through its built-in validator while the field is in the trash; whether it then completes depends on another app\'s post function on it, which was not tested');
+    expect(start.consequence).not.toContain('Jira lets it complete');
+    expect(start.summary).toBe('Start work may fail while Severity is in the trash (app rule, not tested)');
   });
 });
 
@@ -127,7 +129,8 @@ describe('README', () => {
   it("the verdict table has the delete row for another app's rule, and the built-in rows say built-in", () => {
     const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
     expect(readme).toContain("| delete | workflows | another app's post function, condition or validator naming the field");
-    expect(readme).toContain('| delete | workflows | built-in post function');
-    expect(readme).toContain('| delete | workflows | built-in condition naming the field');
+    expect(readme).toContain('| delete | workflows | built-in Update field post function');
+    expect(readme).toContain('| delete | workflows | built-in field-value condition');
+    expect(readme).toContain('| delete | workflows | built-in post function or condition of any other type naming the field');
   });
 });

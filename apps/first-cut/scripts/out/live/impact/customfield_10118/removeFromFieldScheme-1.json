@@ -5,7 +5,7 @@
     "kind": "removeFromFieldScheme",
     "schemeId": "1"
   },
-  "asOf": "2026-12-21T14:07:22.634Z",
+  "asOf": "2026-12-21T17:06:16.111Z",
   "totals": {
     "BREAKS": 1,
     "MAY_CHANGE": 0,
@@ -93,7 +93,7 @@
           "what": "Board \"Platform API board\" is built on filter \"Next release plan\", which names \"Target release date\"; its filter does not limit the projects, so the board can show issues from every project",
           "link": "/secure/RapidBoard.jspa?rapidView=43",
           "evidence": "\"Target release date\" <= endOfMonth(1) AND statusCategory != Done ORDER BY \"Target release date\" ASC",
-          "summary": "Not affected: the board matches any stored values (sorting in PAPI, PDASH not tested)",
+          "summary": "Not affected: board JQL matches any stored values (sorting in PAPI, PDASH not tested)",
           "consequence": "The board shows what its JQL returns: the JQL stays valid and still matches any values stored in PAPI, PDASH, although the field is hidden there; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested"
         }
       ]

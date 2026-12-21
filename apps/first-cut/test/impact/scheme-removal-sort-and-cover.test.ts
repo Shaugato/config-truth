@@ -58,7 +58,7 @@ describe('removeFromFieldScheme: a where clause on the field and an ORDER BY on 
     expect(b.consequence.startsWith('The board shows what its JQL returns: the JQL stays valid and still matches any values stored in')).toBe(true);
     expect(b.consequence.endsWith(SORT_TAIL)).toBe(true);
     // the long lead keeps the keys when they fit; else the short board lead does (never "their order", which reads as the values')
-    expect(b.summary).toBe('Not affected: the board matches any stored values (sorting in PAPI, PDASH not tested)');
+    expect(b.summary).toBe('Not affected: board JQL matches any stored values (sorting in PAPI, PDASH not tested)');
     expect(summaryFits(b.summary)).toBe(true);
   });
 });

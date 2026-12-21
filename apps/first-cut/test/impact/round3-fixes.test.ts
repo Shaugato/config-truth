@@ -248,7 +248,7 @@ describe('#11 removeFromScreen x a required-field validator whose transition has
   it('its own screen does not hold the field: as for a transition with no screen (BREAKS F-30 where no edit screen holds it)', () => {
     const resolve = items(resolveOn('10070', true, false), 'workflows').find((i) => i.objectId.endsWith('/31'))!;
     expect(resolve).toMatchObject({ effect: 'BREAKS', rule: 'F-30', projectKeys: ['APPS', 'ITS'] });
-    expect(resolve.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: its own screen "Resolve issue screen" does not hold the field, and no edit screen there holds the field any more (a REST edit can still set it first: Jira accepted a REST edit of a field on no screen)');
+    expect(resolve.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: its own screen "Resolve issue screen" does not hold the field, and no edit screen there holds the field any more; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
   });
 
   it('its own screen holds the field: no item (the user fills it there)', () => {
@@ -274,7 +274,7 @@ describe('#12 a company-managed project on no recorded field scheme: availabilit
     const r = impactOf(noSchemeIts(), QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
     const its = all(r).find((i) => i.objectKind === 'project' && i.objectId === QP.ITS)!;
     expect(its).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-10' });
-    expect(its.consequence).toBe('Whether users in ITS see the field is unknown: the crawl found no field scheme for ITS; if they do, they no longer see it on create/edit/view as mapped');
+    expect(its.consequence).toBe('Whether users in ITS see the field is unknown: the crawl found no field scheme for ITS; if they do, they no longer see it on this screen when creating, editing or viewing issues');
     expect(all(r).some((i) => i.consequence.includes('does not hold the field, so users there never saw it'))).toBe(false);
     const start = items(r, 'workflows').find((i) => i.objectId.endsWith('/21'))!;
     expect(start).toMatchObject({ effect: 'BREAKS', projectKeys: ['APPS'] });

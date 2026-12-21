@@ -5,7 +5,7 @@
     "kind": "removeFromScreen",
     "screenId": "10062"
   },
-  "asOf": "2026-12-21T14:07:22.634Z",
+  "asOf": "2026-12-21T17:06:16.111Z",
   "totals": {
     "BREAKS": 0,
     "MAY_CHANGE": 0,
@@ -83,7 +83,7 @@
           "link": "/browse/APPS",
           "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project APPS",
           "summary": "Users in APPS no longer see the field on this screen",
-          "consequence": "Users in APPS no longer see the field on create/edit/view as mapped"
+          "consequence": "Users in APPS no longer see the field on this screen when creating, editing or viewing issues"
         },
         {
           "effect": "COSMETIC",
@@ -99,7 +99,7 @@
           "link": "/browse/ITS",
           "evidence": "Screen \"Quillbrook incident screen\" -> scheme \"Quillbrook incident screen scheme\" (default) -> issue type screen scheme \"Quillbrook incident issue type screen scheme\" -> project ITS",
           "summary": "Users in ITS no longer see the field on this screen",
-          "consequence": "Users in ITS no longer see the field on create/edit/view as mapped"
+          "consequence": "Users in ITS no longer see the field on this screen when creating, editing or viewing issues"
         }
       ]
     }

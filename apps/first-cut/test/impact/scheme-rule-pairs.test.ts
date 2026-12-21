@@ -30,10 +30,13 @@ describe('setRequiredInFieldScheme (false): a post function that clears the fiel
     expect(transition(r, '41')?.consequence).toContain('the field scheme no longer requires the field there on "Bug" issues (which work type uses which workflow was not read)');
   });
 
-  it('a post function that sets the field (not recorded as clearing it) gets no such row', () => {
+  it('a post function that sets the field (not recorded as clearing it) gets no such row: only the NONE row of a rule the change leaves as it is', () => {
     const s = fs();
     s.workflowRuleRefs = s.workflowRuleRefs.map((x) => (x.transitionId === '41' ? { ...x, ruleSubType: 'setsField' } : x));
-    expect(transition(impactOf(s, QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false }), '41')).toBeUndefined();
+    const row = transition(impactOf(s, QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.apps, required: false }), '41');
+    expect(row).toMatchObject({ effect: 'NONE', rule: 'FS-02' });
+    expect(row?.consequence).toBe('Transition "Reopen" in APPS has its "Update field" post function that sets "Severity", and making the field optional in the scheme does not change what that rule does');
+    expect(row?.consequence).not.toContain('clears');
   });
 
   it('README lists the row', () => {

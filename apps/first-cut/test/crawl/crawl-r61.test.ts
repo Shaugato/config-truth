@@ -111,7 +111,7 @@ describe('a KVS write refused half-way through an array leaves the previous arra
     expect(await store.readArray('r', 'fields')).toEqual([field(3)]);
   });
 
-  it('a run whose fieldSchemes stage failed on its second checkpoint publishes the first checkpoint whole', async () => {
+  it('a run whose fieldSchemes stage failed on its second checkpoint reads back whole, without the failed stage\'s records', async () => {
     const t = testKvs();
     const store = new SnapshotStore(t.kvs);
     const runId = 'run-x';
@@ -140,8 +140,12 @@ describe('a KVS write refused half-way through an array leaves the previous arra
     const current = await store.getCurrent();
     expect(current?.stages.fieldSchemes.status).toBe('failed');
     expect(current?.stages.fieldSchemes.error).toMatch(/rate limited/);
+    // the snapshot reads back (no torn array); the failed stage's first write is removed with the rest of what it stored
+    // (dropFailedStageRecords: a published run never serves part of a stage the reports say was not read)
     const snap = await store.readSnapshot();
-    expect(snap?.fieldSchemes).toEqual([scheme(12_000, 'first write')]);
+    expect(snap?.runId).toBe(runId);
+    expect(snap?.fieldSchemes).toEqual([]);
+    expect(current?.stages.fieldSchemes.count).toBe(0);
   });
 });
 

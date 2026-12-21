@@ -29,7 +29,7 @@
 import Resolver from '@forge/resolver';
 import type { Answer, AnswerOf, FieldSummary, MethodName, PayloadOf } from './api';
 import { METHOD_NAMES } from './api';
-import { fieldSummaries, impactOf } from './impact/engine';
+import { fieldSummaries } from './impact/engine';
 import type { JiraFetch } from './jira/fetch';
 import type { AutomationImport, CrawlStatus, Snapshot } from './model/types';
 import { emptySnapshot, numericFieldId } from './model/types';
@@ -38,7 +38,7 @@ import { StoredValueIncompleteError } from './store/snapshot-store';
 import type { ArrayKey, SnapshotStore } from './store/snapshot-store';
 import {
   ADMIN_CHECK_FAILED, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, fieldIdOf, fieldOptionsAnswerOf, fieldsListOffsetOf, fieldsListPage, idleSchemeUseMaps, importAutomationPart, jiraAdminCheck, jiraLongWaitOf, jqlCheckErrorsOf, makeRunId,
-  packImpactReport, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote,
+  packImpactReport, pageImpactOf, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote,
 } from './resolver-deps';
 import type { AdminCheck, FieldOptionsAnswer } from './resolver-deps';
 
@@ -54,6 +54,7 @@ export {
   jiraAdminCheck,
   FIELD_CONFIGURATIONS_REFUSAL,
   FIELD_NAME_MAX,
+  LOCKED_CONTEXT_REFUSAL,
   LOCKED_FIELD_REFUSAL,
   NAME_TOO_LONG_REFUSAL,
   NOTHING_NEWLY_REQUIRED,
@@ -357,7 +358,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       const snap = await snapshotOrThrow();
       checkChangeAgainst(snap, change, fieldId);
       // Forge refuses an invoke answer over 5 MB: a report over the budget shares its project key lists, then leaves rows out
-      return packImpactReport(impactOf(snap, fieldId, change));
+      return packImpactReport(pageImpactOf(snap, fieldId, change));
     },
 
     'field.options': async (payload) => {

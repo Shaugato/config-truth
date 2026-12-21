@@ -17,7 +17,7 @@ import {
   schemeBlock, schemeHoldDetail, failedRunOutcome, schemeOptionLabel, schemeState, siteUrl, sortFields, traceLines, andList, formatDateTime, reachCountLabel, readableDates,
   countsSummary, requiredFor, requirementDirections, requirementSplit, noLinkReason, versionLabel, warningText, inlineCodeParts, withWorkTypeNames,
   searchOfLink, KEY_LIST_MAX, projectKeysText, schemeChangeSentence, schemeCoversEveryProject, WORK_TYPE_LIST_MAX, workTypeListText,
-  changeLabelFull, keptLine, lastUsedPhrase,
+  changeLabelFull, keptLine, lastUsedPhrase, MAX_OPEN_URL_LENGTH, linkTooLong, openableUrl,
 } from '../../ui/src/format';
 import { fieldSchemeSummary } from '../../scripts/crawl-local';
 import { STAGES } from '../../src/model/types';
@@ -213,6 +213,36 @@ describe('times', () => {
     expect(relativeTime('2026-12-19T03:15:00.000Z', NOW)).toBe('yesterday');
     expect(relativeTime('2026-12-08T03:15:00.000Z', NOW)).toBe('12 days ago');
     expect(relativeTime('2024-11-03T08:00:00.000Z', NOW)).toMatch(/2024/);
+  });
+
+  it('relativeTime counts days between local calendar dates from 24 hours on, so "yesterday" is always the date before today', () => {
+    // the tests run in UTC (vitest.config.ts): 20 Dec 16:12 to 22 Dec 03:00 is 34.8 hours but two dates back
+    expect(relativeTime('2026-12-20T16:12:31Z', new Date('2026-12-22T03:00:00Z'))).toBe('2 days ago');
+    expect(relativeTime('2026-12-20T16:12:31Z', new Date('2026-12-22T04:12:31Z'))).toBe('2 days ago');
+    // 47 hours, one date back
+    expect(relativeTime('2026-12-21T00:30:00Z', new Date('2026-12-22T23:30:00Z'))).toBe('yesterday');
+    // under 24 hours stays in hours, even across midnight
+    expect(relativeTime('2026-12-21T22:00:00Z', new Date('2026-12-22T03:00:00Z'))).toBe('5 h ago');
+    expect(relativeTime('2026-12-21T03:00:00Z', new Date('2026-12-22T02:00:00Z'))).toBe('23 h ago');
+    expect(relativeTime('2026-11-22T12:00:00Z', new Date('2026-12-22T03:00:00Z'))).toBe('30 days ago');
+  });
+
+  it('relativeTime words the days by the viewer\'s own dates (Melbourne: the Overview case of 20 Dec 04:12 pm seen on 22 Dec 03:00 am)', () => {
+    const before = process.env.TZ;
+    process.env.TZ = 'Australia/Melbourne';
+    try {
+      // the zone took effect: 05:12 UTC is 4:12 pm in Melbourne in December (UTC+11)
+      expect(new Date('2026-12-20T05:12:31Z').getHours()).toBe(16);
+      expect(relativeTime('2026-12-20T05:12:31Z', new Date('2026-12-21T16:00:00Z'))).toBe('2 days ago');
+      expect(relativeTime('2026-12-20T05:12:31Z', new Date('2026-12-21T17:12:31Z'))).toBe('2 days ago');
+      // 21 Dec 2 pm Melbourne seen on 22 Dec 1 pm: 23 hours, on the date before
+      expect(relativeTime('2026-12-21T03:00:00Z', new Date('2026-12-22T02:00:00Z'))).toBe('23 h ago');
+      // 21 Dec 1 am Melbourne seen on 22 Dec 11 pm: 46 hours, still the date before
+      expect(relativeTime('2026-12-20T14:00:00Z', new Date('2026-12-22T12:00:00Z'))).toBe('yesterday');
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
   });
 
   it('durationLabel', () => {
@@ -495,6 +525,31 @@ describe('Overview Not covered, link reasons, type words, header version', () =>
   it('a row with no Jira address says so; only a row with an address and no site URL blames the site URL', () => {
     expect(noLinkReason('https://example.atlassian.net', null)).toBe('No link: this app has no Jira address for this object.');
     expect(noLinkReason(null, null)).toBe('No link: this app has no Jira address for this object.');
+  });
+
+  it('an issue-search address longer than Jira opens is not offered: openableUrl gives null and noLinkReason says the JQL is under Details', () => {
+    const base = 'https://example.atlassian.net';
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `K${String(i).padStart(3, '0')}`.replace(/\d/g, (d) => String.fromCharCode(65 + Number(d))));
+    const linkOf = (n: number) => `/issues/?jql=${encodeURIComponent(`project in (${keys(n).join(', ')}) AND cf[10114] is EMPTY`)}`;
+    // 700 keys: 7,059 characters bare, which Jira opened (a read-only probe on the test site, 22 Dec 2026)
+    const ok = linkOf(700);
+    expect(openableUrl(base, ok)).toBe(`${base}${ok}`);
+    expect(linkTooLong(base, ok)).toBe(false);
+    // 820 keys: over 8,000 characters, past the 8,191-8,196 limit at which Jira answered 414 once the base is added
+    const long = linkOf(820);
+    expect(`${base}${long}`.length).toBeGreaterThan(MAX_OPEN_URL_LENGTH);
+    expect(openableUrl(base, long)).toBeNull();
+    expect(linkTooLong(base, long)).toBe(true);
+    expect(noLinkReason(base, long)).toBe('No link: this search is too long for one Jira address. Its JQL is under Details.');
+    // a long address that is not an issue search says only that it is too long
+    expect(noLinkReason(base, `/browse/${'X'.repeat(8100)}`)).toBe('No link: the Jira address is too long to open.');
+    // an address within the cap at the cap exactly opens
+    const edge = `/x?q=${'a'.repeat(MAX_OPEN_URL_LENGTH - base.length - 5)}`;
+    expect(`${base}${edge}`.length).toBe(MAX_OPEN_URL_LENGTH);
+    expect(openableUrl(base, edge)).toBe(`${base}${edge}`);
+    // without a base URL the reason stays the site-URL one
+    expect(openableUrl(null, long)).toBeNull();
+    expect(noLinkReason(null, long)).toBe('No link: the site URL could not be read. Try again from the page header.');
     expect(noLinkReason(null, '/browse/ITS')).toBe('No link: the site URL could not be read. Try again from the page header.');
     // "still being read" only while site.info is under way
     expect(noLinkReason(null, '/browse/ITS', true)).toBe('No link: the site URL is still being read.');
@@ -523,7 +578,7 @@ describe('stage explainer wording', () => {
   it('the requestTypes stage says it reads the desks the app can see and request forms, and that a request type in no group is not on the portal', () => {
     const line = STAGE_EXPLAINER.requestTypes;
     expect(line).toBe(
-      'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal). Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read.',
+      'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal). Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read. To read them, give the app a project role that has the Administer projects permission on the desk’s project (being an agent there is not enough).',
     );
     // request types 38 and 39 on the dev site are in no group, so their forms are not on the portal
     expect(line).not.toMatch(/portal form/);

@@ -80,3 +80,17 @@ describe('two transitions of one workflow with the same name', () => {
     expect(row.objectName).toBe('Resolved (Service request workflow, transition id 121)');
   });
 });
+
+describe("a screen row's evidence tells same-name transitions apart", () => {
+  it('delete, rename and removeFromScreen: each "Resolved" that shows the screen is named once, with its id; "Respond" keeps its name alone', () => {
+    const s = twins();
+    for (const change of [{ kind: 'delete' }, { kind: 'rename', newName: 'Cause found' }, { kind: 'removeFromScreen', screenId: RESOLVE_SCREEN }] as const) {
+      const r = impactOf(s, QF.rootCause, change);
+      const screen = r.groups.flatMap((g) => g.items).find((i) => i.objectKind === 'screen' && i.objectId === RESOLVE_SCREEN)!;
+      expect(screen.evidence, change.kind).toBe('Screen "Resolve screen" is shown by workflow transitions only: '
+        + 'transition "Resolved" (id 131) of workflow "Service request workflow" shows it; '
+        + 'transition "Resolved" (id 121) of workflow "Service request workflow" shows it; '
+        + 'transition "Respond" of workflow "Service request workflow" shows it');
+    }
+  });
+});

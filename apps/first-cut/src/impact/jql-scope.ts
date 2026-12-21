@@ -277,8 +277,13 @@ function savedFilterScope(ix: SnapshotIndex, rest: readonly Token[], projectClau
  * The lower-cased names a clause head can stand for, as Jira resolves them (src/crawl/jql-refs.ts jqlClauseNames): the
  * whole name, then, for a bracketed `name[key]`, the name alone. Jira resolves `<name>[<any key>]` to `<name>` and
  * ignores the key (`assignee[foo]`, `filter[foo]`, `Severity[Foo]` all as the bare clause, read-only on the test site,
- * 21 Dec 2026), unless the whole bracketed name is itself a clause name (custom field "Project" answers to
- * `Project[AtlassianProject]`, which is not the system clause `project`).
+ * 21 Dec 2026). A `name[key]` with the bracket outside the quotes (unquoted `Project[AtlassianProject]` or quoted
+ * `"Project"[AtlassianProject]`) whose name is a system clause is that clause even when the whole bracketed name is a
+ * custom field's clause name: custom field "Project" (cf[10042]) lists `Project[AtlassianProject]` among its clause
+ * names, yet read-only probes on the test site, 22 Dec 2026, saw `Project[AtlassianProject] = PAPI` count PAPI's 2
+ * issues, `"Project"[AtlassianProject] = APPS` count APPS's 12 and both spellings `is not EMPTY` every issue, as the
+ * system clause `project`; only the whole quoted `"Project[AtlassianProject]"` (no base: the bracket is inside the
+ * quotes) reached the custom field (it counted 0). headIs and fieldMatch read it so.
  */
 function headNames(head: Token | undefined): { whole: string; base: string | null } | null {
   if (head?.kind === 'word') return { whole: head.lower, base: head.base === undefined ? null : head.base.toLowerCase() };
@@ -286,20 +291,24 @@ function headNames(head: Token | undefined): { whole: string; base: string | nul
   return null;
 }
 
-/** Whether some custom field in the snapshot answers to this lower-cased name in JQL (jqlNamesOf): one lookup. */
-function customClauseName(ix: SnapshotIndex, key: string): boolean {
-  return nameIndex(ix).byName.has(key);
-}
-
 /**
  * Whether a clause head resolves to one of `names` (lower-cased system clause names: the project clause, the saved-filter
- * clause): by its whole name, or, for `name[key]` whose whole name is no custom field's clause name, by the name alone.
+ * clause): by its whole name; for a `name[key]` with the bracket outside the quotes, by the name alone, whatever custom
+ * field lists the whole bracketed name (headNames: `Project[AtlassianProject]` and `"Project"[AtlassianProject]` are
+ * the system clause `project`). A whole quoted `"Project[AtlassianProject]"` has no base, so only its whole name counts
+ * (it is custom field "Project").
  */
 function headIs(ix: SnapshotIndex, head: Token | undefined, names: ReadonlySet<string>): boolean {
   const n = headNames(head);
   if (n === null) return false;
   if (names.has(n.whole)) return true;
-  return n.base !== null && !customClauseName(ix, n.whole) && names.has(n.base);
+  return n.base !== null && names.has(n.base);
+}
+
+/** Whether a head is a `name[key]`, bracket outside the quotes, whose name is a system clause: that clause, not a custom field (headNames). */
+function systemBracketHead(ix: SnapshotIndex, head: Token | undefined): boolean {
+  const n = headNames(head);
+  return n !== null && n.base !== null && nameIndex(ix).system.has(n.base);
 }
 
 function clauseScope(ix: SnapshotIndex, tokens: readonly Token[], projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
@@ -451,13 +460,16 @@ const EMPTY_WORDS = new Set(['empty', 'null']);
  * it (src/crawl/jql-refs.ts refsOf): the whole name first (`Severity[Dropdown]` is one of Severity's clause names), and
  * when no custom field answers to that, the name alone, since Jira resolves `<name>[<any key>]` to `<name>` and ignores
  * the key (`Severity[Foo] = "S1 Critical"` counted the same 3 issues as `Severity = ...` on the test site, 21 Dec 2026).
- * `customfield_N[key]` is not the field (it counted 0 there); a quoted `"cf[N]"[key]` is.
+ * `customfield_N[key]` is not the field (it counted 0 there); a quoted `"cf[N]"[key]` is. An unquoted `name[key]` whose
+ * name is a system clause names no custom field, not even one that lists the whole bracketed name (headNames).
  */
 function fieldMatch(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): 'name' | 'id' | null {
   const n = /^customfield_(\d+)$/.exec(field.id)?.[1];
   if (head?.kind === 'cf') return n !== undefined && head.numericId === n ? 'id' : null;
   const names = headNames(head);
   if (names === null) return null;
+  // unquoted `Project[AtlassianProject]` is the system clause `project`, not custom field "Project" (headNames)
+  if (systemBracketHead(ix, head)) return null;
   const byKey = (key: string, idForm: boolean): 'name' | 'id' | null | 'other' => {
     if (n !== undefined && ((idForm && key === `customfield_${n}`) || key === `cf[${n}]`)) return 'id';
     // one lookup per head (nameIndex), not a scan of every custom field: a site may have thousands
@@ -480,6 +492,8 @@ function fieldMatch(ix: SnapshotIndex, head: Token | undefined, field: FieldRec)
  */
 function mayNameField(ix: SnapshotIndex, head: Token | undefined, field: FieldRec): boolean {
   if (namesField(ix, head, field)) return true;
+  // unquoted `Project[AtlassianProject]` is the system clause `project` (headNames), so it may name no custom field
+  if (systemBracketHead(ix, head)) return false;
   const n = headNames(head);
   return n !== null && (answersTo(ix, field, n.whole) || (n.base !== null && answersTo(ix, field, n.base)));
 }

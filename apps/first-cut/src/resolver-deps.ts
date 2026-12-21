@@ -23,7 +23,8 @@ import { defaultSchemeItem, intersectWorkTypes, requiredForWorkType } from './im
 import { notCovered } from './impact/text';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from './impact/field-model';
 import type { ChangeSpec, Effect, ImpactGroup, ImpactItem, ImpactReport } from './impact/types';
-import type { JiraFetch, JiraResponse } from './jira/fetch';
+import type { JiraFetch, JiraLongWait, JiraResponse } from './jira/fetch';
+import { jiraLongWaitOf, longWaitCause, longWaitTime } from './jira/fetch';
 import type { AutomationImport, AutomationRef, FieldSchemeItem, Snapshot, StageMeta } from './model/types';
 import { STAGES } from './model/types';
 import type { KvsLike } from './store/kvs';
@@ -110,53 +111,10 @@ export const ADMIN_CHECK_FAILED = 'ADMIN_CHECK_FAILED';
 
 // ---------- Jira's long waits: the hourly app quota ----------
 
-/**
- * How Jira's REST rate limiting names its hourly app quota in the RateLimit-Reason header of a 429
- * (jira-quota-global-based, jira-quota-tenant-based; developer.atlassian.com/cloud/jira/platform/rate-limiting). Once
- * the quota is spent, Jira refuses the app's calls until the next full UTC hour, so a retry in a moment cannot help.
- */
-export const JIRA_QUOTA_REASON_PREFIX = 'jira-quota';
-
-/** A 429 whose Retry-After asks for more seconds than this is a long wait, not one a retry in a moment gets past. */
-export const LONG_RETRY_AFTER_S = 60;
-
-/** A long wait Jira asked for: until when, and whether it is the hourly app quota. */
-export interface JiraLongWait {
-  until: Date;
-  quota: boolean;
-}
-
-/**
- * The long wait a Jira answer asks for, or null: null for anything but a 429, and for a 429 that is neither the hourly
- * app quota (RateLimit-Reason starting with JIRA_QUOTA_REASON_PREFIX) nor a Retry-After over LONG_RETRY_AFTER_S (a burst
- * limit, which a retry in a moment gets past). `until` is now plus Retry-After, rounded up to the minute; a quota 429
- * without a usable Retry-After waits until the next full UTC hour, when Jira resets the quota.
- */
-export function jiraLongWaitOf(res: Pick<JiraResponse, 'status' | 'headers'>, now: Date): JiraLongWait | null {
-  if (res.status !== 429) return null;
-  const reason = (res.headers.get('ratelimit-reason') ?? '').trim().toLowerCase();
-  const quota = reason.startsWith(JIRA_QUOTA_REASON_PREFIX);
-  const raw = (res.headers.get('retry-after') ?? '').trim();
-  const seconds = /^\d+$/.test(raw) ? Number(raw) : NaN;
-  const hasSeconds = Number.isSafeInteger(seconds) && seconds > 0;
-  if (!quota && !(hasSeconds && seconds > LONG_RETRY_AFTER_S)) return null;
-  const MINUTE = 60_000;
-  const HOUR = 60 * MINUTE;
-  const until = hasSeconds ? Math.ceil((now.getTime() + seconds * 1000) / MINUTE) * MINUTE : Math.floor(now.getTime() / HOUR) * HOUR + HOUR;
-  return { until: new Date(until), quota };
-}
-
-/** A long wait's time as the page says it: HH:MM UTC (with the date when it is not today's, in UTC). */
-export function longWaitTime(wait: JiraLongWait, now: Date): string {
-  const iso = wait.until.toISOString();
-  const hm = `${iso.slice(11, 16)} UTC`;
-  return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${hm} on ${iso.slice(0, 10)}`;
-}
-
-/** What a long wait is, in words: the hourly app quota, or a wait Jira asked for. */
-function longWaitCause(wait: JiraLongWait): string {
-  return wait.quota ? 'Jira’s hourly limit on this app’s calls is used up' : 'Jira asked the app to wait before calling again';
-}
+// Recognised in src/jira/fetch.ts, where the crawl's jiraJson uses the same test (a long wait is thrown at once there as
+// JiraLongWaitError, never retried); the resolver's admin check and value count name the time from the same answer.
+export { JIRA_QUOTA_REASON_PREFIX, LONG_RETRY_AFTER_S, jiraLongWaitOf, longWaitTime } from './jira/fetch';
+export type { JiraLongWait } from './jira/fetch';
 
 /**
  * Whether the account holds Jira's global ADMINISTER permission ("Administer Jira", the permission that shows a
@@ -436,6 +394,14 @@ const FIELD_SCHEME_KINDS: ReadonlySet<ChangeSpec['kind']> = new Set(['removeFrom
 /** The answer to a delete or rename of a field Jira locks (FieldRec.isLocked); the page's disabled chips say the same. */
 export const LOCKED_FIELD_REFUSAL = 'Jira locks this field: it cannot be deleted or renamed.';
 
+/**
+ * The answer to a narrowContext (Restrict to projects) of a field Jira locks. Restricting a field to projects edits its
+ * contexts, and Jira lets an admin change no part of a locked field's configuration: "you just can't change their
+ * configuration" (support.atlassian.com/jira-cloud-administration/docs/what-are-locked-custom-fields). The page's
+ * disabled chip says the same.
+ */
+export const LOCKED_CONTEXT_REFUSAL = 'Jira locks this field: its contexts cannot be changed.';
+
 /** The answer to a rename whose new name is the field's current name. */
 export const SAME_NAME_REFUSAL = "That is already the field's name.";
 
@@ -476,7 +442,8 @@ export function renameRefusal(current: string, newName: string): string | null {
  * Checks a parsed change against the snapshot: the change must fit the site's field model (fieldModelOf); a field-scheme
  * change must name a field scheme in the snapshot and work types that the scheme's projects use; removeFromScreen must
  * name a screen in the snapshot, hide a field configuration in it; and, when `fieldId` is given and the snapshot holds
- * that field, the field must not be locked for a delete or rename (LOCKED_FIELD_REFUSAL), a rename must change the
+ * that field, the field must not be locked for a delete or rename (LOCKED_FIELD_REFUSAL) or, on a field-configuration
+ * site, for a narrowContext (LOCKED_CONTEXT_REFUSAL), a rename must change the
  * name by more than letter case, and removeFromScreen must name a screen that holds the field when the snapshot knows
  * the field's screens (screenLacksFieldRefusal, as schemeLacksFieldForRemoveRefusal for a field scheme). A field-scheme change on a field the snapshot holds must also be one Jira takes and
  * that changes something (schemeChangeRefusal): the scheme holds the field, Jira allows the operation on it
@@ -539,6 +506,8 @@ export function checkChangeAgainst(
     throw bad(configLacksFieldRefusal(configName, field.name));
   }
   if (change.kind === 'narrowContext') {
+    // restricting to projects edits the field's contexts, which Jira does not let an admin change on a locked field
+    if (field?.isLocked === true) throw bad(LOCKED_CONTEXT_REFUSAL);
     const refusal = narrowContextRefusal(snapshot, change.keepProjectIds, field);
     if (refusal !== null) throw bad(refusal);
     return;
@@ -951,6 +920,108 @@ export function schemeLacksFieldRefusal(schemeName: string): string {
 /** The answer when making the field required in the scope makes no work type required now. */
 export const NOTHING_NEWLY_REQUIRED = 'Making the field required there changes no work type that is optional today, so no issue needs a value.';
 
+// ---------- project keys in the engine's issue-search JQL ----------
+
+/**
+ * Words Jira does not take as a bare JQL value, lower case. The site's own list (`jqlReservedWords` of
+ * GET /rest/api/3/jql/autocompletedata, 178 words, read 22 Dec 2026), the English stop words Atlassian's advanced-search
+ * page also lists (a, an, are, at, be, but, it, no, such, that, the, their, there, these, they, this, will, all), and
+ * `during`, which that list leaves out but the parser refuses as a bare value. A quoted value that is not one means the
+ * same as the bare value, so the extra words only cost two quote marks.
+ */
+const JQL_RESERVED_VALUES: ReadonlySet<string> = new Set([
+  'a', 'abort', 'access', 'add', 'after', 'alias', 'all', 'alter', 'an', 'and', 'any', 'are', 'as', 'asc', 'at', 'audit', 'avg',
+  'be', 'before', 'begin', 'between', 'boolean', 'break', 'but', 'by', 'byte',
+  'catch', 'cf', 'changed', 'char', 'character', 'check', 'checkpoint', 'collate', 'collation', 'column', 'commit', 'connect', 'continue', 'count', 'create', 'current',
+  'date', 'decimal', 'declare', 'decrement', 'default', 'defaults', 'define', 'delete', 'delimiter', 'desc', 'difference', 'distinct', 'divide', 'do', 'double', 'drop', 'during',
+  'else', 'empty', 'encoding', 'end', 'equals', 'escape', 'exclusive', 'exec', 'execute', 'exists', 'explain',
+  'false', 'fetch', 'field', 'file', 'first', 'float', 'for', 'from', 'function',
+  'go', 'goto', 'grant', 'greater', 'group',
+  'having',
+  'identified', 'if', 'immediate', 'in', 'increment', 'index', 'initial', 'inner', 'inout', 'input', 'insert', 'int', 'integer', 'intersect', 'intersection', 'into', 'is', 'isempty', 'isnull', 'it',
+  'join',
+  'last', 'left', 'less', 'like', 'limit', 'lock', 'long',
+  'max', 'min', 'minus', 'mode', 'modify', 'modulo', 'more', 'multiply',
+  'next', 'no', 'noaudit', 'not', 'notin', 'nowait', 'null', 'number',
+  'object', 'of', 'on', 'option', 'or', 'order', 'outer', 'output',
+  'power', 'previous', 'prior', 'privileges', 'public',
+  'raise', 'raw', 'remainder', 'rename', 'resource', 'return', 'returns', 'revoke', 'right', 'row', 'rowid', 'rownum', 'rows',
+  'select', 'session', 'set', 'share', 'size', 'sqrt', 'start', 'strict', 'string', 'subtract', 'such', 'sum', 'synonym',
+  'table', 'that', 'the', 'their', 'then', 'there', 'these', 'they', 'this', 'to', 'trans', 'transaction', 'trigger', 'true',
+  'uid', 'union', 'unique', 'update', 'user',
+  'validate', 'values', 'view',
+  'was', 'when', 'whenever', 'where', 'while', 'will', 'with',
+]);
+
+/** A key Jira reads as itself when written bare: an upper-case letter, then upper-case letters, digits or underscores. */
+const BARE_PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
+
+/**
+ * A project key as a JQL value: bare (`APPS`) when Jira reads it as written, else quoted (`"GO"`) with `"` and `\`
+ * escaped. Jira refuses a bare value that is a reserved JQL word, and many valid project keys are one (GO, DO, IF, IS,
+ * ON, TO, SET, MAX, USER, VIEW, START, ...), and it reads bare EMPTY and NULL as the keywords: read-only probes on the
+ * test site (22 Dec 2026, strict jql/parse) answered `project in (APPS, GO)` with "'GO' is a reserved JQL word. You must
+ * surround it in quotation marks", `project in (APPS, IS)` and `project in (APPS, DURING)` with "Expecting either a
+ * value, list or function but got ...", and parsed `project in (APPS, EMPTY)` as the EMPTY keyword, while every quoted
+ * form parsed as the key. Only those keys are quoted, so an ordinary key costs no extra characters in the issue-search
+ * link (each quoted key adds 6 characters to it once encoded, and Jira refuses a link over about 8,190 characters).
+ */
+export function jqlProjectKey(key: string): string {
+  if (BARE_PROJECT_KEY.test(key) && !JQL_RESERVED_VALUES.has(key.toLowerCase())) return key;
+  return `"${key.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+}
+
+/**
+ * The JQL with every bare key of each `project in (...)` list that needs quotes quoted (jqlProjectKey); a key already
+ * quoted is kept, so the result for JQL already quoted is the same JQL. Used only on JQL the engine writes itself (the
+ * issue-search rows), never on a filter's own JQL, which is evidence as written.
+ */
+export function quoteJqlProjectKeys(jql: string): string {
+  return jql.replace(/\bproject in \(([^()]*)\)/g, (_all, list: string) => {
+    const keys = list.split(',').map((k) => k.trim()).filter((k) => k !== '');
+    return `project in (${keys.map((k) => (k.startsWith('"') ? k : jqlProjectKey(k))).join(', ')})`;
+  });
+}
+
+const ISSUE_SEARCH_LINK = /^\/issues\/\?jql=([^&#]*)$/;
+
+/**
+ * The report as the page gets it: the engine's issue-search rows (objectKind 'issues': the "without a value" row of
+ * Make required, the "may hold values" rows) with each project key in their JQL that needs quotes quoted
+ * (quoteJqlProjectKeys), in the evidence and in the `/issues/?jql=` link, so a key that is a reserved JQL word does not
+ * make the search fail. The link is kept even when it is too long for Jira to open: the page disables its Open button
+ * then (openableUrl in ui/src/format.ts) and shows the search under Details. Rows of
+ * any other kind (a filter's JQL as written, its `?filter=` link) are left exactly as they are.
+ */
+export function withQuotedProjectKeys(report: ImpactReport): ImpactReport {
+  let changed = false;
+  const groups = report.groups.map((g) => {
+    const items = g.items.map((it) => {
+      if (it.objectKind !== 'issues') return it;
+      const evidence = it.evidence === null ? null : quoteJqlProjectKeys(it.evidence);
+      let link = it.link;
+      const m = link === null ? null : ISSUE_SEARCH_LINK.exec(link);
+      if (m) {
+        try {
+          link = `/issues/?jql=${encodeURIComponent(quoteJqlProjectKeys(decodeURIComponent(m[1] ?? '')))}`;
+        } catch {
+          // a link that does not decode is left as it is
+        }
+      }
+      if (evidence === it.evidence && link === it.link) return it;
+      changed = true;
+      return { ...it, evidence, link };
+    });
+    return { ...g, items };
+  });
+  return changed ? { ...report, groups } : report;
+}
+
+/** The engine's report for the page (field.impact, the fixture, and the live count's JQL): impactOf, then withQuotedProjectKeys. */
+export function pageImpactOf(snapshot: Snapshot, fieldId: string, change: ChangeSpec): ImpactReport {
+  return withQuotedProjectKeys(impactOf(snapshot, fieldId, change));
+}
+
 /**
  * The JQL of the issues without a value that "Make required in field scheme" (required: true, the scope's work types)
  * would leave: the evidence of the engine's data row for exactly that change, so the count matches the row the page
@@ -966,7 +1037,7 @@ export function emptyValuesJql(snapshot: Snapshot, fieldId: string, scope: Requi
   // checkChangeAgainst has found the scheme; a scheme without the field has no work type to make required
   const scheme = snapshot.fieldSchemes.find((s) => s.id === scope.schemeId);
   if (scheme && !scheme.fieldIds.includes(fieldId) && snapshot.fields.some((f) => f.id === fieldId)) throw bad(schemeLacksFieldRefusal(scheme.name));
-  const report = impactOf(snapshot, fieldId, change);
+  const report = pageImpactOf(snapshot, fieldId, change);
   const row = report.groups.filter((g) => g.area === 'data').flatMap((g) => g.items).find((it) => it.effect === 'MAY_CHANGE' && it.evidence !== null && / is EMPTY$/.test(it.evidence));
   if (!row || row.evidence === null) throw bad(NOTHING_NEWLY_REQUIRED);
   return row.evidence;
@@ -997,11 +1068,16 @@ export function jqlCheckErrorsOf(body: unknown): string[] | null {
 
 /**
  * The note of a count Jira cannot give: the JQL check's error, the one about the operator when there are several
- * (Approvals answers an "Unknown Approval function" error first).
+ * (Approvals answers an "Unknown Approval function" error first). Only an error about an operator or about a field
+ * (`cf[N]`) says the field cannot be counted; any other (a reserved word, a project Jira does not know) is an error in
+ * the rest of the JQL, so the note says only that Jira rejected the JQL, never blaming the field.
  */
 export function unsupportedJqlNote(errors: readonly string[]): string {
-  const reason = errors.find((e) => /operator/i.test(e)) ?? errors[0] ?? 'Jira rejected the JQL.';
-  return `Jira cannot count this field's values with JQL: ${reason}`;
+  const reason = errors.find((e) => /operator/i.test(e)) ?? errors[0];
+  if (reason === undefined) return 'Jira rejected the JQL, so no count is shown.';
+  return /operator/i.test(reason) || /\bcf\[\d+\]/i.test(reason)
+    ? `Jira cannot count this field's values with JQL: ${reason}`
+    : `Jira rejected the JQL, so no count is shown: ${reason}`;
 }
 
 /**

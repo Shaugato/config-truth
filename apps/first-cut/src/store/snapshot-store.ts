@@ -42,9 +42,15 @@
 //                                    of every run). `oldRecords`: when the run was indexed, an array scrubStoredRecords
 //                                    cleans was already stored (a run an earlier version started), so scrubRun is due
 //   ct:runs:indexed                  { v: 1 } once indexLegacyRuns has listed ct:snap: and indexed every run it found
-//                                    (the runs earlier versions stored had no ct:run: key). It lists ct:snap: when a
-//                                    crawl starts, before the new run writes anything, so the listing reads only the
-//                                    runs already stored, never the new run as well
+//                                    (the runs earlier versions stored had no ct:run: key); { v: 1, gaveUp: true } when
+//                                    it stopped after LEGACY_LISTING_MAX_TRIES invocations without reaching the end.
+//                                    The run ct:snap:latest names is indexed by name first, so the snapshot an earlier
+//                                    version published goes when the next run is published, whatever the listing does.
+//                                    The listing reads at most LEGACY_LISTING_SLICE_BYTES of values per crawl
+//                                    invocation (the Forge query answers each key with its value, and Forge meters reads
+//                                    per installation per minute), one page at a time
+//   ct:runs:indexing                 { cursor, tries } where that listing goes on at the next invocation (the cursor of
+//                                    the next page, null to start over), and how many invocations it has taken
 // Chunk size is measured in UTF-8 bytes (what Forge's 240 KiB value limit counts), not in UTF-16 code units.
 // Personal data: the app stores none. Versions up to 3.3.0 stored each saved filter's owner (ownerAccountId,
 // ownerDisplayName) and saved, quick and sub-filter JQL as written (account ids in user clauses), versions up to 3.4.0
@@ -75,6 +81,47 @@ const KEY_AUTO = 'ct:auto:import';
 const KEY_BASE_URL = 'ct:site:baseUrl';
 const RUN_INDEX_PREFIX = 'ct:run:';
 const KEY_RUNS_INDEXED = 'ct:runs:indexed';
+const KEY_RUNS_INDEXING = 'ct:runs:indexing';
+
+/**
+ * Bytes of values one invocation's slice of the ct:snap: listing may read (indexLegacyRuns). Forge meters KVS reads per
+ * installation per minute (4000 units of 10 KB, about 40 MB: developer.atlassian.com/platform/forge/limits-kvs-ce);
+ * a slice stays far under that, so the crawl's own reads in the same minute are not refused. A slice can pass it by one
+ * page (LEGACY_LISTING_PAGE values of at most 240 KiB).
+ */
+export const LEGACY_LISTING_SLICE_BYTES = 8_000_000;
+/** Keys per page of that listing. */
+export const LEGACY_LISTING_PAGE = 20;
+/**
+ * Invocations the listing may take before it is given up (ct:runs:indexed gaveUp): 100 slices read some 800 MB, more
+ * than the runs any earlier version left on a site would hold. It bounds the reads when a saved cursor keeps failing.
+ */
+export const LEGACY_LISTING_MAX_TRIES = 100;
+
+/** Where the ct:snap: listing of indexLegacyRuns goes on (ct:runs:indexing). */
+interface LegacyListingProgress {
+  cursor: string | null;
+  tries: number;
+}
+
+/** What one call of indexLegacyRuns did. */
+export interface LegacyIndexing {
+  /** runs it put in the run index */
+  found: string[];
+  /** the listing reached the end (or was done before): every run earlier versions stored is in the index */
+  done: boolean;
+  /** the listing was given up after LEGACY_LISTING_MAX_TRIES invocations: keys of a run it did not reach may stay */
+  gaveUp: boolean;
+  /** the error a page of the listing got (the listing goes on at a later call); absent when none did */
+  error?: unknown;
+}
+
+/** True for Forge KVS's rate-limit refusal (HTTP 429, or a code naming the limit). */
+function isKvsRateLimit(err: unknown): boolean {
+  if (err === null || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; responseDetails?: { status?: unknown } };
+  return e.code === 'TOO_MANY_REQUESTS' || e.code === 'RATE_LIMIT_EXCEEDED' || e.responseDetails?.status === 429;
+}
 
 /** The key of a run's entry in the run index (see ct:run:<runId> above). */
 export function runIndexKey(runId: string): string {
@@ -698,6 +745,17 @@ export class SnapshotStore {
   }
 
   /**
+   * How many records one array of a run holds, from its meta alone (one KVS read): 0 when it was never written; null
+   * when a meta names chunks but records no count (a meta an earlier version may have written).
+   */
+  async arrayCount(runId: string, arrayKey: ArrayKey): Promise<number | null> {
+    const meta = await this.kvs.get<{ chunks?: unknown; count?: unknown }>(snapKey(runId, arrayKey, 'meta'));
+    if (meta === undefined || meta === null) return 0;
+    if (typeof meta.count === 'number') return meta.count;
+    return typeof meta.chunks === 'number' && meta.chunks > 0 ? null : 0;
+  }
+
+  /**
    * One array of a run, whole: [] when it was never written (or was removed during the read). A read that overlaps a
    * rewrite of the array is repeated on the new meta; a chunk missing under an unchanged meta throws
    * StoredValueIncompleteError, never a shorter array.
@@ -843,25 +901,84 @@ export class SnapshotStore {
   }
 
   /**
-   * Puts the runs earlier versions stored (no ct:run: entry) in the run index, once per installation: lists
-   * `ct:snap:` (ct:snap:latest is not a run), indexes every run it finds, then sets ct:runs:indexed. The next
-   * deleteRunsExcept removes each of them but the ones it keeps. Called when a crawl starts, before the new run's
-   * first write: the listing then reads only what is already stored (the latest snapshot, which every whole-snapshot
-   * read reads anyway, and what earlier versions left), never the new run too. A listing that fails (the per-minute
-   * read limit) throws and sets nothing, so the next crawl start tries again; runs already in the index are removed
-   * by deleteRunsExcept meanwhile. Answers the runs it indexed ([] when the index was already complete).
+   * Puts the runs earlier versions stored (no ct:run: entry) in the run index, once per installation; deleteRunsExcept
+   * then removes each of them but the ones it keeps. Called at every crawl invocation until it is done.
+   * The run ct:snap:latest names is indexed first, by name: the snapshot an earlier version published goes when the next
+   * run is published, even while the listing below cannot finish. The other runs (failed or killed runs an earlier
+   * version could not remove) are found by listing `ct:snap:`, which reads every value it lists: one page at a time, at
+   * most `maxBytes` (LEGACY_LISTING_SLICE_BYTES) per call, going on at the next call from the cursor ct:runs:indexing
+   * keeps. At the end it sets ct:runs:indexed. A page that fails ends the call with its error (a later call goes on),
+   * and a saved cursor that the query no longer takes (an error other than the read limit, on the first page) is
+   * dropped, so a later call starts over. Any other KVS error is thrown. After LEGACY_LISTING_MAX_TRIES calls without reaching the end the listing is given up and
+   * ct:runs:indexed set. Without listKeysPage (a KVS seam that only lists whole) the listing is made at once.
    */
-  async indexLegacyRuns(): Promise<string[]> {
-    if ((await this.kvs.get(KEY_RUNS_INDEXED)) != null) return [];
-    const found = new Set<string>();
-    for (const key of await this.kvs.listKeys('ct:snap:')) {
+  async indexLegacyRuns(maxBytes: number = LEGACY_LISTING_SLICE_BYTES): Promise<LegacyIndexing> {
+    if ((await this.kvs.get(KEY_RUNS_INDEXED)) != null) return { found: [], done: true, gaveUp: false };
+    const found: string[] = [];
+    const seen = new Set<string>();
+    const take = async (runId: string): Promise<void> => {
+      if (seen.has(runId)) return;
+      seen.add(runId);
+      if (this.indexedRuns.has(runId) || (await this.kvs.get(runIndexKey(runId))) != null) {
+        this.indexedRuns.add(runId);
+        return;
+      }
+      await this.indexRun(runId);
+      found.push(runId);
+    };
+    const latest = await this.getLatest();
+    if (latest && latest.runId !== '') await take(latest.runId);
+    const runOf = (key: string): string | null => {
       const rest = key.slice('ct:snap:'.length);
       const colon = rest.indexOf(':');
-      if (colon > 0) found.add(rest.slice(0, colon));
+      return colon > 0 ? rest.slice(0, colon) : null;
+    };
+    const listPage = this.kvs.listKeysPage?.bind(this.kvs);
+    if (!listPage) {
+      for (const key of await this.kvs.listKeys('ct:snap:')) {
+        const runId = runOf(key);
+        if (runId !== null) await take(runId);
+      }
+      await this.kvs.set(KEY_RUNS_INDEXED, { v: 1 });
+      return { found, done: true, gaveUp: false };
     }
-    for (const runId of found) await this.indexRun(runId);
-    await this.kvs.set(KEY_RUNS_INDEXED, { v: 1 });
-    return [...found];
+    const saved = await this.kvs.get<Partial<LegacyListingProgress>>(KEY_RUNS_INDEXING);
+    const tries = (typeof saved?.tries === 'number' ? saved.tries : 0) + 1;
+    const savedCursor = typeof saved?.cursor === 'string' ? saved.cursor : null;
+    if (tries > LEGACY_LISTING_MAX_TRIES) {
+      await this.kvs.set(KEY_RUNS_INDEXED, { v: 1, gaveUp: true });
+      await this.kvs.delete(KEY_RUNS_INDEXING);
+      return { found, done: true, gaveUp: true };
+    }
+    let cursor = savedCursor;
+    let bytes = 0;
+    let pages = 0;
+    for (;;) {
+      let page;
+      try {
+        page = await listPage('ct:snap:', { cursor, limit: LEGACY_LISTING_PAGE });
+      } catch (e) {
+        const dropCursor = pages === 0 && cursor !== null && !isKvsRateLimit(e);
+        await this.kvs.set(KEY_RUNS_INDEXING, { cursor: dropCursor ? null : cursor, tries } satisfies LegacyListingProgress);
+        return { found, done: false, gaveUp: false, error: e };
+      }
+      pages += 1;
+      for (const key of page.keys) {
+        const runId = runOf(key);
+        if (runId !== null) await take(runId);
+      }
+      bytes += page.bytes;
+      if (page.cursor === null) {
+        await this.kvs.set(KEY_RUNS_INDEXED, { v: 1 });
+        await this.kvs.delete(KEY_RUNS_INDEXING);
+        return { found, done: true, gaveUp: false };
+      }
+      cursor = page.cursor;
+      if (bytes >= maxBytes) {
+        await this.kvs.set(KEY_RUNS_INDEXING, { cursor, tries } satisfies LegacyListingProgress);
+        return { found, done: false, gaveUp: false };
+      }
+    }
   }
 
   /**

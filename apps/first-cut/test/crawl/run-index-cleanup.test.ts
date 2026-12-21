@@ -105,7 +105,7 @@ describe('run index: deleteRunsExcept', () => {
     await m.kvs.delete(runIndexKey('r-legacy'));
     await m.kvs.delete(runIndexKey('r-latest'));
 
-    expect((await new SnapshotStore(m.kvs).indexLegacyRuns()).sort()).toEqual(['r-latest', 'r-legacy']);
+    expect((await new SnapshotStore(m.kvs).indexLegacyRuns()).found.sort()).toEqual(['r-latest', 'r-legacy']);
     expect(m.listed).toEqual(['ct:snap:']);
     expect(await m.inner.get('ct:runs:indexed')).toEqual({ v: 1 });
     // a run an earlier version wrote may hold records scrubRun cleans
@@ -117,7 +117,7 @@ describe('run index: deleteRunsExcept', () => {
     expect(m.listed).not.toContain('ct:snap:');
     expect([...m.inner.map.keys()].some((k) => k.startsWith('ct:snap:r-legacy:'))).toBe(false);
     // once the index is complete, it never lists ct:snap: again
-    expect(await new SnapshotStore(m.kvs).indexLegacyRuns()).toEqual([]);
+    expect(await new SnapshotStore(m.kvs).indexLegacyRuns()).toEqual({ found: [], done: true, gaveUp: false });
     expect(m.listed).not.toContain('ct:snap:');
 
     await writeRun(new SnapshotStore(m.kvs), 'r-next');

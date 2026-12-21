@@ -9,7 +9,7 @@
 // sentence quotes Jira's text; where nothing settled it, MAY_CHANGE and the sentence says what was not tested.
 import type { WorkflowRuleRef } from '../model/types';
 import { isRequiredFieldValidator } from '../crawl/rule-scan';
-import { isBuiltInRule } from './rule-words';
+import { isBuiltInRule, ruleTypeLabel, trashTestedRule } from './rule-words';
 import type { Effect } from './types';
 import { SENTENCE_KEY_MAX, fit, keyList, lowerLead, named } from './summary';
 
@@ -178,20 +178,25 @@ export const trashedRuleError = (fieldName: string): string =>
 export const TRASHED_RULE_MESSAGE_SEEN = 'the wording Jira gave when a post function named a different field in the trash';
 
 /**
- * How a workflow rule on the field is told apart for the verdicts below: Jira's own rules by kind, and another app's
- * rule (rule-words.ts isBuiltInRule: connect:*, forge:*, a vendor's class, or a field found inside an app's JSON
- * settings) by kind as well, since no experiment tried one [E4, E7 tried only built-in rules].
+ * How a workflow rule on the field is told apart for the verdicts below: Jira's own rules by kind, the types the trash
+ * test tried (rule-words.ts trashTestedRule: the required-field validator, the Update field post function and the
+ * field-value condition [E4, E7]) apart from Jira's other rule types, and another app's rule (rule-words.ts
+ * isBuiltInRule: connect:*, forge:*, a vendor's class, or a field found inside an app's JSON settings) by kind as well,
+ * since no experiment tried one.
  */
-export type RuleCase = 'requiredValidator' | 'otherValidator' | 'postFunction' | 'condition' | 'appValidator' | 'appPostFunction' | 'appCondition';
+export type RuleCase = 'requiredValidator' | 'otherValidator' | 'postFunction' | 'condition' | 'untestedPostFunction' | 'untestedCondition'
+  | 'appValidator' | 'appPostFunction' | 'appCondition';
 
 export function ruleCaseOf(ref: WorkflowRuleRef): RuleCase {
   if (!isBuiltInRule(ref)) return ref.ruleKind === 'validator' ? 'appValidator' : ref.ruleKind === 'postFunction' ? 'appPostFunction' : 'appCondition';
   if (ref.ruleKind === 'validator') return isRequiredFieldValidator(ref.ruleKind, ref.ruleType, ref.ruleSubType) ? 'requiredValidator' : 'otherValidator';
+  // a built-in post function or condition of a type the trash test did not try ("Copy value from other field")
+  if (trashTestedRule(ref) === null) return ref.ruleKind === 'postFunction' ? 'untestedPostFunction' : 'untestedCondition';
   return ref.ruleKind;
 }
 
 /** The rule cases whose delete sentence opens on what was not tested ("Whether ..."), never on what Jira does. */
-export const UNTESTED_RULE_CASES: ReadonlySet<RuleCase> = new Set<RuleCase>(['otherValidator', 'appValidator', 'appPostFunction', 'appCondition']);
+export const UNTESTED_RULE_CASES: ReadonlySet<RuleCase> = new Set<RuleCase>(['otherValidator', 'untestedPostFunction', 'untestedCondition', 'appValidator', 'appPostFunction', 'appCondition']);
 
 /** [E4, E7] What the trash did to Jira's own rules, said beside another app's rule of the same kind. */
 const BUILT_IN_POST_FUNCTION_SEEN = 'with a built-in Update field post function on a field in the trash, Jira refused the transition with a 422';
@@ -202,7 +207,7 @@ const BUILT_IN_CONDITION_SEEN = 'a built-in field-value condition on a field in 
  * from ... advanced workflow functions" did not hold for these built-in rules), and restoring the field brings the
  * old behaviour back. Observed: a required-field validator lets the transition through without a value (204 where the
  * control gave 400); a condition hides its transition; a post function (Update field) makes the transition fail with
- * 422. Other validator types were not tested.
+ * 422. Other validator, post function and condition types were not tested.
  * Args: the transition name quoted, the field name unquoted, and "workflow "W" is used in KEYS".
  */
 export const DELETE_RULE_VERDICTS: Record<RuleCase, OpenVerdict<[t: string, field: string, used: string], [t: string, field: string]>> = {
@@ -229,6 +234,21 @@ export const DELETE_RULE_VERDICTS: Record<RuleCase, OpenVerdict<[t: string, fiel
     rule: 'F-09',
     consequence: (t, field, used) => `Transition ${t} is no longer offered while the field is in the trash: its condition on "${field}" does not pass; ${used}`,
     summary: (t, field) => fit(...named(field, (f) => `${t} is no longer offered while ${f} is in the trash`), 'The transition is no longer offered while the field is in the trash'),
+  },
+  // a built-in post function or condition of a type the trash test did not try: what it does is said only as possible
+  untestedPostFunction: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Whether transition ${t} fails while "${field}" is in the trash was not tested for this type of built-in post function (${BUILT_IN_POST_FUNCTION_SEEN}); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (rule type not tested)`),
+      `${t} may fail while the field is in the trash (rule type not tested)`, 'The transition may fail while the field is in the trash (rule type not tested)'),
+  },
+  untestedCondition: {
+    effect: 'MAY_CHANGE',
+    rule: 'F-09',
+    consequence: (t, field, used) => `Whether transition ${t} is still offered while "${field}" is in the trash was not tested for this type of built-in condition (${BUILT_IN_CONDITION_SEEN}); ${used}`,
+    summary: (t, field) => fit(...named(field, (f) => `${t} may not be offered while ${f} is in the trash (rule type not tested)`),
+      `${t} may not be offered while the field is in the trash (rule type not tested)`, 'The transition may not be offered while the field is in the trash (rule type not tested)'),
   },
   // another app's rule: no experiment tried one, and its own logic may read a field with no value either way (an
   // expression such as `issue.customfield_N == null` passes, `!= null` refuses), so only what is not known is said
@@ -294,6 +314,8 @@ export const DELETE_RULE_UNREAD_SUMMARIES: Record<RuleCase, (t: string, field: s
   appValidator: (t, field) => DELETE_RULE_VERDICTS.appValidator.summary(t, field),
   appPostFunction: (t, field) => DELETE_RULE_VERDICTS.appPostFunction.summary(t, field),
   appCondition: (t, field) => DELETE_RULE_VERDICTS.appCondition.summary(t, field),
+  untestedPostFunction: (t, field) => DELETE_RULE_VERDICTS.untestedPostFunction.summary(t, field),
+  untestedCondition: (t, field) => DELETE_RULE_VERDICTS.untestedCondition.summary(t, field),
   postFunction: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may fail while ${f} is in the trash (${unreadMark(why)})`),
     `The transition may fail while the field is in the trash (${why === 'failed' ? 'its projects were not read' : why === 'maybe' ? 'its projects are not known' : unreadMark(why)})`),
   condition: (t, field, why = 'failed') => fit(...named(field, (f) => `${t} may no longer be offered while ${f} is in the trash (${unreadMark(why)})`),
@@ -324,8 +346,34 @@ export const DELETE_VALIDATOR_BESIDE_STOP: {
   summary: (t, field, stop) => DELETE_RULE_VERDICTS[stop === 'fails' ? 'postFunction' : 'condition'].summary(t, field),
 };
 
-/** Evidence note on every workflow rule of a deleted field [E4]. */
-export const TRASHED_RULE_NOTE = 'tested: the rule keeps naming the field while it is in the trash, and restoring the field brings the old behaviour back';
+/**
+ * delete x a required-field validator on a transition that has another rule on the same field whose trash behaviour
+ * was not tested (another app's post function, condition or validator, or a built-in rule of a type the trash test did
+ * not try) and no built-in post function or condition that stops it: the validator stops requiring the field [E4], but whether the
+ * transition then completes depends on that rule, so the sentence never says that Jira lets it complete. The
+ * transition's one item opens on the other rule, whose summary it keeps (that rule's own sentence says what was not
+ * tested). Args: transition quoted, field name, "workflow "W" is used in KEYS", and the other rule in words ('another
+ * app's post function', 'its "Field changed" validator').
+ */
+export const DELETE_VALIDATOR_BESIDE_UNTESTED = (t: string, field: string, used: string, other: string): string =>
+  `Transition ${t} no longer requires "${field}" through its built-in validator while the field is in the trash; whether it then completes depends on ${other} on it, which was not tested; ${used}`;
+
+/**
+ * Evidence note on a workflow rule of a deleted field [E4]: the trash experiment ran Jira's own required-field
+ * validator, Update field post function and field-value condition, which kept naming the field while it was in the trash
+ * and worked as before on restore (rule-words.ts trashTestedRule). Any other rule, built-in or another app's, gets a
+ * note that says it was not tested; for an app's rule it adds what Atlassian documents. The note names the rule, so a
+ * transition item merged from several rules (onePerObject says each "; " clause once) keeps one note per kind of rule.
+ */
+export function trashedRuleNote(ref: WorkflowRuleRef): string {
+  const tested = trashTestedRule(ref);
+  if (tested !== null) return `tested for ${tested}: it keeps naming the field while the field is in the trash, and restoring the field brings the old behaviour back`;
+  const kind = ref.ruleKind === 'postFunction' ? 'post function' : ref.ruleKind;
+  const which = isBuiltInRule(ref)
+    ? `the "${ruleTypeLabel(ref.ruleType, ref.ruleSubType)}" ${kind}`
+    : `another app's ${kind} (Atlassian: a trashed field is removed from third-party apps that use it)`;
+  return `not tested for ${which}: the trash test tried only a built-in required-field validator, Update field post function and field-value condition, which kept naming the field while it was in the trash`;
+}
 
 /** How a JQL text names the field, for delete and rename: in a where clause by name, there only by id, or only in ORDER BY. */
 export type JqlFormCase = 'byName' | 'byId' | 'orderOnly';
@@ -1127,15 +1175,17 @@ const removeFsKept = (keys: string, on: string, located: boolean, use: JqlUse, s
  * short; `sorts`: its ORDER BY sorts by the field too, and the order was not tested.
  */
 const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | null, sorts = false): string => {
-  // the last resorts say "issue order", never "their order": after "stored values", "their" would read as the values
+  // the last resorts say "issue order", never "their order": after "stored values", "their" would read as the values.
+  // A board's shorter form still names its JQL ("board JQL"): the board shows what its JQL returns, so the board itself
+  // never "matches" anything
   if (use === 'sortOnly') {
     const lead = board ? 'Not affected: the board shows the same issues' : 'Not affected: the same issues come back';
     return fit(...(sortKeys === null ? [] : [`${lead} (sorting in ${sortKeys} not tested)`]), `${lead} (issue order not tested)`);
   }
   if (sorts) {
     const leads = use === 'other'
-      ? (board ? ["Not affected: the board's JQL matches the same issues", 'Not affected: the board matches the same issues'] : ['Not affected: matches the same issues'])
-      : (board ? ["Not affected: the board's JQL still matches any stored values", 'Not affected: the board matches any stored values'] : ['Not affected: still matches any stored values']);
+      ? (board ? ["Not affected: the board's JQL matches the same issues", 'Not affected: board JQL matches the same issues'] : ['Not affected: matches the same issues'])
+      : (board ? ["Not affected: the board's JQL still matches any stored values", 'Not affected: board JQL matches any stored values'] : ['Not affected: still matches any stored values']);
     return fit(...(sortKeys === null ? [] : leads.map((lead) => `${lead} (sorting in ${sortKeys} not tested)`)),
       ...leads.map((lead) => `${lead} (issue order not tested)`), 'Not affected: same matches, issue order not tested');
   }
@@ -1315,10 +1365,13 @@ function otherRuleSummaries(build: (where: string) => string, keys: string, on: 
 
 /**
  * removeFromFieldScheme x any other workflow rule on the field: not tested for scheme removal. The trash results [E4]
- * are named as the nearest evidence. Args: project keys, transition name quoted, and ' on Bug issues' when the change
- * names work types.
+ * are named as the nearest evidence. Args: project keys, transition name quoted, ' on Bug issues' when the change
+ * names work types, whether those words name each project, and `tested`: whether the trash test tried this rule's own
+ * type (rule-words.ts trashTestedRule: the Update field post function, the field-value condition). For any other
+ * built-in type (such as "Copy value from other field") the trash result is said as what the tried type did, as
+ * delete's untestedPostFunction and untestedCondition say it.
  */
-export const REMOVE_FS_OTHER_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], OpenVerdict<[keys: string, t: string, on?: string, located?: boolean], [t: string, keys: string, on?: string, located?: boolean]>> = {
+export const REMOVE_FS_OTHER_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], OpenVerdict<[keys: string, t: string, on?: string, located?: boolean, tested?: boolean], [t: string, keys: string, on?: string, located?: boolean]>> = {
   validator: {
     effect: 'MAY_CHANGE',
     rule: 'F-09',
@@ -1329,14 +1382,14 @@ export const REMOVE_FS_OTHER_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], 
   postFunction: {
     effect: 'MAY_CHANGE',
     rule: 'F-09',
-    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; what the post function on transition ${t} does there was not tested (with the field in the trash, Jira refused the transition)`,
+    consequence: (keys, t, on = '', located = false, tested = true) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; what the post function on transition ${t} does there was not tested (${tested ? 'with the field in the trash, Jira refused the transition' : BUILT_IN_POST_FUNCTION_SEEN})`,
     summary: (t, keys, on = '', located = false) => fit(...otherRuleSummaries((where) => `${t} may fail ${where} once the field leaves (not tested)`, keys, on, located),
       on === '' ? 'The transition may fail where the field leaves (not tested)' : 'The transition may fail on some work types once the field leaves (not tested)'),
   },
   condition: {
     effect: 'MAY_CHANGE',
     rule: 'F-09',
-    consequence: (keys, t, on = '', located = false) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; whether the condition on transition ${t} still passes there was not tested (with the field in the trash, Jira stopped offering the transition)`,
+    consequence: (keys, t, on = '', located = false, tested = true) => `The field is no longer available${placed(on, located, ` in ${keys}`)}; whether the condition on transition ${t} still passes there was not tested (${tested ? 'with the field in the trash, Jira stopped offering the transition' : BUILT_IN_CONDITION_SEEN})`,
     summary: (t, keys, on = '', located = false) => fit(...otherRuleSummaries((where) => `${t} may stop being offered ${where} once the field leaves (not tested)`, keys, on, located),
       on === '' ? 'The transition may stop being offered where the field leaves (not tested)' : 'The transition may stop being offered on some work types (not tested)'),
   },
@@ -1348,7 +1401,7 @@ export const REMOVE_FS_OTHER_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], 
  * a built-in rule did. An app's validator may read a field with no value either way (an expression such as
  * `issue.customfield_N != null` refuses), so both directions are named. Args as REMOVE_FS_OTHER_RULE_VERDICTS.
  */
-export const REMOVE_FS_APP_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], OpenVerdict<[keys: string, t: string, on?: string, located?: boolean], [t: string, keys: string, on?: string, located?: boolean]>> = {
+export const REMOVE_FS_APP_RULE_VERDICTS: Record<WorkflowRuleRef['ruleKind'], OpenVerdict<[keys: string, t: string, on?: string, located?: boolean, tested?: boolean], [t: string, keys: string, on?: string, located?: boolean]>> = {
   validator: {
     effect: 'MAY_CHANGE',
     rule: 'F-09',
@@ -1427,7 +1480,8 @@ export const SET_REQUIRED_DATA_LEAD = setRequiredDataLead();
  * it but the screen of a transition in their workflow does (completing it is expected to ask for a value, as the
  * transition's own row says); the issues that become required ('issues', or '"Bug" issues' when only some work
  * types do), so a summary never speaks of every issue when only some change; and those where no edit screen holds it
- * but a transition screen in a workflow whose projects were not read does (its screen may ask).
+ * but a transition screen in a workflow whose projects were not read does (its screen may ask). Every shorter choice
+ * that still names the projects comes before any that drops them, so a summary says where whenever it can.
  */
 export const SET_REQUIRED_DATA_SUMMARY = (withScreen: string, without: string, transitionOnly = '', what = 'issues', mayVia = ''): string => {
   const typed = what !== 'issues';
@@ -1437,8 +1491,9 @@ export const SET_REQUIRED_DATA_SUMMARY = (withScreen: string, without: string, t
   // (its workflow's projects were not read): never "no screen asks" for them
   if (mayVia !== '') {
     if (withScreen === '' && without === '' && transitionOnly === '') {
-      return fit(`${What} without a value in ${mayVia}: a transition screen may ask for one`, `${What} without a value: a transition screen may ask for one`,
-        ...(typed ? [`Some issues without a value in ${mayVia}: a transition screen may ask for one`] : []), `${some[1]} without a value: a transition screen may ask for one`);
+      return fit(`${What} without a value in ${mayVia}: a transition screen may ask for one`,
+        ...(typed ? [`Some issues without a value in ${mayVia}: a transition screen may ask for one`] : []),
+        `${What} without a value: a transition screen may ask for one`, `${some[1]} without a value: a transition screen may ask for one`);
     }
     const lead = withScreen === '' ? 'Transition screens may ask for a value' : 'Edits or transition screens may ask for a value';
     return without === ''
@@ -1446,18 +1501,22 @@ export const SET_REQUIRED_DATA_SUMMARY = (withScreen: string, without: string, t
       : fit(`${lead} (not tested), in ${without} no screen asks for one`, `${lead} (not tested), in ${without} no screen asks`, `${lead} in some projects (not tested), no screen in others`);
   }
   if (without === '' && transitionOnly === '') {
-    return fit(`Editing ${what} without a value in ${withScreen} may now ask for one (not tested)`, `Editing ${what} without a value may now ask for one (not tested)`,
-      ...(typed ? [`Editing some issues without a value in ${withScreen} may now ask for one (not tested)`] : []), `Editing ${some[0]} without a value may now ask for one (not tested)`);
+    return fit(`Editing ${what} without a value in ${withScreen} may now ask for one (not tested)`,
+      ...(typed ? [`Editing some issues without a value in ${withScreen} may now ask for one (not tested)`] : []),
+      `Editing ${what} without a value may now ask for one (not tested)`, `Editing ${some[0]} without a value may now ask for one (not tested)`);
   }
   // E5 shows a REST edit setting a field on no screen; no other channel was tested, so no summary says REST is the only one
   if (withScreen === '' && transitionOnly === '') {
-    return fit(`${What} without a value in ${without}: no screen asks for one, a REST edit can set it`, `${What} without a value: no screen asks for one, a REST edit can set it`,
-      ...(typed ? [`Some issues without a value in ${without}: no screen asks for one, a REST edit can set it`] : []), `${some[1]} without a value: no screen asks for one, a REST edit can set it`);
+    return fit(`${What} without a value in ${without}: no screen asks for one, a REST edit can set it`,
+      ...(typed ? [`Some issues without a value in ${without}: no screen asks for one, a REST edit can set it`] : []),
+      `${What} without a value in ${without}: no screen asks for one`,
+      ...(typed ? [`Some issues without a value in ${without}: no screen asks for one`] : []),
+      `${What} without a value: no screen asks for one, a REST edit can set it`, `${some[1]} without a value: no screen asks for one, a REST edit can set it`);
   }
   if (withScreen === '' && without === '') {
     return fit(`${What} without a value in ${transitionOnly}: only transition screens are expected to ask for one`,
-      `${What} without a value: only transition screens are expected to ask for one`,
       ...(typed ? [`Some issues without a value in ${transitionOnly}: only transition screens are expected to ask`] : []),
+      `${What} without a value: only transition screens are expected to ask for one`,
       `${some[1]} without a value: only transition screens are expected to ask for one`, `${some[1]} without a value: only transitions are expected to ask for one`);
   }
   const typedLead = typed ? `${What}: ` : '';
@@ -1615,6 +1674,57 @@ export const SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string
 };
 
 /**
+ * setRequiredInFieldScheme (true) x another post function that writes the field: Jira's "Copy value from other field"
+ * with the field as its target (system:copy-value-from-other-field targetFieldKey; rule-words.ts isCopyValueRule), whose
+ * value comes from another field of each issue, or another app's post function (or a built-in one of a type the app does
+ * not know) that names the field, whose settings the app does not read. Either may leave the field empty, as an Update
+ * field post function may (SET_REQUIRED_POST_FUNCTION_VERDICT); nothing was run, so MAY_CHANGE. Args: transition quoted,
+ * project keys, field quoted, what the projects' edit screens do with a missing value, the issues that become required
+ * now, and which post function: 'copy' or 'other' with its words ('another app\'s post function').
+ */
+export const SET_REQUIRED_WRITING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string, keys: string, field: string, screens: string, what: string, how: { kind: 'copy' } | { kind: 'other'; words: string }], [t: string, field: string, what: string, copy: boolean]> = {
+  effect: 'MAY_CHANGE',
+  rule: 'F-26',
+  summary: (t, field, what, copy) => {
+    const ifEmpty = copy ? 'copies an empty value into' : 'leaves';
+    const tail = copy ? '' : ' empty';
+    return fit(
+      ...named(field, (f) => `If the post function on ${t} ${ifEmpty} ${f}${tail}, ${what} lack a required value`),
+      ...(what === 'issues' ? [] : named(field, (f) => `If the post function on ${t} ${ifEmpty} ${f}${tail}, some issues lack a required value`)),
+      `If the post function on ${t} ${copy ? 'copies an empty value' : 'leaves the field empty'}, some issues lack a required value`,
+      `If a post function ${copy ? 'copies an empty value' : 'leaves the field empty'}, some issues lack a required value`);
+  },
+  consequence: (t, keys, field, screens, what, how) => {
+    const has = how.kind === 'copy'
+      ? `has a "Copy value from other field" post function that copies a value into ${field} (the value comes from another field of each issue, and the transition was not run)`
+      : `has ${how.words} that names ${field} (what it writes into the field is not read, and the transition was not run)`;
+    const ifEmpty = how.kind === 'copy' ? 'if the value it copies is empty' : 'if it leaves the field empty';
+    return `Transition ${t} in ${keys} ${has}: ${what === 'issues'
+      ? `${ifEmpty}, the issues it moves end up without a value the field scheme now requires`
+      : `${ifEmpty}, the ${what} it moves end up without a value the field scheme now requires for them (which work type uses which workflow was not read)`}; ${screens}`;
+  },
+};
+
+/**
+ * setRequiredInFieldScheme x a workflow rule on the field that neither requires it nor writes it: a condition, a
+ * validator that is not a required-field one, or a "Copy value from other field" post function that copies from it.
+ * The scheme's required flag is not part of what such a rule reads, so the rule works as before; the row lists it, as
+ * every other change kind does. Args: transition quoted, project keys, field quoted, the rule in words ('its "Check field
+ * value" condition', "another app's validator"), 'required' or 'optional', and what the rule does with the field. The
+ * sentence is one clause, so a transition item merged from two such rules (onePerObject says each "; " clause once)
+ * keeps the outcome for each rule.
+ */
+export const SET_REQUIRED_RULE_UNCHANGED_VERDICT: {
+  effect: Effect;
+  consequence: (t: string, keys: string, field: string, rule: string, word: 'required' | 'optional', does: string) => string;
+  summary: (t: string, kind: string) => string;
+} = {
+  effect: 'NONE',
+  consequence: (t, keys, field, rule, word, does) => `Transition ${t} in ${keys} has ${rule} that ${does} ${field}, and making the field ${word} in the scheme does not change what that rule does`,
+  summary: (t, kind) => fit(`Not affected: the ${kind} on ${t} works as before`, `Not affected: the ${kind} works as before`, 'Not affected: the rule works as before'),
+};
+
+/**
  * setRequiredInFieldScheme (false) x a post function the crawl recorded as clearing the field (the opposite change's
  * SET_REQUIRED_CLEARING_POST_FUNCTION_VERDICT): while the scheme requires the field, the issues it moves end up without
  * a required value; once the field is optional there, they no longer do. Nothing stops working, and nothing was run.
@@ -1639,16 +1749,20 @@ export const SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT: OpenVerdict<[t: string
 };
 
 /**
- * removeFromFieldScheme x a required-field validator on a transition that also has a post function or condition on
- * the same field (the mirror of DELETE_VALIDATOR_BESIDE_STOP): the validator stops checking the field [E2, E3], but
- * what the other rule does once the field leaves the project's scheme was not tested (with the field in the trash,
- * Jira refused the transition or stopped offering it [E4]), so the sentence never says the transition goes through
+ * removeFromFieldScheme x a required-field validator on a transition that also has a post function, condition or
+ * other validator on the same field, another app's included (the mirror of DELETE_VALIDATOR_BESIDE_STOP and
+ * DELETE_VALIDATOR_BESIDE_UNTESTED): the validator stops checking the field [E2, E3], but what the other rule does once
+ * the field leaves the project's scheme was not tested (with the field in the trash, Jira refused the transition or
+ * stopped offering it [E4]; an app's rules were not tried), so the sentence never says the transition goes through
  * without a value. The transition's one item opens on the other rule, whose summary it keeps. Args: as
- * REMOVE_FS_VALIDATOR_VERDICT, and which other rule ('postFunction' or 'condition').
+ * REMOVE_FS_VALIDATOR_VERDICT, which other rule ('postFunction', 'condition' or 'validator'), where, and whether that
+ * rule is another app's.
  */
-export const REMOVE_FS_VALIDATOR_BESIDE_RULE = (keys: string, t: string, field: string, other: 'postFunction' | 'condition', on = '', located = false): string => {
-  const rule = other === 'postFunction' ? 'post function' : 'condition';
-  const outcome = other === 'postFunction' ? 'whether the transition then completes' : 'whether the transition is still offered';
+export const REMOVE_FS_VALIDATOR_BESIDE_RULE = (keys: string, t: string, field: string, other: 'postFunction' | 'condition' | 'validator', on = '', located = false, app = false): string => {
+  // another app's rule is said so; a second validator is told apart from the required-field one
+  const kindWord = other === 'postFunction' ? 'post function' : other === 'condition' ? 'condition' : 'other validator';
+  const rule = app ? `${kindWord}, another app's rule,` : kindWord;
+  const outcome = other === 'condition' ? 'whether the transition is still offered' : 'whether the transition then completes';
   return on === ''
     ? `Transition ${t} in ${keys} no longer requires ${field} through its validator (Jira skips a field the project's field scheme does not hold, whatever ignoreContext says), but what its ${rule} on the field does there was not tested, so ${outcome} is not known`
     : `Transition ${t}${located ? '' : ` in ${keys}`} is expected to stop requiring ${field}${on} through its validator (Jira skipped a field the project's field scheme did not hold when the field left a project's whole field scheme; a removal from some work types was not tested), but what its ${rule} on the field does there was not tested, so ${outcome} is not known; on other work types it still requires it (which work type uses which workflow was not read)`;

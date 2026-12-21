@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { findJqlFieldRefs } from '../../src/crawl/jql-refs';
 import { impactOf } from '../../src/impact/engine';
 import { buildIndex } from '../../src/impact/index';
-import { byNameClauseUse, jqlCoverIds, jqlProjectScope, writtenName } from '../../src/impact/jql-scope';
+import { byNameClauseUse, jqlCoverIds, jqlProjectScope, whereNamesField, writtenName } from '../../src/impact/jql-scope';
 import type { ChangeSpec, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { Snapshot } from '../../src/model/types';
 import { QF, QFILTER, QP, QS, quillbrookFieldSchemesSnapshot as fs } from './fixtures-fs';
@@ -99,9 +99,22 @@ describe('a bracket key that is not a clause name (`Severity[Foo]`) is read as t
     expect(jqlProjectScope(ix, `filter[x] = ${QFILTER.openS1}`)).toEqual(jqlProjectScope(ix, `filter = ${QFILTER.openS1}`));
   });
 
-  it('a whole bracketed name that is a custom field\'s clause name is that field, not the system clause', () => {
+  it('unquoted Project[AtlassianProject] is the system project clause even though custom field "Project" lists that name', () => {
+    // a read-only probe on the test site, 22 Dec 2026: unquoted `Project[AtlassianProject] = PAPI` counted PAPI's 2
+    // issues and `is not EMPTY` every issue; quoted it counted 0
     const s = fs();
     s.fields.push({ ...s.fields[0]!, id: 'customfield_10042', name: 'Project', clauseNames: ['cf[10042]', 'Project[AtlassianProject]'] });
-    expect(jqlProjectScope(buildIndex(s), 'Project[AtlassianProject] = APPS')).toEqual({ kind: 'any' });
+    const six = buildIndex(s);
+    expect(jqlProjectScope(six, 'Project[AtlassianProject] = APPS')).toEqual({ kind: 'set', ids: [QP.APPS] });
+    expect(jqlProjectScope(six, 'Project[AtlassianProject] != APPS')).toEqual({ kind: 'any', excluded: [QP.APPS] });
+    const project = s.fields.find((f) => f.id === 'customfield_10042')!;
+    expect(whereNamesField(six, 'Project[AtlassianProject] = PAPI', project)).toBe(false);
+    expect(whereNamesField(six, '"Project[AtlassianProject]" = PAPI', project)).toBe(true);
+  });
+
+  it('quoted "Project[AtlassianProject]" is custom field "Project", not the system clause', () => {
+    const s = fs();
+    s.fields.push({ ...s.fields[0]!, id: 'customfield_10042', name: 'Project', clauseNames: ['cf[10042]', 'Project[AtlassianProject]'] });
+    expect(jqlProjectScope(buildIndex(s), '"Project[AtlassianProject]" = APPS')).toEqual({ kind: 'any' });
   });
 });

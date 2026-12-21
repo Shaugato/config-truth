@@ -1,5 +1,5 @@
 // Loading state for one resolver call. `useAnswer` re-runs when the key changes and ignores answers to a superseded
-// call; `reload` runs it again (used after Start crawl, after an import, by the 3 s poll, and by Try again).
+// call; `reload` runs it again (used after Start crawl, after an import, by the Overview's crawl.status poll, and by Try again).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
 import type { Transport } from './transport';
@@ -138,15 +138,20 @@ export function useSettledKey(key: string, group: string, ms: number): string {
   return immediate ? key : settled.key;
 }
 
-/** Runs `fn` every `ms` while `active`; the first run happens after `ms`, not at once. */
-export function useInterval(fn: () => void, ms: number, active: boolean): void {
-  const ref = useRef(fn);
-  ref.current = fn;
+/**
+ * False while the page's tab is hidden (document.visibilityState), so a poll can stop while nobody sees it. In Forge the
+ * page is an iframe, and an iframe's document follows the visibility of the tab it is in.
+ */
+export function usePageVisible(): boolean {
+  const read = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  const [visible, setVisible] = useState(read);
   useEffect(() => {
-    if (!active) return;
-    const h = setInterval(() => ref.current(), ms);
-    return () => clearInterval(h);
-  }, [ms, active]);
+    if (typeof document === 'undefined') return;
+    const onChange = () => setVisible(read());
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+  return visible;
 }
 
 /** A one-shot action (Start crawl, Import, Clear): pending flag, last error, last value. */

@@ -175,5 +175,37 @@
   "unlistedContextProjectIds": [],
   "unreachedConfigIds": null,
   "idleSchemes": [],
+  "summary": {
+    "field": {
+      "id": "customfield_10116",
+      "name": "Affected service",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "schemaType": "string",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:textsearcher",
+      "isLocked": false,
+      "lastUsedType": "TRACKED",
+      "lastUsedAt": "2026-12-20T14:30:33.296+1100",
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": null,
+      "clauseNames": [
+        "cf[10116]",
+        "Affected service[Short text]",
+        "Affected service"
+      ]
+    },
+    "projectReach": 2,
+    "counts": {
+      "screens": 1,
+      "fieldConfigs": 2,
+      "workflowRules": 0,
+      "filters": 0,
+      "boards": 0,
+      "requestTypes": 0,
+      "automationRules": 0
+    },
+    "dependents": 3
+  },
   "liveDescription": "The service or system the incident touches."
 }

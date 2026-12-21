@@ -26,6 +26,73 @@ export class JiraHttpError extends Error {
   }
 }
 
+// ---------- Jira's long waits: the hourly app quota ----------
+
+/**
+ * How Jira's REST rate limiting names its hourly app quota in the RateLimit-Reason header of a 429
+ * (jira-quota-global-based, jira-quota-tenant-based; developer.atlassian.com/cloud/jira/platform/rate-limiting). Once
+ * the quota is spent, Jira refuses the app's calls until the next full UTC hour, so a retry in a moment cannot help.
+ */
+export const JIRA_QUOTA_REASON_PREFIX = 'jira-quota';
+
+/** A 429 whose Retry-After asks for more seconds than this is a long wait, not one a retry in a moment gets past. */
+export const LONG_RETRY_AFTER_S = 60;
+
+/** A long wait Jira asked for: until when, and whether it is the hourly app quota. */
+export interface JiraLongWait {
+  until: Date;
+  quota: boolean;
+}
+
+/**
+ * The long wait a Jira answer asks for, or null: null for anything but a 429, and for a 429 that is neither the hourly
+ * app quota (RateLimit-Reason starting with JIRA_QUOTA_REASON_PREFIX) nor a Retry-After over LONG_RETRY_AFTER_S (a burst
+ * limit, which a retry in a moment gets past). `until` is now plus Retry-After, rounded up to the minute; a quota 429
+ * without a usable Retry-After waits until the next full UTC hour, when Jira resets the quota.
+ */
+export function jiraLongWaitOf(res: Pick<JiraResponse, 'status' | 'headers'>, now: Date): JiraLongWait | null {
+  if (res.status !== 429) return null;
+  const reason = (res.headers.get('ratelimit-reason') ?? '').trim().toLowerCase();
+  const quota = reason.startsWith(JIRA_QUOTA_REASON_PREFIX);
+  const raw = (res.headers.get('retry-after') ?? '').trim();
+  const seconds = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  const hasSeconds = Number.isSafeInteger(seconds) && seconds > 0;
+  if (!quota && !(hasSeconds && seconds > LONG_RETRY_AFTER_S)) return null;
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const until = hasSeconds ? Math.ceil((now.getTime() + seconds * 1000) / MINUTE) * MINUTE : Math.floor(now.getTime() / HOUR) * HOUR + HOUR;
+  return { until: new Date(until), quota };
+}
+
+/** A long wait's time in words: HH:MM UTC (with the date when it is not today's, in UTC). */
+export function longWaitTime(wait: JiraLongWait, now: Date): string {
+  const iso = wait.until.toISOString();
+  const hm = `${iso.slice(11, 16)} UTC`;
+  return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${hm} on ${iso.slice(0, 10)}`;
+}
+
+/** What a long wait is, in words: the hourly app quota, or a wait Jira asked for. */
+export function longWaitCause(wait: JiraLongWait): string {
+  return wait.quota ? 'Jira’s hourly limit on this app’s calls is used up' : 'Jira asked the app to wait before calling again';
+}
+
+/**
+ * A 429 with a long wait (jiraLongWaitOf), thrown at once with no retry: every call until `wait.until` gets the same
+ * answer. A JiraHttpError with status 429, so a caller that names the statuses it takes as a miss or a skip never takes
+ * it; a caller that takes any JiraHttpError must let this one through. `at` is when Jira answered.
+ */
+export class JiraLongWaitError extends JiraHttpError {
+  readonly wait: JiraLongWait;
+  readonly at: Date;
+  constructor(path: string, bodyText: string, wait: JiraLongWait, at: Date) {
+    super(429, path, bodyText);
+    this.name = 'JiraLongWaitError';
+    this.wait = wait;
+    this.at = at;
+    this.message = `${longWaitCause(wait)}: Jira answered 429 for ${path} and asks for no call before ${longWaitTime(wait, at)}`;
+  }
+}
+
 export interface CallCounter {
   calls: number;
 }
@@ -79,7 +146,8 @@ export function isRepeatableCall(path: string, init: JiraInit = {}): boolean {
 const backoffMs = (attempt: number) => Math.min(2 ** attempt * 1000, 30_000);
 
 /**
- * GET (or POST) a JSON body. Retries 429 and 5xx with Retry-After (capped at 60 s) or exponential backoff. A call that
+ * GET (or POST) a JSON body. A 429 with a long wait (Jira's hourly app quota, or a Retry-After over LONG_RETRY_AFTER_S)
+ * throws JiraLongWaitError at once. Retries any other 429 and 5xx with Retry-After (capped at 60 s) or exponential backoff. A call that
  * got no whole answer (the seam rejected, or the body read of a 2xx rejected after the headers came: a reset connection,
  * a socket hang up, a timeout) is retried the same way when sending it again cannot change anything (isRepeatableCall),
  * and the last rejection is rethrown. Such a call is not sent again when it got no answer for SLOW_REJECTION_MS or more
@@ -121,6 +189,13 @@ export async function jiraJson<T>(fetch: JiraFetch, path: string, init: JiraInit
       continue;
     }
     if (okText !== null) return (okText.length === 0 ? null : JSON.parse(okText)) as T;
+    // the hourly app quota (or a long Retry-After): every call until then gets the same answer, so none is retried
+    const at = new Date(clock());
+    const longWait = jiraLongWaitOf(res, at);
+    if (longWait !== null) {
+      o.log?.(`no retry on ${path} after 429: ${longWaitCause(longWait)}, no call before ${longWaitTime(longWait, at)}`);
+      throw new JiraLongWaitError(path, await res.text().catch(() => ''), longWait, at);
+    }
     const retryable = res.status === 429 || res.status >= 500;
     if (retryable && attempt < retries) {
       const ra = Number(res.headers.get('retry-after'));

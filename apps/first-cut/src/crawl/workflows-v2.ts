@@ -3,7 +3,9 @@
 // GET /rest/api/3/workflow/{id}/projectUsages and GET /rest/api/3/workflow/{id}/workflowSchemes (cursor paged; a 404
 // per workflow is a warning) only for a workflow with at least one rule naming a custom field, or with a transition
 // screen that holds a custom field (or may: transition-screens.ts screensHoldingCustomFields); any other workflow is
-// stored with projectIds and schemeIds empty and projectsRead false: no report reads them. Every workflow keeps the
+// stored with projectIds and schemeIds empty and projectsRead false: no report reads them. For the system workflow
+// "jira" so read, the projects on Jira's Default Workflow Scheme are added (default-workflow-scheme.ts: that scheme has
+// no id, so the usage list may leave them out). Every workflow keeps the
 // transitions that show a screen (transitionScreens, transition-screens.ts), from the search response itself. Then
 // GET /rest/api/3/workflowscheme (paged) for scheme names when such a workflow is in a scheme. The per-workflow loop
 // checkpoints when the budget runs out, naming the last workflow read (workflows.ts keeps the cursor and the partial
@@ -12,6 +14,7 @@
 // Writes nothing itself: workflows.ts writes what this returns.
 import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
+import { SYSTEM_WORKFLOW_NAME, projectsOnDefaultWorkflowScheme } from './default-workflow-scheme';
 import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
 import type { StageContext } from './stage';
 import { asArr, asObj, bool, collectCursorPages, fetchOpts, idStr, isItemMiss, skipReason, str } from './shared';
@@ -186,13 +189,19 @@ export async function crawlWorkflowsV2(
     // workflowId) or through a transition whose screen holds the field, so a workflow with neither a rule naming a
     // custom field nor a transition screen holding one costs no usage call: its lists are left empty
     const wanted = wfRefs.length > 0 || showsCustomFieldScreen(transitionScreens, holding);
-    const projectIds = wanted ? await usageIds(ctx, id, name, 'projectUsages') : [];
+    // the newer API has no isDefault flag; Jira's built-in default workflow is the one named "jira"
+    const isDefault = bool(o['isDefault']) || name === SYSTEM_WORKFLOW_NAME;
+    let projectIds = wanted ? await usageIds(ctx, id, name, 'projectUsages') : [];
+    // the projects on the Default Workflow Scheme (stored without an id) may be missing from the usage list
+    if (wanted && isDefault && projectIds !== null) {
+      const onDefault = await projectsOnDefaultWorkflowScheme(ctx, projectIds);
+      projectIds = onDefault === null ? null : [...projectIds, ...onDefault];
+    }
     const schemeIds = wanted ? await usageIds(ctx, id, name, 'workflowSchemes') : [];
     for (const s of schemeIds ?? []) schemeIdsSeen.add(s);
     refs.push(...wfRefs);
-    // the newer API has no isDefault flag; Jira's built-in default workflow is the one named "jira"
     workflows.push({
-      id, name, isDefault: bool(o['isDefault']) || name === 'jira', schemeIds: schemeIds ?? [], projectIds: projectIds ?? [], transitionCount,
+      id, name, isDefault, schemeIds: schemeIds ?? [], projectIds: projectIds ?? [], transitionCount,
       transitionScreens, projectsRead: wanted && projectIds !== null,
     });
     if (i + 1 < todo.length && ctx.outOfTime()) return { workflows, refs, lastId: id, schemes: [] };

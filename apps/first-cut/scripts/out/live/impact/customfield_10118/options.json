@@ -180,5 +180,37 @@
   "unlistedContextProjectIds": [],
   "unreachedConfigIds": null,
   "idleSchemes": [],
+  "summary": {
+    "field": {
+      "id": "customfield_10118",
+      "name": "Target release date",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+      "schemaType": "date",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:daterange",
+      "isLocked": false,
+      "lastUsedType": "NO_INFORMATION",
+      "lastUsedAt": null,
+      "screensCount": 0,
+      "contextsCount": 1,
+      "description": null,
+      "clauseNames": [
+        "Target release date[Date]",
+        "cf[10118]",
+        "Target release date"
+      ]
+    },
+    "projectReach": -1,
+    "counts": {
+      "screens": 0,
+      "fieldConfigs": 3,
+      "workflowRules": 0,
+      "filters": 1,
+      "boards": 1,
+      "requestTypes": 0,
+      "automationRules": 0
+    },
+    "dependents": 5
+  },
   "liveDescription": "The release the fix is planned for."
 }

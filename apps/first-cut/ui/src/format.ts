@@ -32,7 +32,7 @@ export const STAGE_EXPLAINER: Record<Stage, string> = {
   workflows: 'Reads every workflow and scans each transition\u2019s conditions, validators and post functions for the field id.',
   filters: 'Reads every saved filter\u2019s JQL and finds the field by name, alias or cf[id], in the WHERE clause or ORDER BY.',
   boards: 'Reads every board: its filter, estimation and ranking field, quick filters and kanban sub-filter.',
-  requestTypes: 'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal). Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read.',
+  requestTypes: 'Reads the request types of each service desk the app can see, and which custom fields sit on each request form (visible, required or hidden), with its work type and request type groups (a request type in no group is not on the customer portal). Jira shows hidden form fields and restricted request types only to a desk administrator, so on a desk where the app is only an agent they are not read. To read them, give the app a project role that has the Administer projects permission on the desk’s project (being an agent there is not enough).',
 };
 
 /** What the app never reads, whatever the crawl did. Shown on every coverage list. */
@@ -238,7 +238,17 @@ export function formatTime(iso: string | null | undefined): string {
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
-/** 'just now', '4 min ago', '3 h ago', 'yesterday', '12 days ago', or a date beyond 60 days. */
+/** Whole local calendar days from the date of `then` to the date of `now` (0 on the same local date). */
+function localDaysBetween(then: Date, now: Date): number {
+  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((day(now) - day(then)) / 86_400_000);
+}
+
+/**
+ * 'just now', '4 min ago', '3 h ago', 'yesterday', '12 days ago', or a date beyond 60 days. From 24 hours on, the days
+ * are counted between local calendar dates, as formatDateTime shows the date next to it: a time on the day before
+ * today is 'yesterday', one two dates back is '2 days ago', however many hours that is.
+ */
 export function relativeTime(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return 'never';
   const t = Date.parse(iso);
@@ -249,7 +259,9 @@ export function relativeTime(iso: string | null | undefined, now: Date = new Dat
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
   if (h < 24) return `${h} h ago`;
-  const d = Math.round(h / 24);
+  const d = localDaysBetween(new Date(t), now);
+  // a day longer than 24 hours (a daylight-saving change) can hold 24 hours on one date
+  if (d < 1) return `${h} h ago`;
   if (d === 1) return 'yesterday';
   if (d <= 60) return `${d} days ago`;
   return formatDateTime(iso);
@@ -597,7 +609,31 @@ export function kindLabel(kind: ChangeSpec['kind'], makeRequired: boolean): stri
  */
 export function noLinkReason(baseUrl: string | null, link: string | null, siteReading = false): string {
   if (link && !baseUrl) return siteReading ? 'No link: the site URL is still being read.' : 'No link: the site URL could not be read. Try again from the page header.';
+  if (link && linkTooLong(baseUrl, link)) {
+    return searchOfLink(link) !== null
+      ? 'No link: this search is too long for one Jira address. Its JQL is under Details.'
+      : 'No link: the Jira address is too long to open.';
+  }
   return 'No link: this app has no Jira address for this object.';
+}
+
+/**
+ * The longest address the page opens. Jira Cloud answers 414 (Request-URI Too Long) for a request path between 8,191 and
+ * 8,196 characters (a read-only probe on the test site, 22 Dec 2026), and an issue search that lists every project of
+ * a large field scheme passes that, so a longer address is not offered: the button is disabled and says why.
+ */
+export const MAX_OPEN_URL_LENGTH = 8000;
+
+/** Whether the row's address on the site would be longer than MAX_OPEN_URL_LENGTH. */
+export function linkTooLong(baseUrl: string | null, link: string | null): boolean {
+  const url = siteUrl(baseUrl, link);
+  return url !== null && url.length > MAX_OPEN_URL_LENGTH;
+}
+
+/** siteUrl, or null when that address is longer than MAX_OPEN_URL_LENGTH (noLinkReason then says why). */
+export function openableUrl(baseUrl: string | null, link: string | null): string | null {
+  const url = siteUrl(baseUrl, link);
+  return url !== null && url.length <= MAX_OPEN_URL_LENGTH ? url : null;
 }
 
 /** The app version for the page header: "v1.2.3" when it looks like a version (starts with a digit), else nothing. */

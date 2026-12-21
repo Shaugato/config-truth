@@ -197,6 +197,37 @@ function partlyReadLine(stage: Stage, gaps: readonly string[], dropped = 0): str
 }
 
 /**
+ * The line of a stage that failed or was skipped. A failed stage leads with its error (src/crawl/consumer.ts keeps the
+ * warnings it logged before it threw, and drops every record it stored, so the error is why none of it is in the
+ * reports: a quota stop, a 5xx or a timeout, never the per-object warnings before it). A skipped stage's reason is a
+ * warning ("not read because the X stage failed", or the refusal that made it skip), so those lead. Either way at most
+ * PARTLY_READ_SHOWN warnings are quoted and the rest counted, as partlyReadLine does, so a stage with hundreds of
+ * warnings gives a short line.
+ */
+function notReadLine(meta: StageMeta): string {
+  const dropped = droppedWarnings(meta);
+  const kept = dropped > 0 ? meta.warnings.slice(0, -1) : meta.warnings;
+  const label = STAGE_LABEL[meta.stage];
+  const more = (n: number): string => (n > 0 ? `; and ${n} more (see the crawl status)` : '');
+  if (meta.status === 'failed') {
+    const error = meta.error ?? 'no reason was recorded';
+    if (kept.length === 0 && dropped === 0) return `${label} were not read: ${error}`;
+    const prefix = `${meta.stage}: `;
+    const shown = kept.slice(0, PARTLY_READ_SHOWN).map((w) => (w.startsWith(prefix) ? w.slice(prefix.length) : w));
+    const rest = kept.length - shown.length + dropped;
+    return shown.length === 0
+      ? `${label} were not read: ${error}; before it failed, the stage logged ${dropped} ${dropped === 1 ? 'warning' : 'warnings'} (see the crawl status)`
+      : `${label} were not read: ${error}; before it failed, the stage warned: ${shown.join('; ')}${more(rest)}`;
+  }
+  if (kept.length === 0) return `${label} were not read: ${meta.error ?? 'no reason was recorded'}`;
+  // the warning that says why it was not read first, then the others in the order logged
+  const why = new RegExp(`^${meta.stage}: not read\\b`);
+  const ordered = [...kept.filter((w) => why.test(w)), ...kept.filter((w) => !why.test(w))];
+  const shown = ordered.slice(0, PARTLY_READ_SHOWN);
+  return `${label} were not read: ${shown.join('; ')}${more(ordered.length - shown.length + dropped)}`;
+}
+
+/**
  * Whether a "Make required" report makes the field required anywhere: it has the stored-values row, which is written
  * only when some project of R gets the requirement now. Without the items (callers that list coverage only), assumed.
  */
@@ -208,7 +239,7 @@ function makesRequired(items: readonly ImpactItem[] | undefined): boolean {
  * The "Not covered" lines. With the report's items, the lines about a change's consequences (unread Create issue
  * actions, unrecorded transition screens) are left out when the change does nothing (a report that stops at once).
  */
-export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: readonly ImpactItem[], opts: { wholeScheme?: boolean } = {}): string[] {
+export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: readonly ImpactItem[], opts: { wholeScheme?: boolean; someWorkTypes?: boolean } = {}): string[] {
   const lines: string[] = [];
   const model = fieldModelOf(snapshot);
   for (const meta of Object.values(snapshot.stages)) {
@@ -224,8 +255,7 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
       lines.push(line);
       continue;
     }
-    const reason = meta.warnings.length > 0 ? meta.warnings.join('; ') : (meta.error ?? 'no reason was recorded');
-    lines.push(`${STAGE_LABEL[meta.stage]} were not read: ${reason}`);
+    lines.push(notReadLine(meta));
   }
   const auto = snapshot.automation;
   lines.push(
@@ -242,12 +272,16 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
     lines.push(PRODUCT_MANAGED_CAVEAT);
     lines.push(REST_INTEGRATIONS_LINE);
   }
-  // a change on some work types of a scheme reaches only the workflows of those work types, which the crawl cannot tell
-  // apart; a removal whose work types are all the field has in the scheme is a whole removal (opts.wholeScheme). With
-  // the report's items, a report with no workflow row has nothing that line qualifies, so it is left out
-  const partial = (change?.kind === 'removeFromFieldScheme' || change?.kind === 'setRequiredInFieldScheme') && (change.workTypeIds?.length ?? 0) > 0;
+  // a change that reaches a project on only some of its work types (the change names some, or the scheme gives the
+  // field only some: opts.someWorkTypes, change-scheme.ts reachesSomeWorkTypes) reaches only the workflows of those work
+  // types, which the crawl cannot tell apart. Without opts.someWorkTypes: a change naming work types, unless it is a
+  // removal of all the field has in the scheme (opts.wholeScheme). With the report's items, a report with no workflow
+  // row has nothing that line qualifies, so it is left out
+  const schemeChange = change?.kind === 'removeFromFieldScheme' || change?.kind === 'setRequiredInFieldScheme';
+  const partial = schemeChange && (opts.someWorkTypes
+    ?? ((change.workTypeIds?.length ?? 0) > 0 && !(change.kind === 'removeFromFieldScheme' && opts.wholeScheme === true)));
   const workflowRows = items === undefined || items.some((i) => i.area === 'workflows');
-  if (partial && workflowRows && !(change?.kind === 'removeFromFieldScheme' && opts.wholeScheme === true)) {
+  if (partial && workflowRows) {
     lines.push(WORKFLOW_WORK_TYPES_LINE);
   }
   // hiding the field in a configuration that a project's scheme maps beside others: it applies to some work types only

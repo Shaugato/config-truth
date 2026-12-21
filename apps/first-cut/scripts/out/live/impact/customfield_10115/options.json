@@ -175,5 +175,37 @@
   "unlistedContextProjectIds": [],
   "unreachedConfigIds": null,
   "idleSchemes": [],
+  "summary": {
+    "field": {
+      "id": "customfield_10115",
+      "name": "Customer impact",
+      "typeKey": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schemaType": "option",
+      "schemaItems": null,
+      "searcherKey": "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      "isLocked": false,
+      "lastUsedType": "TRACKED",
+      "lastUsedAt": "2026-12-20T14:30:33.296+1100",
+      "screensCount": 1,
+      "contextsCount": 1,
+      "description": null,
+      "clauseNames": [
+        "Customer impact[Dropdown]",
+        "cf[10115]",
+        "Customer impact"
+      ]
+    },
+    "projectReach": 2,
+    "counts": {
+      "screens": 1,
+      "fieldConfigs": 2,
+      "workflowRules": 1,
+      "filters": 1,
+      "boards": 0,
+      "requestTypes": 0,
+      "automationRules": 0
+    },
+    "dependents": 5
+  },
   "liveDescription": "How many customers notice."
 }

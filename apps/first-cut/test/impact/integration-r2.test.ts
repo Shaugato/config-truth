@@ -33,8 +33,9 @@ describe('notCovered: a done stage with refused or missing reads is listed as pa
     const s = fs();
     s.stages.requestTypes.warnings.push(unseenDeskWarning('HR'));
     expect(gapWarnings(s.stages.requestTypes)).toEqual([unseenDeskWarning('HR')]);
+    // the warning's own words (src/crawl/request-types.ts owns them), less its stage prefix
     expect(impactOf(s, QF.severity, { kind: 'delete' }).notCovered).toContain(
-      'Request types: partly read: no service desk of project HR is visible to the app, so its request types are not read; add the app to the Service Desk Team role on HR',
+      `Request types: partly read: ${unseenDeskWarning('HR').slice('requestTypes: '.length)}`,
     );
   });
 
