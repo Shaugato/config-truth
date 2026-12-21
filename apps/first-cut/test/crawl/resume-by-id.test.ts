@@ -139,15 +139,17 @@ function boardRoutes(list: unknown[]): Route[] {
 const SEVERITY = { id: 'customfield_10114', name: 'Severity', clauseNames: ['cf[10114]', 'Severity'] };
 
 describe('index cursors into a list re-read on every resume', () => {
-  it('boards: a board deleted between invocations does not make the resume skip the next unread board, and is dropped', async () => {
+  it('boards: a resume from a cursor of the older form lists again, does not skip the next unread board, and drops a deleted one', async () => {
     const f1 = fakeCtx(fakeJira(boardRoutes([board(1, 'A'), board(2, 'B'), board(3, 'C'), board(4, 'D')])).fetch, { outOfTimeAfter: 1 });
     await seed(f1, 'projects', PROJECTS);
     await seed(f1, 'fields', [SEVERITY] as never);
     await seed(f1, 'systemFields', []);
     await seed(f1, 'jqlFieldRefs', []);
     const r1 = await boardsStage.run(f1.ctx);
-    expect(r1).toEqual({ done: false, cursor: '1:1', count: 1 });
+    expect(r1).toEqual({ done: false, cursor: '1:list1:1', count: 1 });
     expect((await f1.ctx.read('jqlFieldRefs')).map((r) => r.sourceId)).toEqual(['1']);
+    // a run checkpointed by an earlier version stored only the boards it read, with the cursor `1:1`
+    await f1.ctx.write('boards', (await f1.ctx.read('boards')).slice(0, 1));
     // board A (already read) is deleted before the next invocation
     const f2 = fakeCtx(fakeJira(boardRoutes([board(2, 'B'), board(3, 'C'), board(4, 'D')])).fetch, { store: f1.store, cursor: '1:1' });
     expect(await boardsStage.run(f2.ctx)).toEqual({ done: true, count: 3 });
@@ -156,16 +158,35 @@ describe('index cursors into a list re-read on every resume', () => {
     expect(f2.logs).toContain('boards: 1 no longer listed since the checkpoint; dropped');
   });
 
-  it('boards: a resume reads only the boards the store does not hold yet', async () => {
+  it('boards: a resume reads only the boards not read yet, from the list stored at the checkpoint', async () => {
     const jira = fakeJira(boardRoutes([board(1, 'A'), board(2, 'B'), board(3, 'C')]));
     const f1 = fakeCtx(jira.fetch, { outOfTimeAfter: 2 });
     await seed(f1, 'projects', PROJECTS);
     await seed(f1, 'fields', []);
     await seed(f1, 'systemFields', []);
     await seed(f1, 'jqlFieldRefs', []);
-    expect(await boardsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:2', count: 2 });
-    const f2 = fakeCtx(jira.fetch, { store: f1.store, cursor: '1:2' });
+    expect(await boardsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:list2:2', count: 2 });
+    const f2 = fakeCtx(jira.fetch, { store: f1.store, cursor: '1:list2:2' });
     expect(await boardsStage.run(f2.ctx)).toEqual({ done: true, count: 3 });
+    for (const id of [1, 2, 3]) expect(jira.calls.filter((c) => c.startsWith(`/rest/agile/1.0/board/${id}/configuration`))).toHaveLength(1);
+    expect(jira.calls.filter((c) => c.startsWith('/rest/agile/1.0/board?'))).toHaveLength(2); // each list once, in the first invocation
+  });
+
+  it('boards: a stored list shorter than the checkpoint says is never taken as finished: the boards are listed again', async () => {
+    const jira = fakeJira(boardRoutes([board(1, 'A'), board(2, 'B'), board(3, 'C')]));
+    const f1 = fakeCtx(jira.fetch, { outOfTimeAfter: 1 });
+    await seed(f1, 'projects', PROJECTS);
+    await seed(f1, 'fields', []);
+    await seed(f1, 'systemFields', []);
+    await seed(f1, 'jqlFieldRefs', []);
+    expect(await boardsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:list1:1', count: 1 });
+    // the stored list lost its unread entries, and the cursor says two boards were read
+    await f1.ctx.write('boards', (await f1.ctx.read('boards')).slice(0, 1));
+    const f2 = fakeCtx(jira.fetch, { store: f1.store, cursor: '1:list2:1' });
+    expect(await boardsStage.run(f2.ctx)).toEqual({ done: true, count: 3 });
+    expect((await f2.ctx.read('boards')).map((b) => b.id)).toEqual(['1', '2', '3']);
+    expect(f2.logs.some((l) => l.includes('fewer than the 2 the checkpoint read; listing the boards again'))).toBe(true);
+    // boards 2 and 3, missing from the store, were read after the new listing: each board's configuration read once
     for (const id of [1, 2, 3]) expect(jira.calls.filter((c) => c.startsWith(`/rest/agile/1.0/board/${id}/configuration`))).toHaveLength(1);
   });
 

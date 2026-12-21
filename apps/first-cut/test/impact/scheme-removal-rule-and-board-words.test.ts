@@ -41,7 +41,7 @@ describe('removeFromFieldScheme: a built-in rule type the trash test did not try
 
   it('a "Copy value from other field" post function: the sentence says what an Update field post function did', () => {
     const row = withRule('postFunction', 'system:copy-value-from-other-field', 'parameters.sourceFieldKey');
-    expect(row.consequence).toContain('what the post function on transition "Archive" does there was not tested (with a built-in Update field post function on a field in the trash, Jira refused the transition with a 422)');
+    expect(row.consequence).toContain('what the "Copy value from other field" post function on transition "Archive" does there was not tested (with a built-in Update field post function on a field in the trash, Jira refused the transition with a 422)');
     expect(row.consequence).not.toContain('(with the field in the trash, Jira refused the transition)');
   });
 

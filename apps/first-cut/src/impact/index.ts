@@ -7,6 +7,8 @@ import type {
 } from '../model/types';
 import { unseenProjectsByScheme } from '../crawl/field-schemes';
 import { fieldModelOf, type FieldModel } from './field-model';
+import { schemesUnreadOnSchemesSite } from './schemes-site';
+import { outsideAvailability } from './outside-schemes';
 
 /** One path from a screen to a project: screen -> screen scheme -> issue type screen scheme -> project. */
 export interface ScreenChain {
@@ -52,6 +54,17 @@ export interface SnapshotIndex {
   snapshot: Snapshot;
   /** which field model the snapshot was crawled from (src/impact/field-model.ts) */
   fieldModel: FieldModel;
+  /**
+   * the site runs Jira's field schemes but they were not read (fieldModel 'unknown'; src/impact/schemes-site.ts): every
+   * company-managed project's availability is 'unknown' and no requirement is known, never the contexts' answer
+   */
+  schemesUnread: boolean;
+  /**
+   * the site runs Jira's field schemes, whether they were read (fieldModel 'fieldSchemes') or not (schemesUnread): for
+   * what Jira does on such a site (a required-field validator skips a field that is not available, a REST edit still
+   * sets a field on no screen), not for what the schemes hold
+   */
+  schemesSite: boolean;
   fieldsById: Map<string, FieldRec>;
   projectsById: Map<string, ProjectRec>;
   screensById: Map<string, ScreenRec>;
@@ -223,6 +236,7 @@ const UNSEEN_KEY_RE = /^fieldSchemes: no project (\S+) \((\d+)\) is visible to t
 
 export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   const fieldModel = fieldModelOf(snapshot);
+  const schemesUnread = schemesUnreadOnSchemesSite(snapshot);
   const fieldSchemes = snapshot.fieldSchemes ?? [];
   const fieldSchemeItems = snapshot.fieldSchemeItems ?? [];
   const projectsById = byId(snapshot.projects);
@@ -345,8 +359,17 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     return offered === null ? item.workTypeIds : intersectWorkTypes(item.workTypeIds, offered) as string[];
   };
 
+  // product fields Jira lists as available in a project whose field scheme does not hold them (outside-schemes.ts): there
+  // the field is available although the scheme leaves it out; which work types it is on was not read, so every one
+  const outside = fieldModel === 'fieldSchemes' ? outsideAvailability(snapshot).byField : new Map<string, Set<string>>();
+  const outsideIn = (fieldId: string, projectId: string): boolean => outside.get(fieldId)?.has(projectId) === true;
+
   const fieldWorkTypesIn = (fieldId: string, projectId: string): string[] | 'all' => {
-    if (fieldModel === 'fieldSchemes') return workTypesBy(schemeByProject.get(projectId), fieldId, projectId);
+    if (schemesUnread) return [];
+    if (fieldModel === 'fieldSchemes') {
+      const held = workTypesBy(schemeByProject.get(projectId), fieldId, projectId);
+      return held !== 'all' && held.length === 0 && outsideIn(fieldId, projectId) ? 'all' : held;
+    }
     // Jira puts a project in one context of a field: a context that lists the project is the one that applies there, and
     // the global context covers only the projects no project-specific context lists (contextReach in dependents.ts
     // reads it the same way)
@@ -386,6 +409,9 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   };
 
   const availabilityIn = (fieldId: string, projectId: string): Availability => {
+    // field schemes not read on a field-schemes site: a company-managed project may have the field (the contexts do not
+    // tell: every field has a global context there); a team-managed project has its own fields, as on a read snapshot
+    if (schemesUnread) return projectsById.get(projectId)?.simplified === true ? [] : 'unknown';
     if (fieldModel === 'fieldSchemes') {
       if (noSchemeRecorded(projectId)) return 'unknown';
       return unsureScheme(projectId) ? sameOnEvery(fieldId, projectId) : fieldWorkTypesIn(fieldId, projectId);
@@ -398,6 +424,7 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   let liveProjectIds: Set<string> | null = null;
   let unschemedProjectIds: string[] | null = null;
   const fieldProjectIds = (fieldId: string): string[] => {
+    if (schemesUnread) return snapshot.projects.filter((p) => !p.simplified).map((p) => p.id);
     if (fieldModel !== 'fieldSchemes') return contextProjectIds(fieldId);
     // the projects of the schemes that hold it; a project offering none of the work types the field is restricted to has
     // it nowhere; a company-managed project on no recorded scheme may have it (the crawl could not tell)
@@ -409,7 +436,9 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
         const types = availabilityIn(fieldId, id);
         return types === 'unknown' || types === 'all' || types.length > 0;
       });
-    return distinct([...held, ...(unschemedProjectIds ??= snapshot.projects.map((p) => p.id).filter(noSchemeRecorded))]);
+    // and the projects where Jira lists it although their field scheme does not hold it (outside-schemes.ts)
+    const listed = [...(outside.get(fieldId) ?? [])].filter((id) => live.has(id) && !unsureScheme(id));
+    return distinct([...held, ...listed, ...(unschemedProjectIds ??= snapshot.projects.map((p) => p.id).filter(noSchemeRecorded))]);
   };
 
   /** Where the scheme makes the field required in the project, honouring the work types it gives the field there. */
@@ -432,6 +461,9 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   };
 
   const requirementIn = (fieldId: string, projectId: string): Requirement | null => {
+    // the field schemes, where Jira keeps "required" on such a site, were not read: no requirement is claimed (Not
+    // covered says the field schemes were not read)
+    if (schemesUnread) return null;
     if (fieldModel === 'fieldSchemes') {
       const scheme = schemeByProject.get(projectId);
       return scheme ? requirementUnder(scheme, fieldId, projectId) : null;
@@ -455,6 +487,8 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   return {
     snapshot,
     fieldModel,
+    schemesUnread,
+    schemesSite: fieldModel === 'fieldSchemes' || schemesUnread,
     fieldsById: byId(snapshot.fields),
     projectsById,
     screensById,

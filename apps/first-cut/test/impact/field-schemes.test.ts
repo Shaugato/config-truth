@@ -192,11 +192,12 @@ describe('hide, narrowContext and fieldOptions on a field-schemes site', () => {
     expect(reach).toMatchObject({ Severity: 2, 'Target release date': -1, 'Story Points': 2 });
   });
 
-  it('notCovered: the skipped fieldConfigs stage is not a failure; the field-schemes caveats are listed', () => {
+  it('notCovered: the skipped fieldConfigs stage is not a failure; the field-schemes lines are listed', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'delete' });
     expect(r.notCovered[0]).toBe("Field configurations: not used on this site, which runs Jira's field schemes; those were read instead");
     expect(r.notCovered.some((l) => l.includes('were not read'))).toBe(false);
-    expect(r.notCovered).toContain(PRODUCT_MANAGED_CAVEAT);
+    // the crawl asked every project which product fields Jira makes available outside its field scheme: no caveat
+    expect(r.notCovered).not.toContain(PRODUCT_MANAGED_CAVEAT);
     expect(r.notCovered).toContain(REST_INTEGRATIONS_LINE);
     expect(r.notCovered).toContain('Board swimlanes, card colours, card layout and the detail view: not read by this version');
     expect(r.notCovered).not.toContain(CREATE_ACTIONS_LINE);
@@ -214,7 +215,7 @@ describe('removeFromFieldScheme', () => {
     expect(items(r, 'workflows').map(label)).toEqual([`MAY_CHANGE F-09 ${WORKFLOW}/21 APPS`, `MAY_CHANGE F-09 ${WORKFLOW}/41 APPS`]);
     // E2/E3: the required-field validator stops checking a field outside the project's scheme, whatever ignoreContext says
     expect(items(r, 'workflows')[0]?.consequence).toBe('Transition "Start work" in APPS no longer requires "Severity": Jira skips a field the project\'s field scheme does not hold, whatever ignoreContext says');
-    expect(items(r, 'workflows')[1]?.consequence).toBe('The field is no longer available in APPS; what the post function on transition "Reopen" does there was not tested (with the field in the trash, Jira refused the transition)');
+    expect(items(r, 'workflows')[1]?.consequence).toBe('The field is no longer available in APPS; what the "Update field" post function on transition "Reopen" does there was not tested (with the field in the trash, Jira refused the transition)');
     // E2: scheme 35 (ITS, a live project) still holds Severity, so the JQL stays valid and keeps matching stored values
     expect(items(r, 'jql').map(label)).toEqual(['NONE F-29 10052 APPS,ITS', 'NONE F-29 10053 APPS,ITS']);
     expect(items(r, 'jql')[0]?.consequence).toBe('The JQL stays valid and still matches any values stored in APPS, although the field is hidden there');
@@ -287,7 +288,7 @@ describe('removeFromFieldScheme', () => {
     expect(items(r, 'data').map((i) => `${label(i)} ${i.consequence}`)).toEqual(['BREAKS F-11 customfield_10067 PAPI Values on "Story" issues in PAPI stay stored but are not accessible until the field is added back to "Default Field Scheme"; adding it back brings every value back']);
     // scheme 1 keeps Story Points on Epic in PAPI, so the boards still estimate Epic issues
     expect(items(r, 'boards').map(label)).toEqual([`MAY_CHANGE F-13 ${QBOARD.papi} PAPI`, `MAY_CHANGE F-13 ${QBOARD.platform} PAPI`]);
-    expect(items(r, 'boards')[0]?.consequence).toBe('"Story Points" leaves "Story" issues in PAPI but stays on the other work types there, so the board\'s estimates of "Story" issues may stop (which work types the board shows was not read)');
+    expect(items(r, 'boards')[0]?.consequence).toBe('"Story Points" leaves "Story" issues in PAPI but stays on "Epic" issues there, so the board\'s estimates of "Story" issues may stop (which work types the board shows was not read)');
     expect(r.headline).toBe('Removing "Story Points" from field scheme "Default Field Scheme" for "Story" issues breaks 1 thing (any values stored in 1 project); 2 things may change.');
     // off every work type it has there, the boards break
     const both = impactOf(fs(), QF.storyPoints, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme, workTypeIds: [WT.story, WT.epic] });

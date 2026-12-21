@@ -52,7 +52,7 @@ function ruleItem(ix: SnapshotIndex, field: FieldRec, ref: WorkflowRuleRef, hit:
 
 export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProjectIds: readonly string[]): ImpactItem[] {
   const items: ImpactItem[] = [];
-  if (ix.fieldModel === 'fieldSchemes') {
+  if (ix.schemesSite) {
     // the resolver refuses this change here; if it is asked anyway, the contexts are listed and nothing else is claimed
     for (const ctx of ix.contextsOf(field.id)) items.push(verdict('contexts', 'NONE', 'F-10', contextSubject(ix, ctx, field), FIELD_SCHEMES_REFUSAL, FIELD_SCHEMES_REFUSAL_SUMMARY));
     return items;

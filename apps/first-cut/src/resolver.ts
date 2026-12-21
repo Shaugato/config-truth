@@ -29,9 +29,10 @@
 import Resolver from '@forge/resolver';
 import type { Answer, AnswerOf, FieldSummary, MethodName, PayloadOf } from './api';
 import { METHOD_NAMES } from './api';
+import { resumeWaitingRun } from './crawl/long-wait';
 import { fieldSummaries } from './impact/engine';
 import type { JiraFetch } from './jira/fetch';
-import type { AutomationImport, CrawlStatus, Snapshot } from './model/types';
+import type { AutomationImport, CrawlStatus, Snapshot, Stage } from './model/types';
 import { emptySnapshot, numericFieldId } from './model/types';
 import type { KvsLike } from './store/kvs';
 import { StoredValueIncompleteError } from './store/snapshot-store';
@@ -103,6 +104,12 @@ export interface ResolverDeps {
   fetch: JiraFetch;
   /** puts the run on the crawl queue; the consumer (src/crawl/consumer.ts) runs the stages */
   enqueueCrawl: (runId: string) => Promise<void>;
+  /**
+   * Pushes one crawl event as the consumer does (src/forge/queue.ts enqueueCrawlEvent), delayed when asked. crawl.start
+   * uses it to go on with a run that was waiting out Jira's hourly limit when its chain of delayed wait events stopped
+   * (src/crawl/long-wait.ts resumeWaitingRun). Left out, crawl.start always starts a new run.
+   */
+  enqueueCrawlEvent?: (event: { runId: string; stage: Stage; cursor: string | null }, options?: { delayInSeconds?: number }) => Promise<void>;
   appInfo: () => { appVersion: string | null; environment: string | null };
   now: () => Date;
   baseUrl: () => Promise<string | null>;
@@ -313,6 +320,22 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
     return wait === null ? null : { wait, now };
   }
 
+  /**
+   * After a refused resume push: puts `prior` back as the run's lastEventAt when the stored status is still the run's
+   * and still holds the time the resume wrote (`written`). A store read or write that fails here is left out: the push's
+   * own error is the answer.
+   */
+  async function restoreLastEventAt(runId: string, prior: string | null, written: string): Promise<void> {
+    try {
+      const status = await store.getCurrent();
+      if (!status || status.runId !== runId || status.state !== 'running' || status.lastEventAt !== written) return;
+      status.lastEventAt = prior;
+      await store.setCurrent(status);
+    } catch {
+      // the run then looks live until STALE_RUN_MS, as before this guard
+    }
+  }
+
   return {
     'crawl.status': async () => {
       const [current, latest] = await Promise.all([store.getCurrent(), store.getLatest()]);
@@ -323,6 +346,22 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       const now = deps.now();
       const current = await store.getCurrent();
       if (isLiveRun(current, now)) throw new Error('CRAWL_RUNNING');
+      // a run waiting out Jira's hourly limit whose wait events stopped goes on from its last checkpoint: a new run would
+      // spend the same points again and stop at the same place
+      if (current?.state === 'running' && deps.enqueueCrawlEvent) {
+        let resumed: string | null;
+        try {
+          resumed = await resumeWaitingRun(store, deps.enqueueCrawlEvent, now);
+        } catch (e) {
+          // the queue refused the push (rate limit, invocation limit): nothing goes on with the run, so it must not look
+          // live for STALE_RUN_MS with Start crawl refused as CRAWL_RUNNING. The run gets back the lastEventAt it had (it
+          // stays stale, and Continue crawl is offered again); a status that moved on since (an event of the run did
+          // arrive) is left as it is
+          await restoreLastEventAt(current.runId, current.lastEventAt, now.toISOString());
+          throw e;
+        }
+        if (resumed !== null) return { runId: resumed };
+      }
       const runId = makeRunId(now, deps.random ?? Math.random);
       const status = pendingStatus(runId, now.toISOString());
       await store.setCurrent(status);

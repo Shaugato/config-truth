@@ -2,7 +2,7 @@
 // `?fixture=1` it is the in-memory fixture (transport-fixture.ts), so the page runs and can be screenshotted outside
 // Forge. @forge/bridge is loaded with a dynamic import: its modules call the bridge at evaluation time and throw outside
 // a Forge iframe, so the fixture path must never evaluate them.
-import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
+import type { Answer, AnswerErrorBody, AnswerOf, MethodName, PayloadOf } from '../../src/api';
 
 export interface Transport {
   kind: 'forge' | 'fixture';
@@ -21,7 +21,10 @@ export function asAnswer<T>(raw: unknown): Answer<T> {
   if (isRecord(raw) && raw['ok'] === true && 'value' in raw) return { ok: true, value: raw['value'] as T };
   if (isRecord(raw) && raw['ok'] === false && isRecord(raw['error'])) {
     const e = raw['error'];
-    return { ok: false, error: { code: typeof e['code'] === 'string' ? e['code'] : 'UNKNOWN', message: typeof e['message'] === 'string' ? e['message'] : 'The resolver answered an error without a message.' } };
+    const error: AnswerErrorBody = { code: typeof e['code'] === 'string' ? e['code'] : 'UNKNOWN', message: typeof e['message'] === 'string' ? e['message'] : 'The resolver answered an error without a message.' };
+    // the time Jira named for a long wait (the page waits for it instead of reading again at once); kept only when it is a time
+    if (typeof e['retryAt'] === 'string' && !Number.isNaN(Date.parse(e['retryAt']))) error.retryAt = e['retryAt'];
+    return { ok: false, error };
   }
   return { ok: false, error: { code: 'BAD_ANSWER', message: 'The resolver answered something the page did not expect.' } };
 }

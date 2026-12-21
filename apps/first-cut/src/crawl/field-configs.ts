@@ -6,8 +6,10 @@
 // scheme), and a probe that answers 200 with no scheme, mean the legacy reads decide: a site on field schemes always
 // has its default scheme. Any other answer (401/403/404 as the spec says, and also 400, 405, 410 or a 5xx after retries from an experimental
 // endpoint) is logged and the legacy reads decide, so an odd answer from the probe never costs the field
-// configurations. On a field-schemes site the legacy reads answer with stale data, so the stage writes its arrays
-// empty, warns `fieldConfigs: not used on this site; ...` (SKIP_MODEL_MARKER, shown as skipped) and reads nothing else.
+// configurations. On a field-schemes site the stage writes its arrays empty (the legacy reads do not describe what
+// Jira applies there: docs/field-schemes.md 1.2), warns `fieldConfigs: not used on this site; ...` (SKIP_MODEL_MARKER,
+// shown as skipped) and reads nothing else. The warning says only what the app knows on every such site: field schemes
+// replace field configurations. It makes no claim about what the legacy reads would answer, since none is made.
 // Otherwise it calls GET /rest/api/3/fieldconfiguration (paged; 401/403/404 on a fresh run skips the stage); per configuration
 // GET /rest/api/3/fieldconfiguration/{id}/fields (paged; only hidden or required custom fields are kept); then
 // GET /rest/api/3/fieldconfigurationscheme (paged, names), GET /rest/api/3/fieldconfigurationscheme/mapping (paged)
@@ -28,13 +30,19 @@ import type { StageContext, StageRunner } from './stage';
 import { EXPERIMENTAL_API, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isCustomFieldId, mergeByKey, seqCursor, str } from './shared';
 
 const PAGE = 50;
-const FIELDS_PAGE = 100;
+/**
+ * Page size of a configuration's items: Jira's own cap there (a read-only probe on the test site, 22 Dec 2026: maxResults
+ * 1000 answered maxResults 200). Every configuration lists nearly every field, and the endpoint takes no filter
+ * (OpenAPI getFieldConfigurationItems: id, startAt, maxResults), so the items are most of a crawl's points of Jira's
+ * hourly app quota on a field-configuration site; the largest page saves only the calls' own points.
+ */
+const FIELDS_PAGE = 200;
 const PROJECTS_PER_CALL = 50;
 export const DEFAULT_SCHEME_ID = 'default';
 export const DEFAULT_SCHEME_NAME = 'No field configuration scheme (default field configuration)';
 export const FIELD_SCHEMES_PROBE_PATH = '/rest/api/3/config/fieldschemes?maxResults=1';
 export const NOT_USED_WARNING =
-  `fieldConfigs: ${SKIP_MODEL_MARKER}; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)`;
+  `fieldConfigs: ${SKIP_MODEL_MARKER}; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here`;
 
 /**
  * True when the site runs field schemes: the fieldSchemes stage ended done, or (when its outcome does not tell) the

@@ -4,6 +4,7 @@ import type { AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse } from '../../
 import type { ChangeSpec, Effect, ImpactItem, ImpactReport } from '../../src/impact/types';
 import type { FieldModel } from '../../src/impact/field-model';
 import { fieldModelOf } from '../../src/impact/field-model';
+import { schemesUnreadOnSchemesSite } from '../../src/impact/schemes-site';
 import type { CrawlStatus, FieldRec, Stage, StageMeta } from '../../src/model/types';
 import { STAGES } from '../../src/model/types';
 import type { ImpactAnswerTrim, UnpackedImpactReport } from '../../src/resolver-deps';
@@ -153,7 +154,9 @@ export function noReachReasonOf(
  * The Reach column of the fields list: the engine's FieldSummary.projectReach. On a field-schemes site the engine counts
  * the projects whose field scheme holds the field (for the work types those projects use) and gives -1 when that is
  * every project; elsewhere it counts the projects the field's contexts reach, -1 for a global context. `noReach` says
- * why a field-schemes field reaches no project (see NoReachReason).
+ * why a field-schemes field reaches no project (see NoReachReason). With the field model 'unknown' (the Field schemes
+ * stage did not finish and nothing says the site runs field schemes) the count is still the contexts', but on a
+ * field-schemes site contexts do not decide where a field is available, so the label says the model is not known.
  */
 export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfigurations', noReach?: NoReachReason): string {
   if (model === 'fieldSchemes') {
@@ -168,9 +171,28 @@ export function reachLabel(projectReach: number, model: FieldModel = 'fieldConfi
     }
     return `${plural(projectReach, 'project')} (field schemes)`;
   }
+  if (model === 'unknown') return `${reachCountLabel(projectReach)} by its contexts (field model not known)`;
   if (projectReach < 0) return 'All projects (global context)';
   if (projectReach === 0) return 'No projects';
   return projectReach === 1 ? '1 project' : `${projectReach} projects`;
+}
+
+/**
+ * The reach of a field on a field-schemes site whose field schemes the crawl could not read (schemesUnreadOnSchemesSite):
+ * the engine then counts the company-managed projects, where the field may be available (-1 when that is every project);
+ * the contexts tell nothing there.
+ */
+export function schemesUnreadReachLabel(projectReach: number): string {
+  if (projectReach < 0) return 'May be available in every project (field schemes not read)';
+  if (projectReach === 0) return 'No company-managed projects (field schemes not read)';
+  return `May be available in ${plural(projectReach, 'company-managed project')} (field schemes not read)`;
+}
+
+/** Whether the coverage answer is of a field-schemes site whose field schemes were not read (null coverage: no). */
+export function schemesUnreadOfCoverage(coverage: AnswerOf<'snapshot.coverage'> | null): boolean {
+  if (!coverage) return false;
+  const stages = Object.fromEntries(coverage.stages.map((s) => [s.stage, s])) as Record<Stage, StageMeta>;
+  return schemesUnreadOnSchemesSite({ stages });
 }
 
 /** A project reach count without saying what decides it (used when the field model could not be read). */
@@ -200,11 +222,16 @@ export function isModelSkip(meta: Pick<StageMeta, 'stage' | 'status' | 'warnings
   return meta.stage === 'fieldSchemes' && meta.warnings.some((w) => w.startsWith('fieldSchemes: 404 on first call '));
 }
 
-/** The plain note shown for a model skip, in place of a warning. */
-export function modelSkipNote(meta: Pick<StageMeta, 'stage'>): string {
-  return meta.stage === 'fieldSchemes'
-    ? 'Not used on this site: it still uses field configurations, which the next stage reads.'
-    : 'Not used on this site: it uses field schemes, which the previous stage read. Jira no longer applies field configurations here.';
+/**
+ * The plain note shown for a model skip, in place of a warning. A Field configurations skip says the previous stage read
+ * the field schemes only when the Field schemes stage (`schemes`, the same run's) finished: the fieldConfigs probe can
+ * find a field-schemes site after the Field schemes stage failed (src/impact/schemes-site.ts).
+ */
+export function modelSkipNote(meta: Pick<StageMeta, 'stage'>, schemes: Pick<StageMeta, 'status'>): string {
+  if (meta.stage === 'fieldSchemes') return 'Not used on this site: it still uses field configurations, which the next stage reads.';
+  return schemes.status === 'done'
+    ? 'Not used on this site: it uses field schemes, which the previous stage read. Jira no longer applies field configurations here.'
+    : 'Not used on this site: it runs Jira’s field schemes, but the Field schemes stage did not finish, so they were not read.';
 }
 
 export function plural(n: number, word: string, pluralWord = `${word}s`): string {
@@ -703,7 +730,7 @@ export function traceLines(status: CrawlStatus | null, latestRunId: string | nul
     } else if (m.status === 'done') {
       lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'done', text: `${label}: done, ${plural(m.count, 'record')} in ${plural(m.calls, 'call')} (${durationLabel(m.startedAt, m.finishedAt)})` });
     } else if (isModelSkip(m)) {
-      lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'skipped', text: `${label}: ${modelSkipNote(m).replace(/^Not used/, 'not used')}` });
+      lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'skipped', text: `${label}: ${modelSkipNote(m, status.stages.fieldSchemes).replace(/^Not used/, 'not used')}` });
       continue;
     } else if (m.status === 'skipped') {
       lines.push({ at: m.finishedAt ?? m.startedAt, stage, kind: 'stage', status: 'skipped', text: `${label}: skipped${m.error ? ` (${m.error})` : ''}` });

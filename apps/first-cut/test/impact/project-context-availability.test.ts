@@ -23,7 +23,10 @@ describe('a project with its own context of the field', () => {
   it('the context row and the availability agree in one report', () => {
     const r = impactOf(quillbrookSnapshot(), F.severity, { kind: 'removeFromScreen', screenId: SCREEN.itsCreate });
     const create = r.groups.flatMap((g) => g.items).find((i) => i.rule === 'F-26')!;
-    expect(create.summary).toBe('Creating "10010" issues in ITS is refused without Severity, now off the create screen');
+    // the issue type's name was not recorded: the sentence says its id, never quotes it as a name, and the summary keeps
+    // the work-type limit
+    expect(create.consequence).toContain('Jira refuses to create issues of issue type 10010 in ITS');
+    expect(create.summary).toBe('Creates of some work types in ITS are refused without Severity, now off the create screen');
     const narrow = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.ITS] });
     const global = narrow.groups.flatMap((g) => g.items).find((i) => i.area === 'contexts' && i.objectId === '10950')!;
     expect(global.consequence).toContain('every project except ITS, which has its own context');

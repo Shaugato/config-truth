@@ -30,9 +30,15 @@
 // of a fresh run means no Jira Software: boards is written empty and jqlFieldRefs is left as it was; on a resume it
 // fails the stage, so it does not read as unlicensed (the consumer then removes the boards read before the checkpoint:
 // dropFailedStageRecords). Cursor:
-// `<seq>:<id of the last board read>`; a resume lists the boards again and reads every listed board the store does not
-// hold yet (never an index into the new list, which a board deleted since the checkpoint would shift), and drops
-// stored boards (and their refs) no longer listed.
+// `<seq>:list<n>:<id of the last board read>`. At a checkpoint `boards` holds the whole merged list: the n boards read
+// so far, then the list entries not read yet (in list order); a resume reads on from entry n of that stored list and
+// does not list the boards again. Each listing costs 1 point per page plus 1 per board (Jira's hourly app quota), so a
+// list read again on every invocation would cost about as much as the boards themselves on a site with thousands, and
+// one that alone costs CHECKPOINT_POINTS (src/crawl/long-wait.ts) would leave room for one board per invocation. A
+// board deleted since the list was read answers 404 and gets the usual warning; one made since is not read (as for a
+// board made after the list was read in one invocation). A cursor of the older form `<seq>:<id>` (a run checkpointed
+// before this form) lists the boards again, reads every listed board the store does not hold yet, and drops stored
+// boards (and their refs) no longer listed.
 import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import type { BoardRec, FilterRec, JqlFieldRef, ProjectRec } from '../model/types';
 import { filterLookup, inheritedBoardRefs } from './filter-inclusions';
@@ -43,7 +49,7 @@ import type { IncludedFilters, JqlFilterInclusion, JqlRefIndex } from './jql-ref
 import { jqlUserFieldsOf, redactJqlUsers } from './jql-redact';
 import type { JqlUserFields } from './jql-redact';
 import type { StageContext, StageRunner } from './stage';
-import { asObj, collectFirstCall, collectItem, fetchOpts, idStr, isItemMissOrForbidden, isSkipStatus, mergeByKey, seqCursor, str, uniq } from './shared';
+import { asObj, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isItemMissOrForbidden, isSkipStatus, seqCursor, str, uniq } from './shared';
 
 const PAGE = 50;
 export const SOFTWARE_BOARDS_PATH = `/rest/agile/1.0/board${query({ includePrivate: true })}`;
@@ -289,27 +295,72 @@ async function serviceDeskBoards(ctx: StageContext, projects: readonly ProjectRe
   }
 }
 
+/** `list<n>:<id>`: the stored list's read count and the last board read; null for any other cursor (or none). */
+export function boardsListCursor(cursor: string | null): { read: number } | null {
+  const m = /^list(\d+):/.exec(cursorParts(cursor).tail ?? '');
+  return m ? { read: Number(m[1]) } : null;
+}
+
+/** The boards a run has not started yet: both lists merged by id; null (after writing empty arrays) without Jira Software. */
+async function listBoards(ctx: StageContext, projects: readonly ProjectRec[]): Promise<{ list: BoardRec[]; deskListed: boolean } | null> {
+  const raw = await collectFirstCall<unknown>(ctx, 'boards', pageOffset<unknown>(ctx.fetch, SOFTWARE_BOARDS_PATH, PAGE, fetchOpts(ctx)), 'Jira Software is not licensed or the app may not read boards');
+  if (raw === null) return null;
+  const deskRaw = await serviceDeskBoards(ctx, projects);
+  const list: BoardRec[] = [];
+  const ids = new Set<string>();
+  for (const r of [...raw, ...(deskRaw ?? [])]) {
+    const b = parseBoardListEntry(r);
+    if (!b || ids.has(b.id)) continue;
+    ids.add(b.id);
+    list.push(b);
+  }
+  return { list, deskListed: deskRaw !== null };
+}
+
 export const boardsStage: StageRunner = {
   stage: 'boards',
   needs: ['projects', 'fields', 'filters'],
   async run(ctx) {
     const existingRefs = await ctx.read('jqlFieldRefs');
-    const raw = await collectFirstCall<unknown>(ctx, 'boards', pageOffset<unknown>(ctx.fetch, SOFTWARE_BOARDS_PATH, PAGE, fetchOpts(ctx)), 'Jira Software is not licensed or the app may not read boards');
-    if (raw === null) {
-      await ctx.write('boards', []);
-      await ctx.write('jqlFieldRefs', existingRefs);
-      return { done: true, count: 0 };
-    }
     const projects = await ctx.read('projects');
-    const deskRaw = await serviceDeskBoards(ctx, projects);
-    const list: BoardRec[] = [];
+    const fromList = boardsListCursor(ctx.cursor);
+    const storedList = fromList === null ? null : await ctx.read('boards');
+    // the boards read in earlier invocations (kept), the boards left to read, and every board id the run still lists
+    let boards: BoardRec[];
+    let todo: BoardRec[];
     const listedIds = new Set<string>();
-    for (const r of [...raw, ...(deskRaw ?? [])]) {
-      const b = parseBoardListEntry(r);
-      if (!b || listedIds.has(b.id)) continue;
-      listedIds.add(b.id);
-      list.push(b);
+    if (fromList !== null && storedList !== null && storedList.length >= fromList.read) {
+      boards = storedList.slice(0, fromList.read);
+      todo = storedList.slice(fromList.read);
+      for (const b of storedList) listedIds.add(b.id);
+      ctx.log(`boards: going on from the board list stored at the first checkpoint: ${todo.length} of ${storedList.length} boards left`);
+    } else {
+      // a fresh run, a cursor of the older form, or a stored list shorter than the cursor says (never left out silently:
+      // the boards are listed again and every listed board the store does not hold is read)
+      if (fromList !== null) ctx.log(`boards: the stored board list holds ${storedList?.length ?? 0} boards, fewer than the ${fromList.read} the checkpoint read; listing the boards again`);
+      const listed = await listBoards(ctx, projects);
+      if (listed === null) {
+        await ctx.write('boards', []);
+        await ctx.write('jqlFieldRefs', existingRefs);
+        return { done: true, count: 0 };
+      }
+      for (const b of listed.list) listedIds.add(b.id);
+      // a resume from a cursor of the older form: the boards read before it are in the store
+      // (of a short stored list, only the entries before the checkpoint's count can have been read)
+      const stored: BoardRec[] = storedList !== null && fromList !== null ? storedList.slice(0, fromList.read) : ctx.cursor === null ? [] : await ctx.read('boards');
+      // the service-desk list was refused on this resume: stored boards located in a service-desk project are kept
+      if (!listed.deskListed) {
+        const desks = new Set(projects.filter((p) => p.typeKey === 'service_desk').map((p) => p.id));
+        for (const b of stored) if (b.projectId !== null && desks.has(b.projectId)) listedIds.add(b.id);
+      }
+      const gone = stored.filter((b) => !listedIds.has(b.id));
+      if (gone.length > 0) ctx.log(`boards: ${gone.map((b) => b.id).join(', ')} no longer listed since the checkpoint; dropped`);
+      boards = stored.filter((b) => listedIds.has(b.id));
+      const read = new Set(boards.map((b) => b.id));
+      todo = listed.list.filter((b) => !read.has(b.id));
     }
+    // the lists are read (or were stored): only the boards' own reads count toward the points checkpoint
+    ctx.startPointsCount?.();
     const fields = await ctx.read('fields');
     const systemFields = await ctx.read('systemFields');
     const filters = await ctx.read('filters');
@@ -326,28 +377,20 @@ export const boardsStage: StageRunner = {
       : { warn: (t) => ctx.warn(t), log: (t) => ctx.log(t) };
     const refInputs: BoardRefInputs = { index: jqlRefIndex(fields, systemFields), lookup: filterLookup(filters), filterRefs, notes };
 
-    const stored: BoardRec[] = ctx.cursor === null ? [] : await ctx.read('boards');
-    // the service-desk list was refused on this resume: stored boards located in a service-desk project are kept
-    if (deskRaw === null) {
-      const desks = new Set(projects.filter((p) => p.typeKey === 'service_desk').map((p) => p.id));
-      for (const b of stored) if (b.projectId !== null && desks.has(b.projectId)) listedIds.add(b.id);
-    }
-    const gone = stored.filter((b) => !listedIds.has(b.id));
-    if (gone.length > 0) ctx.log(`boards: ${gone.map((b) => b.id).join(', ')} no longer listed since the checkpoint; dropped`);
-    let boards = stored.filter((b) => listedIds.has(b.id));
-    const read = new Set(boards.map((b) => b.id));
-    const todo = list.filter((b) => !read.has(b.id));
     const added: BoardRec[] = [];
-    const finish = async (done: boolean) => {
-      boards = mergeByKey(boards, added, (b) => b.id);
+    // `left`: the list entries not read yet, stored after the boards read so a resume goes on from the stored list
+    const finish = async (left: readonly BoardRec[]) => {
+      const readNow = [...boards, ...added];
       const redone = new Set(added.map((b) => b.id));
       const kept = existingRefs.filter((r) => r.sourceKind === 'filter' || (listedIds.has(r.sourceId) && !redone.has(r.sourceId)));
-      await ctx.write('boards', boards);
+      await ctx.write('boards', [...readNow, ...left]);
       const fresh = added.flatMap((b) => refsOfBoard(b, refInputs));
       logDisplayNameRefs(ctx, 'boards', fresh, fields, systemFields);
       await ctx.write('jqlFieldRefs', [...kept, ...fresh]);
       const last = added[added.length - 1];
-      return done || !last ? ({ done: true, count: boards.length } as const) : ({ done: false, cursor: seqCursor(ctx.cursor, last.id), count: boards.length } as const);
+      return left.length === 0 || !last
+        ? ({ done: true, count: readNow.length } as const)
+        : ({ done: false, cursor: seqCursor(ctx.cursor, `list${readNow.length}:${last.id}`), count: readNow.length } as const);
     };
 
     for (let i = 0; i < todo.length; i++) {
@@ -355,8 +398,8 @@ export const boardsStage: StageRunner = {
       if (!board) continue;
       await fillBoard(ctx, board, inputs);
       added.push(board);
-      if (ctx.outOfTime() && i + 1 < todo.length) return finish(false);
+      if (ctx.outOfTime() && i + 1 < todo.length) return finish(todo.slice(i + 1));
     }
-    return finish(true);
+    return finish([]);
   },
 };

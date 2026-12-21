@@ -64,7 +64,9 @@ describe('removeFromFieldScheme: a required-field validator beside a post functi
     expect(start.summary).not.toMatch(/stops requiring/);
     expect(start.consequence).toContain('transition "Start work" in APPS no longer requires "Severity" through its validator (Jira skips a field the project\'s field scheme does not hold, whatever ignoreContext says), but what its post function on the field does there was not tested, so whether the transition then completes is not known');
     // the transition's item opens on what may stop it
-    expect(start.consequence.indexOf('what the post function on transition "Start work" does there was not tested')).toBeLessThan(start.consequence.indexOf('through its validator'));
+    const opens = start.consequence.indexOf('what the "Update field" post function on transition "Start work" does there was not tested');
+    expect(opens).toBeGreaterThanOrEqual(0);
+    expect(opens).toBeLessThan(start.consequence.indexOf('through its validator'));
     for (const i of all(r)) expect(summaryFits(i.summary), i.summary).toBe(true);
   });
 

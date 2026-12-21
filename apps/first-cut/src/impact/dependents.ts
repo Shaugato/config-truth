@@ -189,7 +189,7 @@ export function contextSubject(ix: SnapshotIndex, ctx: ContextRec, field: FieldR
   const evidence = `global=${ctx.isGlobalContext}; projects=${ctx.projectIds.join(',') || '-'}; issueTypes=${ctx.issueTypeIds.join(',') || 'any'}`;
   const link = linkFor({ kind: 'context', fieldId: field.id });
   const { ids, scope } = contextReach(ix, ctx, field);
-  if (ix.fieldModel === 'fieldSchemes') {
+  if (ix.schemesSite) {
     // a context is where the options (for option fields) and the default-value setting are kept; the field schemes
     // decide where the field is available. The crawl does not read default values, so the row names the setting the
     // context holds, never a value (on the test site no seeded context has one)
@@ -241,8 +241,25 @@ export function unsureSchemeWords(ix: SnapshotIndex, projectIds: readonly string
  * ('if the request type creates "Bug" or "Task" issues').
  */
 export function workTypeWords(ix: SnapshotIndex, ids: readonly string[], join: 'and' | 'or' = 'and'): string {
-  const names = ids.map((id) => q(ix.workTypeName(id)));
+  // a work type whose name the crawl did not record (on a field-configuration site the issue types' names are read
+  // only when the crawl reads them; a type deleted since) is said by its id, never quoted as if the id were its name
+  const names = ids.map((id) => (workTypeNamed(ix, id) ? q(ix.workTypeName(id)) : `issue type ${id}`));
   return join === 'or' ? orList(names) : andList(names);
+}
+
+/** Whether the snapshot records the work type's name. */
+export function workTypeNamed(ix: SnapshotIndex, id: string): boolean {
+  return ix.workTypesById.get(id)?.name !== undefined;
+}
+
+/**
+ * 'issues', '"Bug" or "Task" issues', or, when a work type's name was not recorded, 'issues of issue type 10010' (or
+ * 'issues of "Bug" and issue type 10010'), so an id never stands where a name is read.
+ */
+export function issuesOfTypes(ix: SnapshotIndex, workTypeIds: readonly string[] | 'all', join: 'and' | 'or' = 'and'): string {
+  if (workTypeIds === 'all') return 'issues';
+  const words = workTypeWords(ix, workTypeIds, join);
+  return workTypeIds.every((id) => workTypeNamed(ix, id)) ? `${words} issues` : `issues of ${words}`;
 }
 
 /** How a field scheme holds a field today, in plain words: 'optional', 'required', 'required for "Bug"', 'on "Bug" and "Task" only'. */

@@ -42,6 +42,12 @@ export const LONG_RETRY_AFTER_S = 60;
 export interface JiraLongWait {
   until: Date;
   quota: boolean;
+  /**
+   * Which hourly pool is spent (jiraQuotaPoolOf): 'global' (the one pool every installation of the app shares) or
+   * 'tenant' (this site's own pool). Set on the wait of a JiraLongWaitError when the answer says; jiraLongWaitOf leaves
+   * it out.
+   */
+  pool?: 'global' | 'tenant';
 }
 
 /**
@@ -62,6 +68,17 @@ export function jiraLongWaitOf(res: Pick<JiraResponse, 'status' | 'headers'>, no
   const HOUR = 60 * MINUTE;
   const until = hasSeconds ? Math.ceil((now.getTime() + seconds * 1000) / MINUTE) * MINUTE : Math.floor(now.getTime() / HOUR) * HOUR + HOUR;
   return { until: new Date(until), quota };
+}
+
+/**
+ * The hourly pool a quota 429 names in RateLimit-Reason: 'global' (jira-quota-global-based, shared by every
+ * installation of the app), 'tenant' (jira-quota-tenant-based), or null when it names neither.
+ */
+export function jiraQuotaPoolOf(res: Pick<JiraResponse, 'headers'>): 'global' | 'tenant' | null {
+  const reason = (res.headers.get('ratelimit-reason') ?? '').trim().toLowerCase();
+  if (reason.startsWith(`${JIRA_QUOTA_REASON_PREFIX}-global`)) return 'global';
+  if (reason.startsWith(`${JIRA_QUOTA_REASON_PREFIX}-tenant`)) return 'tenant';
+  return null;
 }
 
 /** A long wait's time in words: HH:MM UTC (with the date when it is not today's, in UTC). */
@@ -95,6 +112,29 @@ export class JiraLongWaitError extends JiraHttpError {
 
 export interface CallCounter {
   calls: number;
+  /**
+   * The points these calls cost from Jira's hourly app quota, as far as the app can tell (callPoints): counted only
+   * when the counter has this field.
+   */
+  points?: number;
+}
+
+/**
+ * The points one read costs from Jira's hourly app quota, estimated from its answer. Jira's rule
+ * (developer.atlassian.com/cloud/jira/platform/rate-limiting/, read 22 Dec 2026): each request costs 1 point, and a
+ * read 1 more per object it returns (2 for users, groups, roles and permissions). The objects are counted as the
+ * records of the answer: the elements of a top-level array, or of its `values` or `issues` list; any other body counts
+ * as one object, and an empty one as none. Users are counted as 1, so it can be under Jira's count for user lists.
+ */
+export function callPoints(body: unknown): number {
+  if (body === null || body === undefined) return 1;
+  if (Array.isArray(body)) return 1 + body.length;
+  if (typeof body === 'object') {
+    const o = body as Record<string, unknown>;
+    const list = Array.isArray(o['values']) ? o['values'] : Array.isArray(o['issues']) ? o['issues'] : null;
+    return 1 + (list === null ? 1 : list.length);
+  }
+  return 2;
 }
 
 export interface JiraClientOptions {
@@ -188,11 +228,19 @@ export async function jiraJson<T>(fetch: JiraFetch, path: string, init: JiraInit
       attempt += 1;
       continue;
     }
-    if (okText !== null) return (okText.length === 0 ? null : JSON.parse(okText)) as T;
+    if (okText !== null) {
+      const body = (okText.length === 0 ? null : JSON.parse(okText)) as T;
+      if (o.counter?.points !== undefined) o.counter.points += callPoints(body);
+      return body;
+    }
+    // a refused call still costs its base point
+    if (o.counter?.points !== undefined) o.counter.points += 1;
     // the hourly app quota (or a long Retry-After): every call until then gets the same answer, so none is retried
     const at = new Date(clock());
-    const longWait = jiraLongWaitOf(res, at);
-    if (longWait !== null) {
+    const judged = jiraLongWaitOf(res, at);
+    if (judged !== null) {
+      const pool = jiraQuotaPoolOf(res);
+      const longWait: JiraLongWait = pool === null ? judged : { ...judged, pool };
       o.log?.(`no retry on ${path} after 429: ${longWaitCause(longWait)}, no call before ${longWaitTime(longWait, at)}`);
       throw new JiraLongWaitError(path, await res.text().catch(() => ''), longWait, at);
     }

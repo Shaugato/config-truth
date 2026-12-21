@@ -1,5 +1,6 @@
 // Which projects a JQL text can return issues from, read from its project clauses: one rule for filters, quick filters,
 // sub-filters and the boards built on them. Pure; reads the snapshot's projects and the system field "project".
+import { outsideAvailability } from './outside-schemes';
 import { FILTER_CLAUSES, displayNameClauses, tokeniseJql } from '../crawl/jql-refs';
 import { unseenProjectSchemeIds } from '../crawl/field-schemes';
 import type { FieldRec } from '../model/types';
@@ -33,7 +34,9 @@ export function fieldsUnknownToJql(ix: SnapshotIndex): Set<string> | null {
   if (warnings.some((w) => SCHEME_LEFT_OUT_RE.test(w)) || unseenProjectSchemeIds(warnings).maybeMore) return null;
   const held = new Set((ix.snapshot.fieldSchemes ?? []).filter((s) => hasLiveProject(ix, s)).flatMap((s) => s.fieldIds));
   const listOnly = listOnlyFieldIds(ix);
-  return new Set(ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id) && !listOnly.has(id)));
+  // a product field Jira lists as available in a project outside its field scheme (outside-schemes.ts) is in use there
+  const listed = outsideAvailability(ix.snapshot).byField;
+  return new Set(ix.snapshot.fields.map((f) => f.id).filter((id) => !held.has(id) && !listOnly.has(id) && (listed.get(id)?.size ?? 0) === 0));
 }
 
 /** src/crawl/fields.ts: the warning for custom fields GET /rest/api/3/field lists but field/search does not return. */

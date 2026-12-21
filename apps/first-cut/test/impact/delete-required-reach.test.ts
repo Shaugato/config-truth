@@ -71,7 +71,8 @@ describe('delete x a field scheme that requires the field only for work types it
       { schemeId: QS.its, fieldId: QF.severity, isRequired: null, workTypeIds: [], workTypeRequired: [{ workTypeId: WT.bug, isRequired: true }], canRemove: true, canChangeRequired: true }];
     const row = rowOf(impactOf(s, QF.severity, { kind: 'delete' }), 'fieldScheme', QS.its)!;
     expect(row.effect).toBe('MAY_CHANGE');
-    expect(row.summary).toBe('Creates in PAPI may still require Severity while it is in the trash (not tested)');
+    // PAPI offers more work types than "Bug", the only one the scheme requires the field for: some creates there
+    expect(row.summary).toBe('Some creates in PAPI may still require Severity while it is in the trash (not tested)');
     expect(row.consequence).toContain('whether Jira still refuses creates in PAPI without it');
     expect(row.consequence).toContain('ITS has no work type it is required for, so creates there do not need it');
   });

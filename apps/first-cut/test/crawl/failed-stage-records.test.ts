@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CORE_STAGES, dropFailedStageRecords, runCrawlEvent } from '../../src/crawl/consumer';
 import type { CrawlEvent, ConsumerDeps } from '../../src/crawl/consumer';
 import { filtersStage } from '../../src/crawl/filters';
+import { MAX_WAITS } from '../../src/crawl/long-wait';
 import type { StageContext, StageRunner } from '../../src/crawl/stage';
 import { impactOf } from '../../src/impact/engine';
 import type { JiraFetch, JiraResponse } from '../../src/jira/fetch';
@@ -26,11 +27,15 @@ function res(status: number, body: unknown, headers: Record<string, string> = {}
   return { status, headers: { get: (n) => lower.get(n.toLowerCase()) ?? null }, text: async () => t };
 }
 
-/** What filter/search answers on the resume: a 400, or Jira's hourly quota (a 429 the crawl does not retry). */
-const RESUME_ANSWERS: { label: string; answer: () => JiraResponse; inError: RegExp }[] = [
+/**
+ * What filter/search answers on the resume: a 400, or Jira's hourly quota (a 429 the crawl does not retry) once the run
+ * has waited as often as it may (src/crawl/long-wait.ts MAX_WAITS; before that the run waits and goes on instead).
+ */
+const RESUME_ANSWERS: { label: string; answer: () => JiraResponse; inError: RegExp; waitsSpent?: boolean }[] = [
   { label: 'a 400', answer: () => res(400, { errorMessages: ['The request could not be completed.'] }), inError: /400/ },
   {
-    label: 'the hourly quota (429)',
+    label: 'the hourly quota (429) after the run waited MAX_WAITS times',
+    waitsSpent: true,
     answer: () => res(429, { errorMessages: ['Rate limit exceeded.'] }, { 'Retry-After': '1800', 'RateLimit-Reason': 'jira-quota-tenant-based' }),
     inError: /hourly limit/,
   },
@@ -47,7 +52,7 @@ function running(): CrawlStatus {
  * Projects and fields finish; the filters stage reads one page (100 of 300 filters, the first naming Severity), runs out
  * of time and checkpoints; on the resume filter/search answers `resumeAnswer`.
  */
-async function crawlWithFailedFilters(resumeAnswer: () => JiraResponse) {
+async function crawlWithFailedFilters(resumeAnswer: () => JiraResponse, waitsSpent = false) {
   const store = new SnapshotStore(memoryKvs());
   await store.setCurrent(running());
   const runners: StageRunner[] = [
@@ -85,14 +90,17 @@ async function crawlWithFailedFilters(resumeAnswer: () => JiraResponse) {
   const afterCheckpoint = { filters: (await store.readArray(RUN, 'filters')).length, refs: (await store.readArray(RUN, 'jqlFieldRefs')).length };
   expect(events).toHaveLength(1);
   clock = start + 1_000_000;
+  if (waitsSpent) {
+    await store.setCrawlWait({ runId: RUN, stage: 'filters', cursor: null, until: '2026-12-21T23:01:00.000Z', quota: true, pool: 'tenant', waits: MAX_WAITS, sameCursorWaits: 1, stageWaits: 1 });
+  }
   await runCrawlEvent(events[0]!, deps);
   return { store, logs, afterCheckpoint };
 }
 
 describe('a stage that fails after a checkpoint leaves nothing in the published run', () => {
-  for (const { label, answer, inError } of RESUME_ANSWERS) {
+  for (const { label, answer, inError, waitsSpent } of RESUME_ANSWERS) {
     it(`filters: ${label} on the resume fails the stage; the run is published without the 100 filters read before it`, async () => {
-      const { store, logs, afterCheckpoint } = await crawlWithFailedFilters(answer);
+      const { store, logs, afterCheckpoint } = await crawlWithFailedFilters(answer, waitsSpent);
       expect(afterCheckpoint.filters).toBe(100);
       expect(afterCheckpoint.refs).toBe(1);
 

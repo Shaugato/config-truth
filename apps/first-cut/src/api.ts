@@ -3,7 +3,18 @@
 import type { AutomationImport, AutomationRef, CrawlStatus, FieldRec, Snapshot, Stage, StageMeta } from './model/types';
 import type { ImpactReport, ChangeSpec } from './impact/types';
 
-export type Answer<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
+/**
+ * The error of a refused call. `retryAt` (ISO time) is set only when Jira asked the app to wait a long time (its hourly
+ * limit on the app's calls is used up, or a Retry-After over a minute): the time Jira named, so the page can wait for it
+ * instead of reading again every few seconds.
+ */
+export interface AnswerErrorBody {
+  code: string;
+  message: string;
+  retryAt?: string;
+}
+
+export type Answer<T> = { ok: true; value: T } | { ok: false; error: AnswerErrorBody };
 
 export interface FieldSummary {
   field: FieldRec;

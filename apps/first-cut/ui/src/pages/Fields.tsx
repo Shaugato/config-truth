@@ -2,7 +2,7 @@
 // Try again (a crawl that replaces the snapshot while the list is read answers SNAPSHOT_CHANGED).
 import { useMemo, useState } from 'react';
 import { Empty, ErrorNotice, Loading } from '../components';
-import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, plural, reachCountLabel, reachLabel, sortFields } from '../format';
+import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, plural, reachCountLabel, reachLabel, schemesUnreadOfCoverage, schemesUnreadReachLabel, sortFields } from '../format';
 import type { FieldSort, NoReachReason } from '../format';
 import type { FieldSummary } from '../../../src/api';
 import { useAnswer } from '../hooks';
@@ -23,6 +23,9 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
   // of "No projects". The test is the one field.options contextsKnown uses (contextsReadIn); a global context read
   // still means every project, as on the Field page.
   const contextsMeta = coverage.load.state === 'ok' ? coverage.load.value.stages.find((s) => s.stage === 'contexts') : undefined;
+  // a field-schemes site whose field schemes were not read: the contexts tell nothing there, and the engine counts the
+  // company-managed projects, where the field may be available
+  const schemesUnread = schemesUnreadOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
   // why a field-schemes field reaches no project: only schemes no listed project uses hold it (the answer's
   // idleSchemeUse), or a scheme a project uses holds it only for work types its projects do not use (counts.fieldConfigs
   // counts the schemes with a project that hold it on a field-schemes site), unless a scheme a project the app cannot see
@@ -34,6 +37,7 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
     const fieldId = f.field.id;
     const projectReach = f.projectReach;
     if (coverage.load.state === 'ok') {
+      if (schemesUnread) return schemesUnreadReachLabel(projectReach);
       if (model !== 'fieldSchemes' && projectReach >= 0 && !contextsReadIn(contextsMeta, fieldId)) return REACH_NOT_KNOWN;
       return reachLabel(projectReach, model, model === 'fieldSchemes' ? noReachOf(f) : undefined);
     }

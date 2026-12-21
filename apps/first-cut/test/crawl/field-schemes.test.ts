@@ -5,7 +5,7 @@ import { fieldModelOf } from '../../src/impact/field-model';
 import type { CrawlStatus, FieldSchemeItem, FieldSchemeRec } from '../../src/model/types';
 import { emptySnapshot } from '../../src/model/types';
 import {
-  FIELD_SCHEMES_RAW, FS_FIELDS, FS_PROJECTS, ISSUE_TYPES_RAW, ISSUE_TYPE_SCHEME_MAPPING_RAW, ISSUE_TYPE_SCHEME_PROJECTS_RAW, SCHEME_FIELDS_RAW,
+  FIELD_SCHEMES_RAW, FS_FIELDS, FS_PROJECTS, ISSUE_TYPES_RAW, ISSUE_TYPE_SCHEME_MAPPING_RAW, ISSUE_TYPE_SCHEME_PROJECTS_RAW, NONE_AVAILABLE_RAW, SCHEME_FIELDS_RAW,
   SCHEME_PROJECTS_RAW,
 } from '../fixtures/jira/field-schemes';
 import { RUN_ID, fakeCtx, seed } from './fake-ctx';
@@ -23,6 +23,7 @@ function routes(over: { projects?: Record<string, unknown[]>; fields?: Record<st
     { path: '/rest/api/3/issuetype', body: ISSUE_TYPES_RAW },
     { path: ITS_PROJECT, paged: { items: ISSUE_TYPE_SCHEME_PROJECTS_RAW, style: 'offset', pageSize: 50 } },
     { path: ITS_MAPPING, paged: { items: ISSUE_TYPE_SCHEME_MAPPING_RAW, style: 'offset', pageSize: 5 } },
+    { path: /^\/rest\/api\/3\/field\/search\?type=custom&id=/, body: NONE_AVAILABLE_RAW },
   ];
   for (const s of FIELD_SCHEMES_RAW) {
     const id = String(s.id);
@@ -134,6 +135,15 @@ describe('fieldSchemes stage', () => {
       `${LIST}/35/fields?startAt=0&maxResults=100`,
       `${LIST}/36/projects?startAt=0&maxResults=100`,
       `${LIST}/36/fields?startAt=0&maxResults=100`,
+      // customfield_10011 is held by scheme 1 as a field it will not remove (Jira- or product-managed) and left out by
+      // the schemes of ITS and APPS: those two projects are asked whether Jira makes it available there anyway
+      '/rest/api/3/field/search?type=custom&id=customfield_10011&projectIds=10039&startAt=0&maxResults=50',
+      '/rest/api/3/field/search?type=custom&id=customfield_10011&projectIds=10036&startAt=0&maxResults=50',
+      // Design is held by no scheme a project uses: asked about per company-managed project, the service project first
+      '/rest/api/3/field/search?type=custom&id=customfield_10040&projectIds=10039&startAt=0&maxResults=50',
+      '/rest/api/3/field/search?type=custom&id=customfield_10040&projectIds=10036&startAt=0&maxResults=50',
+      '/rest/api/3/field/search?type=custom&id=customfield_10040&projectIds=10037&startAt=0&maxResults=50',
+      '/rest/api/3/field/search?type=custom&id=customfield_10040&projectIds=10038&startAt=0&maxResults=50',
     ]);
     expect(f.ctx.counter.calls).toBe(jira.calls.length);
     jira.calls.forEach((c, i) => {
@@ -210,8 +220,12 @@ describe('fieldSchemes stage', () => {
     expect((await second.ctx.read('projectWorkTypes')).map((p) => p.projectId)).toEqual(['10036', '10037', '10038', '10039', '10040']);
     expect(second.warnings).toEqual([INFO]);
     const resumed = jira.calls.slice(callsBefore);
-    expect(resumed.every((c) => /\/config\/fieldschemes\/(3|35|36)\/(projects|fields)\?/.test(c))).toBe(true);
-    expect(resumed).toHaveLength(6);
+    // schemes 3, 35 and 36, then the product field 10011 outside the schemes of ITS and APPS, then the availability of
+    // Design in the four company-managed projects
+    expect(resumed.slice(0, 6).every((c) => /\/config\/fieldschemes\/(3|35|36)\/(projects|fields)\?/.test(c))).toBe(true);
+    expect(resumed.slice(6, 8).every((c) => c.startsWith('/rest/api/3/field/search?type=custom&id=customfield_10011&projectIds='))).toBe(true);
+    expect(resumed.slice(8).every((c) => c.startsWith('/rest/api/3/field/search?type=custom&id=customfield_10040&projectIds='))).toBe(true);
+    expect(resumed).toHaveLength(12);
   });
 
   it('a resume that re-reads a scheme replaces its items instead of doubling them', async () => {
@@ -287,8 +301,12 @@ describe('fieldSchemes stage', () => {
     expect(await second.ctx.read('fieldSchemes')).toEqual(EXPECTED_SCHEMES.filter((s) => s.id !== '2'));
     expect(await second.ctx.read('fieldSchemeItems')).toEqual(EXPECTED_ITEMS);
     const resumed = jira.calls.slice(callsBefore);
-    expect(resumed.every((c) => /\/config\/fieldschemes\/(3|35|36)\/(projects|fields)\?/.test(c))).toBe(true);
-    expect(resumed).toHaveLength(6);
+    // schemes 3, 35 and 36, and the product field 10011 outside the schemes of ITS and APPS (that read does not hang
+    // on the schemes left out); a scheme was left out on a 404, so no count is claimed and Design's availability is
+    // not read
+    expect(resumed.slice(0, 6).every((c) => /\/config\/fieldschemes\/(3|35|36)\/(projects|fields)\?/.test(c))).toBe(true);
+    expect(resumed.slice(6).every((c) => c.startsWith('/rest/api/3/field/search?type=custom&id=customfield_10011&projectIds='))).toBe(true);
+    expect(resumed).toHaveLength(8);
   });
 
   it('withholds the "in no field scheme" count after a scheme was left out on a 404, wherever the checkpoints fall', async () => {

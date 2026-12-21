@@ -1,11 +1,13 @@
 // Jira's hourly app quota (a 429 whose RateLimit-Reason starts with jira-quota, or any 429 with a Retry-After over a
 // minute) refuses every call of the app until the time it names. The crawl makes no retry on it and starts no later
-// stage: each would only wait and be refused again. A run stopped this way never replaces the stored snapshot, and the
-// stage that got the answer says when a new crawl can work.
+// stage: each would only wait and be refused again. The run waits and goes on from the stage's last checkpoint
+// (test/crawl/quota-wait-resume.test.ts); only once it has waited as often as it may does it stop, and a run stopped
+// this way never replaces the stored snapshot, and the stage that got the answer says when a new crawl can work.
 import { describe, expect, it } from 'vitest';
 import type { CrawlEvent } from '../../src/crawl/consumer';
 import { longWaitStageError, runCrawlEvent } from '../../src/crawl/consumer';
 import { fieldConfigsStage } from '../../src/crawl/field-configs';
+import { MAX_WAITS } from '../../src/crawl/long-wait';
 import { STAGE_RUNNERS } from '../../src/crawl/registry';
 import { JiraHttpError, JiraLongWaitError, jiraJson, jiraLongWaitOf } from '../../src/jira/fetch';
 import type { JiraFetch, JiraResponse } from '../../src/jira/fetch';
@@ -40,7 +42,7 @@ describe('jiraJson on a long wait', () => {
     expect(err).toBeInstanceOf(JiraHttpError);
     const e = err as JiraLongWaitError;
     expect(e.status).toBe(429);
-    expect(e.wait).toEqual({ until: new Date('2026-12-22T00:40:00.000Z'), quota: true });
+    expect(e.wait).toEqual({ until: new Date('2026-12-22T00:40:00.000Z'), quota: true, pool: 'tenant' });
     expect(e.message).toBe('Jira’s hourly limit on this app’s calls is used up: Jira answered 429 for /rest/api/3/field/customfield_10114/context and asks for no call before 00:40 UTC');
   });
 
@@ -92,9 +94,11 @@ function running(runId: string): CrawlStatus {
   return { runId, startedAt: new Date(NOW).toISOString(), finishedAt: null, state: 'running', stages: emptySnapshot(runId, '').stages, lastEventAt: null };
 }
 
-async function harness(withStoredSnapshot: boolean) {
+async function harness(withStoredSnapshot: boolean, waitsSpent = true) {
   const kvs = memoryKvs();
   const store = new SnapshotStore(kvs);
+  // the run has waited as often as it may, so this quota answer stops it (before that, it waits: see below)
+  if (waitsSpent) await store.setCrawlWait({ runId: 'r-new', stage: 'contexts', cursor: null, until: '2026-12-21T23:01:00.000Z', quota: true, pool: 'tenant', waits: MAX_WAITS, sameCursorWaits: 1, stageWaits: MAX_WAITS });
   const site = siteOverQuota();
   const events: CrawlEvent[] = [];
   const logs: string[] = [];
@@ -118,7 +122,21 @@ async function harness(withStoredSnapshot: boolean) {
 const AFTER_CONTEXTS = STAGES.slice(STAGES.indexOf('contexts') + 1);
 
 describe('a crawl that runs into Jira\'s hourly app quota', () => {
-  it('stops at the stage that got it, after one refused call, and leaves the stored snapshot in place', async () => {
+  it('waits at the stage that got it, after one refused call: the stage stays running with a waiting line, nothing is skipped, and a wait event is pushed', async () => {
+    const h = await harness(true, false);
+    expect(h.result).toEqual({ ran: ['projects', 'fields', 'contexts'], handedOver: true });
+    expect(h.site.refused).toEqual(['/rest/api/3/field/customfield_10114/context?startAt=0&maxResults=50']);
+    expect(h.events).toEqual([{ runId: 'r-new', stage: 'contexts', cursor: 'wait:0:-' }]);
+    const st = await h.store.getCurrent();
+    expect(st?.state).toBe('running');
+    expect(st?.stages.contexts.status).toBe('running');
+    expect(st?.stages.contexts.error).toBeNull();
+    expect(st?.stages.contexts.warnings).toEqual(['contexts: waiting: Jira’s hourly limit on this app’s calls is used up; the crawl goes on from this stage\'s last checkpoint after 00:41 UTC']);
+    for (const s of AFTER_CONTEXTS) expect(st?.stages[s].status).toBe('pending');
+    expect((await h.store.getLatest())?.runId).toBe('r-old');
+  });
+
+  it('once the run has waited MAX_WAITS times, stops at the stage that got it, after one refused call, and leaves the stored snapshot in place', async () => {
     const h = await harness(true);
     expect(h.result).toEqual({ ran: ['projects', 'fields', 'contexts'], handedOver: false });
     expect(h.events).toEqual([]);
@@ -129,7 +147,8 @@ describe('a crawl that runs into Jira\'s hourly app quota', () => {
     expect(st?.stages.projects.status).toBe('done');
     expect(st?.stages.fields.status).toBe('done');
     expect(st?.stages.contexts.status).toBe('failed');
-    expect(st?.stages.contexts.error).toBe('Jira’s hourly limit on this app’s calls is used up, so the crawl stopped. Start a new crawl after 00:40 UTC');
+    expect(st?.stages.contexts.error).toBe(`Jira’s hourly limit on this app’s calls is used up, so the crawl stopped (it had waited ${MAX_WAITS} times without finishing). Start a new crawl after 00:40 UTC`);
+    expect(await h.store.getCrawlWait()).toBeNull();
     for (const s of AFTER_CONTEXTS) {
       expect(st?.stages[s].status).toBe('skipped');
       expect(st?.stages[s].warnings).toEqual([`${s}: not read because Jira’s hourly limit on this app’s calls is used up`]);
@@ -142,7 +161,7 @@ describe('a crawl that runs into Jira\'s hourly app quota', () => {
     expect(h.logs).toContain('run r-new failed: the snapshot of run r-old stays');
   });
 
-  it('with no snapshot stored yet, the stages read before the stop are published and the rest are skipped', async () => {
+  it('with no snapshot stored yet, a stop after the waits publishes the stages read before it and skips the rest', async () => {
     const h = await harness(false);
     expect(h.site.refused).toHaveLength(1);
     const st = await h.store.getCurrent();

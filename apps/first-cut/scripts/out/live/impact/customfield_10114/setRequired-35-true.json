@@ -6,7 +6,7 @@
     "schemeId": "35",
     "required": true
   },
-  "asOf": "2026-12-21T17:06:16.111Z",
+  "asOf": "2026-12-21T19:19:30.607Z",
   "totals": {
     "BREAKS": 2,
     "MAY_CHANGE": 5,
@@ -21,7 +21,6 @@
     "Board swimlanes, card colours, card layout and the detail view: not read by this version",
     "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
     "Workflow rules from other apps: a field they name only by its display name, or inside a script, is not found",
-    "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only",
     "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
     "Automation Create issue actions that do not mention the field (they fail once it is required): not read"
   ],

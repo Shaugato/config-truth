@@ -315,9 +315,10 @@ describe('boards stage: boards in service-desk projects', () => {
     await seed(first, 'filters', [filterRec(F10056)]);
     await seed(first, 'jqlFieldRefs', []);
     const r1 = await boardsStage.run(first.ctx);
-    expect(r1).toEqual({ done: false, cursor: '1:43', count: 1 });
-    // board 41 is read on the second invocation; a third one sees the service-desk list refused
-    const second = fakeCtx(fakeJira(routes).fetch, { store: first.store, kvs: first.kvs, cursor: '1:43' });
+    expect(r1).toEqual({ done: false, cursor: '1:list1:43', count: 1 });
+    // board 41 is read on the second invocation (from the stored list); a third one, resuming from a cursor of the older
+    // form `<seq>:<id>` (which lists the boards again), sees the service-desk list refused
+    const second = fakeCtx(fakeJira(routes).fetch, { store: first.store, kvs: first.kvs, cursor: '1:list1:43' });
     expect(await boardsStage.run(second.ctx)).toEqual({ done: true, count: 2 });
     const third = fakeCtx(fakeJira(boardRoutes([B43], { status: 403 })).fetch, { store: first.store, kvs: first.kvs, cursor: '2:41' });
     expect(await boardsStage.run(third.ctx)).toEqual({ done: true, count: 2 });

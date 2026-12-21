@@ -113,7 +113,9 @@ describe('#3 setRequired x a request type with no group whose project create scr
     s.requestTypes.find((x) => x.id === QRT.report)!.issueTypeId = null;
     const unknown = items(impactOf(s, QF.effortPoints, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true, workTypeIds: [WT.submitRequest] }), 'portal').find((i) => i.objectId === QRT.report)!;
     expect(unknown).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-28' });
-    expect(unknown.consequence).toContain('(the form itself was not tested; it has no request type group, so customers never see it)');
+    // the condition opens the row's own no-group sentence (create screen clause and channel doubt kept)
+    expect(unknown.consequence).toMatch(/^If the request type creates "Submit a request or incident" issues: the request form of "Report an incident" does not show the field, which becomes required: .*the create screen of ITS \("Quillbrook incident screen"\) does not show the field either, .*; which channels use this form \(email, if one is set up\) was not read; the crawl did not record its work type$/);
+    expect(unknown.summary).toBe('If a channel uses its form, its requests may be refused (its work type was not recorded)');
     expect(unknown.consequence).not.toContain('portal');
   });
 });

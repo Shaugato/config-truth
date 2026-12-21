@@ -182,7 +182,7 @@ function field(p: Partial<FieldRec> & Pick<FieldRec, 'id' | 'name'>): FieldRec {
 
 /** The warning the fieldConfigs stage records on a field-schemes site (src/crawl/field-configs.ts, docs/field-schemes.md 4.4). */
 export const FIELD_CONFIGS_UNUSED_WARNING =
-  "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)";
+  "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here";
 
 /**
  * Stage metas as the fixture crawl left them: every stage done except fieldConfigs, skipped because the site runs field

@@ -1,7 +1,7 @@
 // Loading state for one resolver call. `useAnswer` re-runs when the key changes and ignores answers to a superseded
 // call; `reload` runs it again (used after Start crawl, after an import, by the Overview's crawl.status poll, and by Try again).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Answer, AnswerOf, MethodName, PayloadOf } from '../../src/api';
+import type { Answer, AnswerErrorBody, AnswerOf, MethodName, PayloadOf } from '../../src/api';
 import type { Transport } from './transport';
 import { toAnswerError, unpackImpactReport } from '../../src/resolver-deps';
 import type { ImpactAnswer } from '../../src/resolver-deps';
@@ -67,7 +67,7 @@ export function invokeWhole<M extends MethodName>(transport: Pick<Transport, 'in
 
 export type Load<T> =
   | { state: 'loading'; value: T | null }
-  | { state: 'error'; error: { code: string; message: string }; value: T | null }
+  | { state: 'error'; error: AnswerErrorBody; value: T | null }
   | { state: 'ok'; value: T };
 
 export function useAnswer<M extends MethodName>(
@@ -157,7 +157,7 @@ export function usePageVisible(): boolean {
 /** A one-shot action (Start crawl, Import, Clear): pending flag, last error, last value. */
 export function useAction<M extends MethodName>(transport: Transport, method: M) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const [error, setError] = useState<AnswerErrorBody | null>(null);
   const [value, setValue] = useState<AnswerOf<M> | null>(null);
   const run = useCallback(
     async (payload: PayloadOf<M>): Promise<Answer<AnswerOf<M>>> => {

@@ -120,6 +120,6 @@ describe('open verdicts are read from verdicts.ts', () => {
     expect(items(remove, 'jql')[0]).toMatchObject({ effect: REMOVE_FS_JQL_VERDICT.effect, rule: REMOVE_FS_JQL_VERDICT.rule, consequence: REMOVE_FS_JQL_VERDICT.consequence('APPS') });
     const [startWork, reopen] = items(remove, 'workflows');
     expect(startWork).toMatchObject({ effect: REMOVE_FS_VALIDATOR_VERDICT.effect, consequence: REMOVE_FS_VALIDATOR_VERDICT.consequence('APPS', '"Start work"', '"Severity"') });
-    expect(reopen).toMatchObject({ effect: REMOVE_FS_OTHER_RULE_VERDICTS.postFunction.effect, consequence: REMOVE_FS_OTHER_RULE_VERDICTS.postFunction.consequence('APPS', '"Reopen"') });
+    expect(reopen).toMatchObject({ effect: REMOVE_FS_OTHER_RULE_VERDICTS.postFunction.effect, consequence: REMOVE_FS_OTHER_RULE_VERDICTS.postFunction.consequence('APPS', '"Reopen"', '', false, true, 'Update field') });
   });
 });

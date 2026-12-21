@@ -47,6 +47,12 @@ interface Case {
   seedFirst: (f: FakeCtx) => Promise<void>;
   /** when the first invocation runs out of time (default after the first item) */
   outOfTimeAfter?: number;
+  /**
+   * The cursor to resume from instead of the one the first invocation returned. Boards: a resume from the list stored
+   * at the checkpoint (`<seq>:list<n>:<id>`) lists nothing again, so only a cursor of the older form `<seq>:<id>` re-reads
+   * the listing.
+   */
+  resumeCursor?: string;
 }
 
 const CASES: Case[] = [
@@ -56,6 +62,7 @@ const CASES: Case[] = [
     ok: BOARD_ROUTES,
     listing: '/rest/agile/1.0/board?includePrivate=true',
     stored: 'boards',
+    resumeCursor: '1:1',
     seedFirst: async (f) => {
       await seed(f, 'fields', []);
       await seed(f, 'systemFields', []);
@@ -74,7 +81,7 @@ async function checkpointed(c: Case): Promise<{ first: FakeCtx; cursor: string; 
   if (r.done) throw new Error(`${c.name} did not checkpoint`);
   const stored = (await first.ctx.read(c.stored)) as unknown[];
   expect(stored.length).toBeGreaterThan(0);
-  return { first, cursor: r.cursor, stored };
+  return { first, cursor: c.resumeCursor ?? r.cursor, stored };
 }
 
 describe('a first-call refusal on a resumed invocation', () => {

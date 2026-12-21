@@ -5,6 +5,9 @@
 //   ct:crawl:next                    { runId, stage, cursor } of the one queue event the crawl chain expects next,
 //                                    written before the consumer pushes it and removed when an invocation takes it up,
 //                                    so a re-delivered or stale event finds no match and does nothing
+//   ct:crawl:wait                    CrawlWait: the run that is waiting out a long wait Jira asked for (its hourly app
+//                                    quota), the stage and cursor it goes on from, until when, and how often it waited
+//                                    (src/crawl/long-wait.ts); no personal data
 //   ct:snap:latest                   { runId, asOf } of the last completed run
 //   ct:snap:<runId>:status           the CrawlStatus a run finished with, written before ct:snap:latest names it, so the
 //                                    latest snapshot keeps its stage metas (and so its field model) while another run is
@@ -69,6 +72,36 @@ import type { KvsLike } from './kvs';
 export const CHUNK_BYTES = 150_000;
 const KEY_CURRENT = 'ct:crawl:current';
 const KEY_NEXT_EVENT = 'ct:crawl:next';
+const KEY_WAIT = 'ct:crawl:wait';
+
+/**
+ * A run that stopped calling Jira because Jira asked for a long wait (src/crawl/long-wait.ts): it goes on from `stage`
+ * at `cursor` (the stage's last checkpoint) once `until` has passed.
+ */
+export interface CrawlWait {
+  runId: string;
+  stage: Stage;
+  /** the cursor the stage goes on from (its last checkpoint; null: the stage starts over) */
+  cursor: string | null;
+  /** ISO time after which the crawl calls Jira again */
+  until: string;
+  /** the wait was Jira's hourly app quota (else a Retry-After over a minute) */
+  quota: boolean;
+  /** the quota pool Jira named, when it named one */
+  pool: 'global' | 'tenant' | null;
+  /** how many times this run has waited */
+  waits: number;
+  /** how many waits in a row stopped this stage at the same cursor (no checkpoint between them) */
+  sameCursorWaits: number;
+  /** how many times this run has waited at this stage */
+  stageWaits: number;
+  /**
+   * how many of this stage's waits came at a checkpoint (cursor not null), so the stage kept records it read before the
+   * wait; a wait with no checkpoint yet starts the stage over. Absent in a record an earlier version wrote
+   * (src/crawl/long-wait.ts checkpointWaitsOf).
+   */
+  checkpointWaits?: number;
+}
 
 /** The queue event the crawl chain expects next (see ct:crawl:next above). */
 export interface ExpectedEvent {
@@ -611,6 +644,18 @@ export class SnapshotStore {
 
   async clearExpectedEvent(): Promise<void> {
     await this.kvs.delete(KEY_NEXT_EVENT);
+  }
+
+  async getCrawlWait(): Promise<CrawlWait | null> {
+    return (await this.kvs.get<CrawlWait>(KEY_WAIT)) ?? null;
+  }
+
+  async setCrawlWait(wait: CrawlWait): Promise<void> {
+    await this.kvs.set(KEY_WAIT, { ...wait });
+  }
+
+  async clearCrawlWait(): Promise<void> {
+    await this.kvs.delete(KEY_WAIT);
   }
 
   async getLatest(): Promise<{ runId: string; asOf: string } | null> {

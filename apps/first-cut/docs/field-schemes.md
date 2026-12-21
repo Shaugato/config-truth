@@ -475,6 +475,14 @@ Add:
 - `fieldModel: 'fieldSchemes' | 'fieldConfigurations' | 'unknown'`. It is `'fieldSchemes'` when
   `snapshot.stages.fieldSchemes.status === 'done'`, `'fieldConfigurations'` when that stage was skipped on a 404 (its
   warning carries `404 on first call`), and `'unknown'` otherwise.
+- `schemesUnread`: an `'unknown'` snapshot whose fieldConfigs stage skipped itself with `fieldConfigs: not used on this
+  site; ...`, or whose fieldSchemes stage listed at least one field scheme before it stopped and kept
+  `fieldSchemes: this site runs Jira's field schemes, but this stage has not read them all, ...` (a first crawl stopped by Jira's hourly limit in that stage,
+  where fieldConfigs is skipped as not read) (`schemesUnreadOnSchemesSite`, `src/impact/schemes-site.ts`): the site runs
+  field schemes, but they were not read. The contexts are not used for availability then (every field has a global context on such a site, [E6]):
+  `availabilityIn` is `'unknown'` in every company-managed project (`[]` in a team-managed one), `fieldProjectIds` is
+  the company-managed projects, and `requirementIn` is null. `schemesSite` (`fieldModel === 'fieldSchemes' ||
+  schemesUnread`) decides the wording of what Jira does on any field-schemes site.
 - `schemeOfProject(projectId): FieldSchemeRec | null`.
 - `fieldSchemesOf(fieldId): FieldSchemeRec[]` (the schemes whose `fieldIds` hold it).
 - `schemeItem(schemeId, fieldId): FieldSchemeItem | null`.
@@ -488,8 +496,8 @@ Add:
 `GET /rest/api/3/config/fieldschemes?maxResults=1` (opt-in header):
 
 - 200: write empty `fieldConfigs`, `fieldConfigItems` and `fieldConfigSchemes`, add the warning `fieldConfigs: not used
-  on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with
-  stale data there (no project has a field configuration scheme)`, and return `{ done: true, count: 0 }`.
+  on this site; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does
+  not read field configurations here`, and return `{ done: true, count: 0 }`.
 - 404: read the field configurations as before.
 - 401/403: read them as before. The legacy call decides the outcome.
 
@@ -565,12 +573,12 @@ FS-01 and FS-02, which have no row there yet.
 | removeFromFieldScheme | boards | every board built on a filter naming F, and every board whose sub-filter names F, while another scheme with a live project holds F | NONE | F-29 | "The board shows what its JQL returns: the JQL stays valid and still matches any values stored in `<keys>`, although the field is hidden (on `<W>` issues) there" (`<keys>` as in the jql row, from the board's filter and sub-filter); an EMPTY or OR-ed clause and a sort-only text take the jql row's wording after "The board shows what its JQL returns: the JQL ..." | [E2] |
 | removeFromFieldScheme | boards | the same boards when S is the last scheme with a live project holding F | MAY_CHANGE | F-29 | "No other field scheme with a live project holds the field, so the board's JQL names a field unknown to JQL by name and by cf[N]: Jira's JQL validation reports "...'"; search still returned the stored values in the minutes after, so the board may look unchanged at first; what it shows later was not tested", with the sort clause of the jql row when the ORDER BY names F too; F only in ORDER BY: "... so the board's JQL sorts by a field JQL no longer knows: ...; which issues it shows does not depend on the field, and search dropped ..., so they may come back in another order" | [E2d, E3], [P1]; a board was not watched |
 | removeFromFieldScheme | boards | board estimating or ranking with F whose location project is in R (with no location: whose board projects are), where F leaves every work type there | BREAKS | F-13 (reused) | "Board `<name>` estimates with a field `<KEY>` no longer has" | [I] |
-| removeFromFieldScheme | boards | the same board where F stays on other work types of its location (W given) | MAY_CHANGE | F-13 (reused) | "`<F>` leaves `<W>` issues in `<KEY>` but stays on the other work types there, so the board's estimates of `<W>` issues may stop (which work types the board shows was not read)" | [I] |
+| removeFromFieldScheme | boards | the same board where F stays on other work types of its location (W given) | MAY_CHANGE | F-13 (reused) | "`<F>` leaves `<W>` issues in `<KEY>` but stays on the other work types there, so the board's estimates of `<W>` issues may stop (which work types the board shows was not read)"; when the scheme gives F only some work types, "stays on `<the ones that keep it>` issues there" instead | [I] |
 | removeFromFieldScheme | boards | the same board located in R (or with no location) that also shows projects outside R where F stays available (board 43 "Platform API board", located in PAPI, filter naming no project, estimates with Story Points, which APPS keeps through scheme 36) | MAY_CHANGE | F-13 (reused) | "`<F>` leaves `<KEY>`, so the board's estimates of issues from `<KEY>` may stop; the field stays in `<KEYS>`, whose issues the board can also show; the board is located in `<LOC>`, and what Jira does with a board whose location lacks the field was not tested" | [I] |
 | removeFromFieldScheme | boards | board estimating or ranking with F located in a project outside R that shows issues from projects of R (3.a says estimation stops where F is unavailable in the board's project, and the location keeps it) | MAY_CHANGE | F-13 (reused) | "`<F>` leaves `<KEY>`, so the board's estimates of issues from `<KEY>` may stop; the field stays in `<LOC>`, where the board is located (which issues the board shows from `<KEY>` was not read)" | [I] |
 | removeFromFieldScheme | boards | board estimating or ranking with F whose location is in R, when its filter or sub-filter rules the location out (`project != <KEY>`) or names other projects only (`project = APPS` on a board located in PAPI), and no project it shows is in R | MAY_CHANGE | F-13 (reused) | "`<F>` leaves `<KEY>`, where the board is located; its JQL rules out `<KEY>`" (or "its filter does not name `<KEY>`", "its sub-filter does not name `<KEY>`") ", so it shows no issue from there, ...; what Jira does with a board whose location lacks the field it estimates with was not tested"; the row still names the location | [I]; not tested |
 | removeFromFieldScheme | workflows | required-field validator in a workflow used by a project of R | MAY_CHANGE | F-09 (reused) | "Transition `<t>` in `<keys>` no longer requires `<F>`: Jira skips a field the project's field scheme does not hold, whatever ignoreContext says"; with W: "Transition `<t>` in `<keys>` is expected to stop requiring `<F>` on `<W>` issues: Jira skipped a field the project's field scheme did not hold, whatever ignoreContext said, when the field left a project's whole field scheme (a removal from some work types was not tested); on other work types it still requires it (which work type uses which workflow was not read)", summary "... may stop requiring ... (not tested)" | [E2, E3] (whole-scheme removals only) |
-| removeFromFieldScheme | workflows | other condition, validator or post function on F in a workflow of R | MAY_CHANGE | F-09 (reused) | "The field is no longer available in `<keys>`; what the post function on transition `<t>` does there was not tested (with the field in the trash, Jira refused the transition)", and the like for conditions and other validators | [I]; nearest evidence [E4] |
+| removeFromFieldScheme | workflows | other condition, validator or post function on F in a workflow of R | MAY_CHANGE | F-09 (reused) | "The field is no longer available in `<keys>`; what the "Update field" post function on transition `<t>` does there was not tested (with the field in the trash, Jira refused the transition)" (the rule's type named, so two rules on one transition each say which they are), and the like for conditions and other validators | [I]; nearest evidence [E4] |
 | removeFromFieldScheme | portal | request type in a project of R (and `issueTypeId` in W) with F on its form | BREAKS | F-12 (reused) | "The field is no longer available in `<KEY>`, so the request type form is expected to lose it; ..."; when W leaves F on other work types of that project: "The field is no longer available on `<work type>` issues in `<KEY>`, so the request type form is expected to lose it; ...". Observed [E2]: a REST create (`POST /rest/api/3/issue`) that set a field no longer in the project's field scheme was refused with "Field '<id>' cannot be set. It is not on the appropriate screen, or unknown.", so the sentence adds that requests that still send a value may be refused instead. Not tested: the JSM request type form. A form that requires F names the refusal first ("requests raised through the form may be refused, or the form may lose the field"); a hidden preset "can no longer be set: ..., so requests may be refused, or arrive without the preset value". Either way the form breaks, so BREAKS | [I] form; [E] REST create (E2) |
 | removeFromFieldScheme | automation | rule with an Edit/Create issue action scoped to a project of R (one item per rule; this part decides) | BREAKS | F-21 (reused) | "Its action `<type>` can no longer set the field in `<keys>`: Jira refuses REST edits and creates of a field the project's field scheme does not hold with "Field '<id>' cannot be set. It is not on the appropriate screen, or unknown." (an automation rule was not run)" | [D] DEV-ASSOC + [E2] for REST, [I] automation |
 | removeFromFieldScheme | automation | the same, where F stays on other work types of the project (W given) | MAY_CHANGE | F-21 (reused) | "... can no longer set the field on `<W>` issues in `<keys>` ...; the field stays on the other work types there, and which work types the rule acts on was not read ..." | [E2], [I] |
@@ -603,8 +611,12 @@ FS-01 and FS-02, which have no row there yet.
 
 `notCovered` lines added on `fieldSchemes` snapshots:
 
-- "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status
-  pages and Incident manager); the app models availability from field schemes only."
+- Only when the fieldSchemes stage could not ask every company-managed project which product fields Jira makes
+  available outside its field scheme: "Jira makes some product fields (such as JSM's Status pages and Incident manager)
+  available in projects whose field scheme does not hold them; in the projects not asked (see Field schemes), the
+  reports take availability from field schemes only". The fields and projects the stage found and named are in the
+  reports (reach, data rows, JQL keys: `src/impact/outside-schemes.ts`), so they need no line; when its warning only
+  counts some, a line says the reports of those fields leave out the projects it only counted.
 - "Integrations that create or edit issues through the REST API (they are refused for fields not in the project's field
   scheme, or missing a required one)."
 
@@ -622,7 +634,8 @@ Project keys are listed in key order everywhere (`projectKeys` in `src/impact/in
 `src/impact/change-scheme.ts`), not in the order Jira lists a scheme's projects.
 
 On the Fields page (`fieldSummaries`), the `fieldConfigs` count slot holds, on a `fieldSchemes` snapshot, the number of
-field schemes with a live project that hold the field (each is a COSMETIC row in its delete and rename reports; a
+field schemes with a live project that hold the field (each is a row in its delete report, COSMETIC, or MAY_CHANGE when
+the scheme requires the field on a work type of a project that uses it, and a COSMETIC row in its rename report; a
 scheme no live project uses is a NONE row there and is not counted); the page labels it as field schemes there.
 
 `notCovered` adds, for `setRequiredInFieldScheme (true)`: "Transition screens: recorded only for transitions that carry a

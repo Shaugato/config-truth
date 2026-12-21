@@ -75,3 +75,21 @@ describe('removeFromScreen project rows say when users see the screen in plain w
     expect(projectRows).toBeGreaterThan(0);
   });
 });
+
+describe('removeFromScreen x a required validator on a field the scheme gives only some work types', () => {
+  it('the BREAKS F-30 summary says "Some issues", as the sentence names the work types that have the field', () => {
+    const s = fs();
+    s.screenFieldUses.push({ fieldId: QF.storyPoints, screenId: QSCREEN.incident });
+    const start = s.workflowRuleRefs.find((r) => r.transitionId === '21')!;
+    s.workflowRuleRefs.push({ ...start, fieldId: QF.storyPoints });
+    const r = impactOf(s, QF.storyPoints, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
+    const row = all(r).find((i) => i.objectId === `${WORKFLOW}/21`)!;
+    expect(row).toMatchObject({ effect: 'BREAKS', rule: 'F-30' });
+    expect(row.consequence).toContain('on "Epic" and "Story" issues in APPS');
+    expect(row.summary).toBe("Some issues without Story Points can no longer complete Start work from Jira's screens");
+    expect(summaryFits(row.summary)).toBe(true);
+    // a field on every work type keeps "Issues"
+    const sev = all(impactOf(fs(), QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident })).find((i) => i.objectId === `${WORKFLOW}/21`)!;
+    expect(sev.summary.startsWith('Some ')).toBe(false);
+  });
+});

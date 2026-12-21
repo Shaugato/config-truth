@@ -79,11 +79,17 @@ describe('fieldConfigs stage', () => {
     expect(jira.calls).toEqual(['/rest/api/3/config/fieldschemes?maxResults=1']);
     expect(f.warnings).toEqual([NOT_USED_WARNING]);
     expect(NOT_USED_WARNING).toBe(
-      "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)",
+      "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here",
     );
     const meta = { ...emptySnapshot('r', '').stages.fieldConfigs, warnings: f.warnings };
     expect(wasSkipped('fieldConfigs', meta)).toBe(true);
     expect(wasSkipped('fieldConfigs', { ...meta, count: 2 })).toBe(false);
+  });
+
+  it('the "not used" warning claims nothing the stage did not read: no word on which projects have a field configuration scheme, or on what the legacy reads answer', () => {
+    // the stage makes no legacy call on a field-schemes site, so the warning may only say why it reads none
+    expect(NOT_USED_WARNING).not.toMatch(/stale|no project|answer/);
+    expect(NOT_USED_WARNING).toMatch(/^fieldConfigs: not used on this site; /);
   });
 
   it.each([400, 405, 410])('a %i on the probe is logged and the legacy configurations are read', async (status) => {

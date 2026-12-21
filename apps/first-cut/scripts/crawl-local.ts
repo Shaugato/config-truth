@@ -147,6 +147,11 @@ export interface LocalCrawlOptions {
   print?: (line: string) => void;
   /** a safety stop for the queue loop (a stage that never makes progress) */
   maxEvents?: number;
+  /**
+   * Waits out a delayed event (the consumer delays its wait events while Jira's hourly app quota is spent: up to 900 s
+   * each, src/crawl/long-wait.ts); a real timer by default, replaced in tests.
+   */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface LocalCrawlResult {
@@ -196,10 +201,12 @@ export async function runLocalCrawl(o: LocalCrawlOptions): Promise<LocalCrawlRes
   });
   const store = new m.store.SnapshotStore(kvs);
 
-  // the queue: what enqueueCrawl / the consumer push; a JSON round trip, as the Forge queue serialises the body
-  const queue: Partial<CrawlEvent>[] = [];
-  const push = (e: CrawlEvent) => {
-    queue.push(JSON.parse(JSON.stringify(e)) as Partial<CrawlEvent>);
+  // the queue: what enqueueCrawl / the consumer push; a JSON round trip, as the Forge queue serialises the body. An
+  // event pushed with a delay runs after waiting it out, as Forge runs it after delayInSeconds.
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const queue: { body: Partial<CrawlEvent>; delaySeconds: number }[] = [];
+  const push = (e: CrawlEvent, options?: { delayInSeconds?: number }) => {
+    queue.push({ body: JSON.parse(JSON.stringify(e)) as Partial<CrawlEvent>, delaySeconds: options?.delayInSeconds ?? 0 });
   };
 
   const methods = m.resolver.buildResolverMethods({
@@ -227,8 +234,13 @@ export async function runLocalCrawl(o: LocalCrawlOptions): Promise<LocalCrawlRes
   // exactly what src/index.ts crawlConsumer does with one queue event
   while (queue.length > 0) {
     if (events >= maxEvents) throw new Error(`the queue loop passed ${maxEvents} events; a stage is not making progress`);
-    const body = queue.shift();
+    const item = queue.shift();
+    const body = item?.body;
     events += 1;
+    if (item && item.delaySeconds > 0) {
+      print(`event ${events}: delayed ${item.delaySeconds} s (the crawl is waiting for Jira); waiting`);
+      await sleep(item.delaySeconds * 1000);
+    }
     if (!body || typeof body.runId !== 'string') {
       print(`event ${events}: ignoring an event without a runId`);
       continue;
@@ -242,7 +254,7 @@ export async function runLocalCrawl(o: LocalCrawlOptions): Promise<LocalCrawlRes
           store,
           fetch: o.fetch,
           runners: m.registry.STAGE_RUNNERS,
-          enqueue: async (e: CrawlEvent) => push(e),
+          enqueue: async (e: CrawlEvent, options?: { delayInSeconds?: number }) => push(e, options),
           now,
           budgetMs: o.budgetMs,
           reserveMs: o.reserveMs,

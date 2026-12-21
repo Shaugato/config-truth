@@ -129,7 +129,8 @@ describe('setRequiredInFieldScheme x portal (F-28): scoped to the form, says wha
     s.requestTypes.find((x) => x.id === '39')!.issueTypeId = null;
     const unknown = items(impactOf(s, QF.severity, { kind: 'setRequiredInFieldScheme', schemeId: QS.its, required: true, workTypeIds: [WT.submitRequest] }), 'portal').find((i) => i.objectId === '39');
     expect(unknown).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-28' });
-    expect(unknown?.consequence).toMatch(/^If the request type creates "Submit a request or incident" issues: Jira refuses a create without "Severity" .*, and the request form of "Report an incident" does not show the field, .*; the crawl did not record its work type$/);
+    // no request type group: the condition opens the no-group sentence (create screen clause, channels not read)
+    expect(unknown?.consequence).toMatch(/^If the request type creates "Submit a request or incident" issues: the request form of "Report an incident" does not show the field, which becomes required: Jira refuses a create without "Severity" .*; the create screen of ITS \("Quillbrook incident screen"\) shows the field, .*; the crawl did not record its work type$/);
   });
 });
 
@@ -192,7 +193,7 @@ describe('removeFromFieldScheme on some work types: the field stays on the other
   it('Story Points off Epic in scheme 1 (the test site): the boards may change, not break', () => {
     const r = impactOf(fs(), QF.storyPoints, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme, workTypeIds: [WT.epic] });
     expect(items(r, 'boards').map(label)).toEqual([`MAY_CHANGE F-13 ${QBOARD.papi} PAPI`, `MAY_CHANGE F-13 ${QBOARD.platform} PAPI`]);
-    expect(items(r, 'boards')[0]?.consequence).toBe('"Story Points" leaves "Epic" issues in PAPI but stays on the other work types there, so the board\'s estimates of "Epic" issues may stop (which work types the board shows was not read)');
+    expect(items(r, 'boards')[0]?.consequence).toBe('"Story Points" leaves "Epic" issues in PAPI but stays on "Story" issues there, so the board\'s estimates of "Epic" issues may stop (which work types the board shows was not read)');
     expect(r.headline).toBe('Removing "Story Points" from field scheme "Default Field Scheme" for "Epic" issues breaks 1 thing (any values stored in 1 project); 2 things may change.');
   });
 

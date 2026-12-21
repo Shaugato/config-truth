@@ -31,6 +31,8 @@ import { memoryKvs } from '../src/store/kvs';
 import { CONFIG, F, FILTER, P, quillbrookSnapshot } from './fixtures/snapshot';
 import { SnapshotStore } from '../src/store/snapshot-store';
 import type { ArrayKey } from '../src/store/snapshot-store';
+import { nextCrawlWait, waitCursor } from '../src/crawl/long-wait';
+import { NOT_USED_WARNING } from '../src/crawl/field-configs';
 
 const NOW = new Date('2026-12-20T03:15:00.000Z');
 
@@ -2780,7 +2782,7 @@ describe("Jira's hourly app quota: a 429 that a retry in a moment cannot get pas
     const h = harness({ fetch: quota429({ 'ratelimit-reason': 'jira-quota-global-based', 'retry-after': '1847' }), now: at });
     const defs = buildResolverDefinitions(h.deps);
     const a = (await defs({ call: { functionKey: 'crawl.status', payload: {} as never }, context: {} as never }, { installContext: 'ari:cloud:jira::site/aaaa', principal: { accountId: '712020:admin' } })) as Answer<unknown>;
-    expect(a).toEqual({ ok: false, error: { code: ADMIN_CHECK_FAILED, message: 'Config Truth could not check that you are a Jira admin: Jira’s hourly limit on this app’s calls is used up. Try again after 15:00 UTC.' } });
+    expect(a).toEqual({ ok: false, error: { code: ADMIN_CHECK_FAILED, message: 'Config Truth could not check that you are a Jira admin: Jira’s hourly limit on this app’s calls is used up. Try again after 15:00 UTC.', retryAt: '2026-12-20T15:00:00.000Z' } });
     await expect(jiraAdminCheck(quota429({ 'ratelimit-reason': 'jira-burst-based', 'retry-after': '2' }), () => at)('a')).rejects.toMatchObject({
       message: 'Config Truth could not check that you are a Jira admin: Jira answered 429 to the permission check. Try again in a moment.',
     });
@@ -2963,5 +2965,115 @@ describe('project keys that are reserved JQL words: the issue-search JQL quotes 
     const v = expectOk(await h.methods['field.valueCount']({ fieldId: 'customfield_10117' }));
     expect(v.count).toBeNull();
     expect(v.note).toBe(`Jira rejected the JQL, so no count is shown: ${reserved[0]}`);
+  });
+});
+
+describe('a refused admin check for a long wait names the time in a field the page can read (retryAt)', () => {
+  const at = new Date('2026-12-20T14:29:13.000Z');
+  const quota429 = (headers: Record<string, string>): JiraFetch => async () => ({ status: 429, headers: { get: (n: string) => headers[n.toLowerCase()] ?? null }, text: async () => '' });
+  const callStatus = async (fetch: JiraFetch) => {
+    const h = harness({ fetch, now: at });
+    const defs = buildResolverDefinitions(h.deps);
+    return (await defs({ call: { functionKey: 'crawl.status', payload: {} as never }, context: {} as never }, { installContext: 'ari:cloud:jira::site/aaaa', principal: { accountId: '712020:admin' } })) as Answer<unknown>;
+  };
+
+  it('the hourly quota: ADMIN_CHECK_FAILED with retryAt at the time Jira named', async () => {
+    const a = await callStatus(quota429({ 'ratelimit-reason': 'jira-quota-tenant-based' }));
+    expect(a.ok).toBe(false);
+    if (a.ok) return;
+    expect(a.error.code).toBe(ADMIN_CHECK_FAILED);
+    expect(a.error.retryAt).toBe('2026-12-20T15:00:00.000Z');
+  });
+
+  it('a Retry-After over a minute: retryAt too; a burst 429 or an outage: no retryAt', async () => {
+    const long = await callStatus(quota429({ 'retry-after': '600' }));
+    expect(!long.ok && long.error.retryAt).toBe('2026-12-20T14:40:00.000Z');
+    const burst = await callStatus(quota429({ 'ratelimit-reason': 'jira-burst-based', 'retry-after': '2' }));
+    expect(!burst.ok && 'retryAt' in burst.error).toBe(false);
+    const outage = await callStatus(async () => ({ status: 503, headers: { get: () => null }, text: async () => '' }));
+    expect(!outage.ok && outage.error.code).toBe(ADMIN_CHECK_FAILED);
+    expect(!outage.ok && 'retryAt' in outage.error).toBe(false);
+  });
+});
+
+describe('crawl.start on a stalled waiting run whose resume push the queue refuses', () => {
+  async function staleWaitingRun(store: SnapshotStore): Promise<string> {
+    const st = pendingStatus('r-wait', '2026-12-22T08:30:00.000Z');
+    const old = new Date(NOW.getTime() - STALE_RUN_MS - 60_000).toISOString();
+    st.lastEventAt = old;
+    st.stages.contexts.status = 'running';
+    await store.setCurrent(st);
+    await store.setCrawlWait(nextCrawlWait(null, 'r-wait', 'contexts', '3', { until: new Date(NOW.getTime() + 20 * 60_000), quota: true }));
+    await store.setExpectedEvent({ runId: 'r-wait', stage: 'contexts', cursor: waitCursor(2, '3') });
+    return old;
+  }
+
+  it('answers the refusal and leaves the run stale (live false, its old lastEventAt), so Continue crawl can be pressed again', async () => {
+    const h = harness();
+    let refuse = true;
+    const pushed: unknown[] = [];
+    const deps: ResolverDeps = {
+      ...h.deps,
+      enqueueCrawlEvent: async (event) => {
+        if (refuse) throw new Error('Too many requests: the queue refused the push');
+        pushed.push(event);
+      },
+    };
+    const methods = buildResolverMethods(deps);
+    const old = await staleWaitingRun(h.store);
+    expect(expectOk(await methods['crawl.status']({})).live).toBe(false);
+    const a = await methods['crawl.start']({});
+    expect(a.ok).toBe(false);
+    if (!a.ok) expect(a.error.message).toContain('the queue refused the push');
+    const after = expectOk(await methods['crawl.status']({}));
+    expect(after.live).toBe(false);
+    expect(after.current?.state).toBe('running');
+    expect(after.current?.lastEventAt).toBe(old);
+    expect(h.enqueued).toEqual([]);
+    // the next press tries the resume again (not CRAWL_RUNNING), and goes on with the same run once the queue takes it
+    refuse = false;
+    expect(expectOk(await methods['crawl.start']({})).runId).toBe('r-wait');
+    expect(pushed).toEqual([{ runId: 'r-wait', stage: 'contexts', cursor: waitCursor(2, '3') }]);
+    expect(h.enqueued).toEqual([]);
+  });
+
+  it('a status another event moved on since the resume wrote it is left as it is', async () => {
+    const h = harness();
+    const later = new Date(NOW.getTime() + 1000).toISOString();
+    const deps: ResolverDeps = {
+      ...h.deps,
+      enqueueCrawlEvent: async () => {
+        // a copy of the wait event arrives meanwhile and refreshes the run
+        const cur = await h.store.getCurrent();
+        if (cur) await h.store.setCurrent({ ...cur, lastEventAt: later });
+        throw new Error('Too many requests: the queue refused the push');
+      },
+    };
+    await staleWaitingRun(h.store);
+    expect((await buildResolverMethods(deps)['crawl.start']({})).ok).toBe(false);
+    expect((await h.store.getCurrent())?.lastEventAt).toBe(later);
+  });
+});
+
+describe('field.options says when the site runs field schemes that the crawl could not read', () => {
+  it('schemesUnread is true only on a field-schemes site whose Field schemes stage did not finish, so the Field page needs no coverage call', async () => {
+    const answerFor = async (snap: Snapshot) => {
+      const h = harness();
+      await storeSnapshot(h.store, snap);
+      return expectOk(await h.methods['field.options']({ fieldId: FX_FIELD.severity })) as FieldOptionsAnswer;
+    };
+    const unread = unknownModelSnapshot();
+    unread.stages.fieldConfigs = { ...unread.stages.fieldConfigs, status: 'skipped', error: null, warnings: [NOT_USED_WARNING] };
+    const a = await answerFor(unread);
+    expect(a.fieldModel).toBe('unknown');
+    expect(a.schemesUnread).toBe(true);
+    // the model is unknown and the Field configurations stage did not say the site runs field schemes: not said
+    const other = unknownModelSnapshot();
+    other.stages.fieldConfigs = { ...other.stages.fieldConfigs, status: 'failed', error: 'Jira answered 503 on /rest/api/3/fieldconfiguration', warnings: [] };
+    const b = await answerFor(other);
+    expect(b.fieldModel).toBe('unknown');
+    expect(b.schemesUnread).toBe(false);
+    expect((await answerFor(fixtureSnapshot())).schemesUnread).toBe(false);
+    expect((await answerFor(fieldConfigurationsSnapshot())).schemesUnread).toBe(false);
   });
 });

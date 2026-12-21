@@ -1,6 +1,8 @@
 // The report's prose: the headline and the "not covered" lines. Plain English, Jira's own terms only.
 import type { Snapshot, Stage, StageMeta } from '../model/types';
 import { fieldModelOf } from './field-model';
+import { schemesUnreadOnSchemesSite } from './schemes-site';
+import { outsideAvailability } from './outside-schemes';
 import type { ChangeSpec, Effect, ImpactItem } from './types';
 import { andList, q } from './dependents';
 import { transitionsOnScreens } from '../crawl/transition-screens';
@@ -12,8 +14,10 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 /** ' for "Bug" and "Story" issues': each name quoted (JSM's names hold "or"), joined with "and", as the change applies to each. */
 function workTypesPhrase(snapshot: Snapshot, ids: readonly string[] | undefined): string {
   if (ids === undefined || ids.length === 0) return '';
-  const names = [...new Set(ids)].map((id) => q((snapshot.workTypes ?? []).find((w) => w.id === id)?.name ?? id));
-  return ` for ${andList(names)} issues`;
+  // a work type whose name was not recorded is said by its id, never quoted as if the id were its name
+  const named = [...new Set(ids)].map((id) => (snapshot.workTypes ?? []).find((w) => w.id === id)?.name ?? null);
+  const names = [...new Set(ids)].map((id, k) => (named[k] !== null ? q(named[k]!) : `issue type ${id}`));
+  return named.every((n) => n !== null) ? ` for ${andList(names)} issues` : ` for issues of ${andList(names)}`;
 }
 
 /** The most project keys a narrowContext headline names (the page's KEY_LIST_MAX). */
@@ -115,15 +119,39 @@ function modelLine(snapshot: Snapshot, meta: StageMeta): string | null {
   if (meta.stage === 'fieldConfigs' && model === 'fieldSchemes' && meta.status === 'skipped') {
     return "Field configurations: not used on this site, which runs Jira's field schemes; those were read instead";
   }
+  if (meta.stage === 'fieldConfigs' && schemesUnreadOnSchemesSite(snapshot)) {
+    return "Field configurations: not used on this site, which runs Jira's field schemes; those could not be read, so where each field is available and where it is required is not known";
+  }
   if (meta.stage === 'fieldSchemes' && model === 'fieldConfigurations') {
     return 'Field schemes: not used on this site, which runs field configurations; those were read instead';
   }
   return null;
 }
 
-/** Product-managed fields with availability outside the field scheme (docs/field-schemes.md 2.5). */
+/**
+ * Product-managed fields with availability outside the field scheme (docs/field-schemes.md 2.5): said only when the
+ * crawl could not ask every company-managed project (the Field schemes line then names the projects not asked).
+ */
 export const PRODUCT_MANAGED_CAVEAT =
-  "Some product-managed fields are available in projects whose field scheme does not hold them (seen for JSM's Status pages and Incident manager); the app models availability from field schemes only";
+  "Jira makes some product fields (such as JSM's Status pages and Incident manager) available in projects whose field scheme does not hold them; in the projects not asked (see Field schemes), the reports take availability from field schemes only";
+/**
+ * src/crawl/field-schemes.ts outsideSchemeWarnings, the projects that were not asked which product fields Jira makes
+ * available outside their field scheme. Matched here, not imported, so the UI bundle does not take in the crawl code.
+ */
+const OUTSIDE_SCHEME_UNASKED_RE = /^fieldSchemes: \d+ company-managed projects? (?:was|were) not asked which product fields Jira makes available there outside the project's field scheme/;
+
+/**
+ * The Not covered line for the product fields the crawl found available outside their project's field scheme
+ * (outside-schemes.ts), or null. The reports include every field and project the crawl's warning names
+ * (SnapshotIndex.fieldProjectIds), so a line is needed only when the warning counted some it did not name: their
+ * reports leave those projects out.
+ */
+export function outsideSchemeLine(snapshot: Pick<Snapshot, 'stages' | 'projects'>): string | null {
+  const found = outsideAvailability(snapshot);
+  if (!found.found || found.complete) return null;
+  return "Product fields Jira makes available in a project whose field scheme does not hold them: the crawl found more than it names (see the crawl status), so the reports of those fields leave out the projects it only counted";
+}
+
 export const REST_INTEGRATIONS_LINE =
   "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)";
 export const WORKFLOW_WORK_TYPES_LINE =
@@ -152,6 +180,7 @@ export function gapWarnings(meta: StageMeta): string[] {
       call.test(w) ||
       unseen.test(w) ||
       /^fieldSchemes: project \S+ (has no field scheme|is listed on schemes)/.test(w) ||
+      OUTSIDE_SCHEME_UNASKED_RE.test(w) ||
       BOARD_FILTER_UNREAD_RE.test(w) ||
       FOLDED_CONTEXTS_RE.test(w) ||
       FOLDED_SCREENS_RE.test(w),
@@ -269,7 +298,14 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
   lines.push('Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version');
   lines.push('Workflow rules from other apps: a field they name only by its display name, or inside a script, is not found');
   if (model === 'fieldSchemes') {
-    lines.push(PRODUCT_MANAGED_CAVEAT);
+    // the crawl asked every company-managed project which product fields Jira makes available outside its field scheme,
+    // and the reports include what it named: a line only for what it could not ask or only counted
+    if (snapshot.stages.fieldSchemes.warnings.some((w) => OUTSIDE_SCHEME_UNASKED_RE.test(w))) lines.push(PRODUCT_MANAGED_CAVEAT);
+    const outside = outsideSchemeLine(snapshot);
+    if (outside !== null) lines.push(outside);
+    lines.push(REST_INTEGRATIONS_LINE);
+  } else if (schemesUnreadOnSchemesSite(snapshot)) {
+    // what Jira does on a field-schemes site holds whether or not the schemes were read
     lines.push(REST_INTEGRATIONS_LINE);
   }
   // a change that reaches a project on only some of its work types (the change names some, or the scheme gives the
@@ -278,8 +314,11 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
   // removal of all the field has in the scheme (opts.wholeScheme). With the report's items, a report with no workflow
   // row has nothing that line qualifies, so it is left out
   const schemeChange = change?.kind === 'removeFromFieldScheme' || change?.kind === 'setRequiredInFieldScheme';
-  const partial = schemeChange && (opts.someWorkTypes
-    ?? ((change.workTypeIds?.length ?? 0) > 0 && !(change.kind === 'removeFromFieldScheme' && opts.wholeScheme === true)));
+  // removeFromScreen: opts.someWorkTypes when a workflow row names the work types the field is available on in a project
+  // (change-screen.ts inWords: a scheme or a context gives it only some), since the row says the mapping was not read
+  const partial = (schemeChange && (opts.someWorkTypes
+    ?? ((change.workTypeIds?.length ?? 0) > 0 && !(change.kind === 'removeFromFieldScheme' && opts.wholeScheme === true))))
+    || (change?.kind === 'removeFromScreen' && opts.someWorkTypes === true);
   const workflowRows = items === undefined || items.some((i) => i.area === 'workflows');
   if (partial && workflowRows) {
     lines.push(WORKFLOW_WORK_TYPES_LINE);

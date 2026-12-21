@@ -1581,8 +1581,8 @@ describe.skipIf(!HAS_JSDOM)('retries everywhere, Projects column width, quoted w
     for (const n of notices()) await act(() => tryAgainButtons(n)[0]!.click());
     await waitFor(() => notices().length === 0, 'the status and the coverage after Try again', 15000);
     expect(m.calls.filter((c) => c.method === 'crawl.status').length).toBeGreaterThanOrEqual(2);
-    // the status answer can name a finished run, which reads the coverage once more by itself
-    expect(m.calls.filter((c) => c.method === 'snapshot.coverage').length).toBeGreaterThanOrEqual(2);
+    // the first read and Try again: a refused read about the snapshot the status names is not repeated by itself
+    expect(m.calls.filter((c) => c.method === 'snapshot.coverage').length).toBe(2);
   });
 
   it('Automation: a failed import state and a failed field list each have Try again', async () => {

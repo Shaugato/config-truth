@@ -26,7 +26,7 @@ describe('manifest.yml', () => {
     expect((manifest['permissions'] as Obj)['scopes']).toEqual(expect.arrayContaining(['storage:app', 'manage:jira-configuration', 'read:jira-work']));
   });
 
-  // round 3.2 (skeptic forge): Jira Software has no classic scopes, and each agile endpoint's OpenAPI security names one
+  // Jira Software has no classic scopes, and each agile endpoint's OpenAPI security names one
   // OAuth2 requirement, so every scope in it must be granted; without them the asApp boards stage gets 401 and is skipped
   it('grants every OAuth2 scope the agile endpoints of the boards stage need (read:project:jira, read:jql:jira included)', () => {
     const spec = JSON.parse(readFileSync(join(APP_DIR, '..', '..', 'tools', 'reach-check', 'openapi', 'jira-software.json'), 'utf8')) as {

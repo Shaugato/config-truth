@@ -16,12 +16,13 @@
 //   - `packImpactReport` / `unpackImpactReport`: the field.impact answer kept under Forge's 5 MB invoke answer limit;
 //   - `parseValueCountPayload` and `emptyValuesJql`: field.valueCount's optional `requiredIn` scope, which counts the
 //     issues without a value for "Make required in field scheme" with the engine's own JQL.
-import type { AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse, ImportPart } from './api';
+import type { AnswerErrorBody, AnswerOf, FieldOptions, FieldSummary, IdleSchemeUse, ImportPart } from './api';
 import { unseenProjectsByScheme } from './crawl/field-schemes';
 import { fieldOptions, fieldSummaries, impactOf } from './impact/engine';
 import { defaultSchemeItem, intersectWorkTypes, requiredForWorkType } from './impact/index';
 import { notCovered } from './impact/text';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from './impact/field-model';
+import { schemesUnreadOnSchemesSite } from './impact/schemes-site';
 import type { ChangeSpec, Effect, ImpactGroup, ImpactItem, ImpactReport } from './impact/types';
 import type { JiraFetch, JiraLongWait, JiraResponse } from './jira/fetch';
 import { jiraLongWaitOf, longWaitCause, longWaitTime } from './jira/fetch';
@@ -36,10 +37,13 @@ import type { SnapshotStore } from './store/snapshot-store';
  */
 export class AnswerError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  /** ISO time Jira named for a long wait (AnswerErrorBody.retryAt); undefined for any other refusal */
+  readonly retryAt: string | undefined;
+  constructor(code: string, message: string, retryAt?: string) {
     super(message);
     this.name = 'AnswerError';
     this.code = code;
+    this.retryAt = retryAt;
   }
 }
 
@@ -143,7 +147,7 @@ export function jiraAdminCheck(jiraFetch: JiraFetch, now: () => Date = () => new
     const at = now();
     const wait = jiraLongWaitOf(res, at);
     if (wait !== null) {
-      throw new AnswerError(ADMIN_CHECK_FAILED, `Config Truth could not check that you are a Jira admin: ${longWaitCause(wait)}. Try again after ${longWaitTime(wait, at)}.`);
+      throw new AnswerError(ADMIN_CHECK_FAILED, `Config Truth could not check that you are a Jira admin: ${longWaitCause(wait)}. Try again after ${longWaitTime(wait, at)}.`, wait.until.toISOString());
     }
     if (res.status !== 200) {
       throw new AnswerError(ADMIN_CHECK_FAILED, `Config Truth could not check that you are a Jira admin: Jira answered ${res.status} to the permission check. Try again in a moment.`);
@@ -165,8 +169,11 @@ export function jiraAdminCheck(jiraFetch: JiraFetch, now: () => Date = () => new
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
 
 /** Turns anything thrown into the Answer error: the code from an UPPER_SNAKE message, else INTERNAL; no stack. */
-export function toAnswerError(err: unknown): { code: string; message: string } {
-  if (err instanceof AnswerError) return { code: err.code, message: err.message.split('\n')[0]?.trim().slice(0, 500) || (ERROR_MESSAGES[err.code] ?? err.code) };
+export function toAnswerError(err: unknown): AnswerErrorBody {
+  if (err instanceof AnswerError) {
+    const message = err.message.split('\n')[0]?.trim().slice(0, 500) || (ERROR_MESSAGES[err.code] ?? err.code);
+    return err.retryAt === undefined ? { code: err.code, message } : { code: err.code, message, retryAt: err.retryAt };
+  }
   if (isStorageRateLimit(err)) return { code: 'STORAGE_BUSY', message: ERROR_MESSAGES['STORAGE_BUSY'] ?? 'STORAGE_BUSY' };
   const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   const firstLine = raw.split('\n')[0]?.trim() ?? '';
@@ -816,6 +823,13 @@ export type FieldOptionsAnswer = FieldOptions & {
    * a large site takes several fields.list calls, each reading every array of the list again.
    */
   summary?: FieldSummary;
+  /**
+   * whether the snapshot is of a field-schemes site whose field schemes were not read (src/impact/schemes-site.ts
+   * schemesUnreadOnSchemesSite): fieldModel is then 'unknown', and the contexts say nothing of where the field is
+   * available. Sent with the rest of the answer so the Field page words its reach and notice from this one call, with
+   * no snapshot.coverage call of its own (each call on Forge is one more admin check against Jira's hourly limit).
+   */
+  schemesUnread: boolean;
 };
 
 export function workTypesByScheme(snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'>): Record<string, string[]> {
@@ -844,7 +858,7 @@ export function workTypeRequiredByScheme(snapshot: Partial<Pick<Snapshot, 'field
 }
 
 /**
- * Adds workTypesByScheme, liveProjectCount, liveProjectKeys and (given the field id) workTypeRequiredByScheme,
+ * Adds workTypesByScheme, liveProjectCount, liveProjectKeys, schemesUnread and (given the field id) workTypeRequiredByScheme,
  * hasGlobalContext, contextsKnown, unlistedContextProjectIds, unreachedConfigIds and idleSchemes to the engine's FieldOptions.
  */
 export function withWorkTypesByScheme(
@@ -864,6 +878,7 @@ export function withWorkTypesByScheme(
     unlistedContextProjectIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? [] : unlistedContextProjectIds(snapshot, fieldId),
     unreachedConfigIds: fieldId === undefined || options.fieldModel === 'fieldSchemes' ? null : unreachedConfigIds(snapshot, fieldId),
     idleSchemes: fieldId === undefined || options.fieldModel !== 'fieldSchemes' ? [] : idleFieldSchemes(snapshot, fieldId),
+    schemesUnread: schemesUnreadOnSchemesSite(snapshot),
   };
 }
 

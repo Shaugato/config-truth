@@ -2,14 +2,14 @@
 import { numericFieldId, type FieldConfigItem, type FieldRec, type FieldSchemeRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
 import { linkFor } from './links';
 import { ruleTypeLabel } from './rule-words';
-import { hasLiveProject, isAvailable, type SnapshotIndex } from './index';
+import { hasLiveProject, isAvailable, requiredForWorkType, type SnapshotIndex } from './index';
 import { byNameClauseUse, emptyClauseUse, fieldsUnknownToJql, isListOnlyField, onlyNotEmptyClauses, otherFieldsNamed, ownIdClauseUse, writtenName } from './jql-scope';
 import { andKeys, fit, keyList, named } from './summary';
 import {
   andList, automationRuleSubject, automationRules, boardFieldUseSubject, boardSubject, componentWords, configItemSubject, contextSubject,
   fieldSchemeSubject, issuesSubject, jqlSources, jqlSourceSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, verdict,
   lowerFirst, upperFirst, workflowInNoLiveProject, workflowProjectIds, workflowUsageUnread, workflowUsageUnreadWhy, usageUnreadWords, automationScopeNotLive, automationScopeNotLiveRow,
-  workflowHiddenProjects, automationScopeUnseen, ifScopeLive, unsureSchemeWords, workTypeWords,
+  workflowHiddenProjects, automationScopeUnseen, ifScopeLive, unsureSchemeWords, workTypeWords, issuesOfTypes,
 } from './dependents';
 import type { HiddenProject, JqlSource, Subject } from './dependents';
 import type { ImpactItem } from './types';
@@ -20,15 +20,26 @@ import {
 } from './verdicts';
 
 /**
- * Whether the field scheme makes the field required: '' when it requires it on every work type, ' for "Bug" issues'
- * when only on some (workTypeRequired), null when it does not.
+ * Whether the field scheme makes the field required: '' when it requires it on every work type it gives the field,
+ * ' for "Bug" issues' when only on some (workTypeRequired, or the work types it gives the field that a per-work-type
+ * setting leaves required), ' on every work type except "Task"' when it requires it scheme-wide but a per-work-type
+ * setting makes it optional on some, null when it does not.
  */
 function requiredInScheme(ix: SnapshotIndex, schemeId: string, fieldId: string): string | null {
   const item = ix.schemeItem(schemeId, fieldId);
   if (item === null) return null;
-  if (item.isRequired === true) return '';
+  if (item.isRequired === true) {
+    // the scheme gives the field only some work types: name those it stays required on
+    if (item.workTypeIds.length > 0) {
+      const req = item.workTypeIds.filter((w) => requiredForWorkType(item, w));
+      if (req.length === 0) return null;
+      return req.length === new Set(item.workTypeIds).size ? '' : ` for ${issuesOfTypes(ix, req)}`;
+    }
+    const optional = item.workTypeRequired.filter((r) => !r.isRequired).map((r) => r.workTypeId);
+    return optional.length === 0 ? '' : ` on every work type except ${workTypeWords(ix, optional)}`;
+  }
   const some = item.workTypeRequired.filter((r) => r.isRequired).map((r) => r.workTypeId);
-  return some.length === 0 ? null : ` for ${workTypeWords(ix, some)} issues`;
+  return some.length === 0 ? null : ` for ${issuesOfTypes(ix, some)}`;
 }
 
 /**
@@ -87,6 +98,19 @@ export const TRASHED_FIELD_NOTE = 'Atlassian: a trashed field is removed from an
  * Said where a row names the projects where the field is available: a project whose field scheme no longer holds the
  * field may still store values, hidden there, which JQL still matches [E2]; the snapshot does not record them.
  */
+/**
+ * Said on the data row of a field-schemes site whose field schemes were not read (SnapshotIndex.schemesUnread): the
+ * contexts do not tell where the field is available there, so the row names every company-managed project.
+ */
+export const SCHEMES_UNREAD_WHERE = "the site's field schemes could not be read, so the projects named are every company-managed project, where the field may be available; which of them have it is not known";
+
+/**
+ * Said on the data row when the crawl could not tell which field model the site runs (fieldModelOf 'unknown', and not a
+ * field-schemes site whose schemes were not read): the projects named are the ones the field's contexts cover, which on a
+ * site that runs field schemes do not decide where a field is available (every field has a global context there: E6).
+ */
+export const MODEL_UNKNOWN_WHERE = "the crawl could not tell whether the site runs field schemes or field configurations, so the projects named are those the field's contexts cover; on a site that runs field schemes, contexts do not decide where a field is available";
+
 export const HIDDEN_VALUES_ELSEWHERE = 'the projects named are those where the field is available; a project whose field scheme no longer holds it may still store values, hidden there (JQL still matches them), which the snapshot does not record';
 
 /**
@@ -204,14 +228,18 @@ function requiredSchemeRow(ix: SnapshotIndex, field: FieldRec, scheme: FieldSche
   // every project the row names may use another field scheme: the summary says the row holds only if they use this one
   const allUnsure = unsure.length > 0 && unsure.length === keys.length;
   const UK = keyList(ix.projectKeys(unsure));
+  // the scheme requires the field on only some work types of every project the row names (and none it cannot see is
+  // named): the summary speaks of some creates, as the sentence names the work types
+  const someOnly = hidden.length === 0 && seen.length > 0 && seen.every((p) => ix.requirementUnder(scheme, field.id, p)?.workTypeIds !== 'all');
+  const creates = someOnly ? 'Some creates' : 'Creates';
   const summary = allUnsure
-    ? fit(...named(field.name, (f) => `If ${UK} ${unsure.length === 1 ? 'uses' : 'use'} this scheme, creates there may still require ${f} (not tested)`),
-      `If ${UK} ${unsure.length === 1 ? 'uses' : 'use'} this scheme, creates there may still require the field (not tested)`,
-      'Creates may still require the field while it is in the trash (not tested)')
+    ? fit(...named(field.name, (f) => `If ${UK} ${unsure.length === 1 ? 'uses' : 'use'} this scheme, ${lowerFirst(creates)} there may still require ${f} (not tested)`),
+      `If ${UK} ${unsure.length === 1 ? 'uses' : 'use'} this scheme, ${lowerFirst(creates)} there may still require the field (not tested)`,
+      `${creates} may still require the field while it is in the trash (not tested)`)
     : keys.length === 0
-      ? fit(...named(field.name, (f) => `Creates may still require ${f} while it is in the trash (not tested)`), 'Creates may still require the field while it is in the trash (not tested)')
-      : fit(...named(field.name, (f) => `Creates in ${K} may still require ${f} while it is in the trash (not tested)`),
-        'Creates may still require the field while it is in the trash (not tested)');
+      ? fit(...named(field.name, (f) => `${creates} may still require ${f} while it is in the trash (not tested)`), `${creates} may still require the field while it is in the trash (not tested)`)
+      : fit(...named(field.name, (f) => `${creates} in ${K} may still require ${f} while it is in the trash (not tested)`),
+        `${creates} may still require the field while it is in the trash (not tested)`);
   return verdict('fieldSchemes', 'MAY_CHANGE', 'F-10', fieldSchemeSubject(ix, scheme, field),
     `${place}; it is required there${required}; whether Jira still refuses creates in ${where} without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it), and the entry cannot be made optional meanwhile${notes.map((n) => `; ${n}`).join('')}`,
     summary);
@@ -533,7 +561,7 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   const where = ix.fieldProjectIds(field.id);
   const elsewhere = ix.fieldModel === 'fieldSchemes' && ix.snapshot.projects.some((p) => !p.simplified && !where.includes(p.id));
   // with no project named, the note says why rather than "the projects named are ..."
-  const whereNote = ix.fieldModel !== 'fieldSchemes' ? null
+  const whereNote = ix.schemesUnread ? SCHEMES_UNREAD_WHERE : ix.fieldModel === 'unknown' ? MODEL_UNKNOWN_WHERE : ix.fieldModel !== 'fieldSchemes' ? null
     : where.length === 0 ? NO_PROJECT_NAMED(isListOnlyField(ix, field.id)) : elsewhere ? HIDDEN_VALUES_ELSEWHERE : null;
   // a field no field scheme a live project uses holds is already unknown to JQL and its values already hidden [E3, E2d]:
   // nothing stops showing at once, and validation does not newly fail (fieldsUnknownToJql)

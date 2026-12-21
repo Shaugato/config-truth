@@ -170,6 +170,7 @@
   "unlistedContextProjectIds": [],
   "unreachedConfigIds": null,
   "idleSchemes": [],
+  "schemesUnread": false,
   "summary": {
     "field": {
       "id": "customfield_10117",

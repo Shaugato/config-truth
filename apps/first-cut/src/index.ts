@@ -23,6 +23,7 @@ export const handler = buildResolverDefinitions({
   store: store(),
   fetch: forgeJiraFetch(),
   enqueueCrawl: (runId: string) => enqueueCrawlEvent({ runId }),
+  enqueueCrawlEvent,
   appInfo: forgeAppInfo,
   now: () => new Date(),
   baseUrl: () => siteBaseUrl(store(), forgeJiraFetch()),

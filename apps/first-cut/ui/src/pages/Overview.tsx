@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CrawlStatus } from '../../../src/model/types';
 import { STAGES } from '../../../src/model/types';
 import { Empty, ErrorNotice, Loading, NotCoveredList, Notice, StatusBadge } from '../components';
-import { STAGE_EXPLAINER, STAGE_LABEL, durationLabel, failedRunOutcome, fieldModelOfCoverage, formatDateTime, formatTime, isModelSkip, modelSkipNote, notCoveredLines, relativeTime, traceLines, warningText } from '../format';
+import { STAGE_EXPLAINER, STAGE_LABEL, durationLabel, failedRunOutcome, fieldModelOfCoverage, formatDateTime, formatTime, isModelSkip, modelSkipNote, notCoveredLines, relativeTime, schemesUnreadOfCoverage, traceLines, warningText } from '../format';
 import { useAction, useAnswer, usePageVisible } from '../hooks';
 import type { Transport } from '../transport';
 
@@ -20,9 +20,39 @@ export interface PollTiming {
   firstMs: number;
   maxMs: number;
   fixtureMs: number;
+  /**
+   * The wait between reads while the run waits out Jira's hourly limit (a stage shows a `<stage>: waiting:` line). Jira
+   * refuses the admin check then too, so reading every `maxMs` would only spend the shared limit; the run goes on by
+   * itself. Left out: WAITING_POLL_MS.
+   */
+  waitingMs?: number;
+  /** How long past the time Jira named (AnswerErrorBody.retryAt) the page waits before reading again. Left out: QUOTA_READ_MARGIN_MS. */
+  quotaMarginMs?: number;
 }
 
+export const WAITING_POLL_MS = 5 * 60_000;
+/**
+ * While Jira refuses the admin check for a long wait (its hourly limit on the app's calls is used up), every
+ * crawl.status read is refused too, so the page reads again only after the time Jira named, plus this margin: a waiting
+ * crawl calls Jira again 60 s after that time (src/crawl/long-wait.ts RESET_MARGIN_S).
+ */
+export const QUOTA_READ_MARGIN_MS = 2 * 60_000;
+/** The longest the page waits for a time Jira named before reading again (the hourly limit is never longer than this). */
+export const QUOTA_READ_MAX_MS = 65 * 60_000;
+
 export const POLL_TIMING: PollTiming = { firstMs: 5000, maxMs: 30000, fixtureMs: 3000 };
+
+/**
+ * The wait before the next crawl.status read after a read refused for a long wait that ends at `retryAt`: until that
+ * time plus the margin (at least `firstMs`, at most QUOTA_READ_MAX_MS). A time that is not a time, or one already passed
+ * with the margin (the page's clock is ahead of Jira's, or Jira refused again for the same time), waits `waitingMs`.
+ */
+export function retryReadMs(retryAt: string | undefined, nowMs: number, t: PollTiming = POLL_TIMING): number {
+  const at = retryAt === undefined ? Number.NaN : Date.parse(retryAt);
+  const left = at + (t.quotaMarginMs ?? QUOTA_READ_MARGIN_MS) - nowMs;
+  if (Number.isNaN(left) || left <= 0) return t.waitingMs ?? WAITING_POLL_MS;
+  return Math.min(QUOTA_READ_MAX_MS, Math.max(t.firstMs, left));
+}
 
 /** The wait before the next crawl.status read: `firstMs` after an answer that changed something, else twice the last wait, at most `maxMs`. */
 export function nextPollMs(lastMs: number, changed: boolean, t: PollTiming = POLL_TIMING): number {
@@ -35,7 +65,54 @@ export function nextPollMs(lastMs: number, changed: boolean, t: PollTiming = POL
  * the next full UTC hour.
  */
 export const JIRA_QUOTA_NOTE =
-  'Jira limits the calls an app makes in an hour, and by default every site that installs the app shares one limit. When it is used up, Jira refuses the app’s calls until the next full hour (UTC): until then a crawl cannot read the site, and the pages cannot check that you are a Jira admin.';
+  'Jira limits the calls an app makes in an hour, and by default every site that installs the app shares one limit. When it is used up, Jira refuses the app’s calls until the next full hour (UTC): until then the pages cannot check that you are a Jira admin, and a crawl waits and then goes on from its last checkpoint. A large site can need more than one hour’s limit, so its crawl can take several hours; the stored snapshot stays in use until the crawl finishes.';
+
+/** Shown while the run waits out Jira's hourly limit (the stage's own line says until when). */
+export const WAITING_NOTE =
+  'The crawl is waiting for Jira’s hourly limit on this app’s calls. It goes on by itself from its last checkpoint; the stage’s warning says when. The stored snapshot stays in use until the crawl finishes.';
+/**
+ * Shown while the run waits for another long wait Jira asked for (a Retry-After over a minute that is not the hourly
+ * limit: src/jira/fetch.ts jiraLongWaitOf); the stage's own line gives the cause and the time.
+ */
+export const WAITING_OTHER_NOTE =
+  'The crawl is waiting because Jira asked the app to wait. It goes on by itself from its last checkpoint; the stage’s warning says when. The stored snapshot stays in use until the crawl finishes.';
+/**
+ * Shown after the refusal's own message (which names the time) when a crawl.status read is refused for a long wait while
+ * the last read showed a running crawl.
+ */
+export const STATUS_WAIT_NOTE =
+  'The crawl status below is from the last read. This page reads it again by itself after that time. A crawl that Jira refuses in the same way waits and then goes on from its last checkpoint; the stored snapshot stays in use until it finishes.';
+/** Shown when a waiting run has been silent for 20 minutes (its delayed queue event was lost). */
+export const STALE_WAITING_NOTE =
+  'The crawl was waiting for Jira’s hourly limit and has been silent for 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint.';
+/** STALE_WAITING_NOTE for a wait that is not the hourly limit (WAITING_OTHER_NOTE). */
+export const STALE_WAITING_OTHER_NOTE =
+  'The crawl was waiting because Jira asked the app to wait, and has been silent for 20 minutes: its queued wait stopped. Continue crawl goes on from its last checkpoint.';
+
+/** True when a stage of the run shows that it waits out a long wait from Jira (src/crawl/long-wait.ts waitingWarning). */
+export function isWaitingRun(run: CrawlStatus | null): boolean {
+  return waitingCause(run) !== null;
+}
+
+/**
+ * Why the run waits, from its stages' `<stage>: waiting: <cause>...` lines (src/crawl/long-wait.ts waitingWarning, whose
+ * cause is src/jira/fetch.ts longWaitCause): 'quota' when a line's cause names Jira's hourly limit, 'other' for any other
+ * long wait (Jira asked the app to wait), null when no stage waits. The page's note then names only the cause the
+ * stage's own line names.
+ */
+export function waitingCause(run: CrawlStatus | null): 'quota' | 'other' | null {
+  if (!run || run.state !== 'running') return null;
+  let cause: 'quota' | 'other' | null = null;
+  for (const s of STAGES) {
+    for (const w of run.stages[s].warnings) {
+      const prefix = `${s}: waiting: `;
+      if (!w.startsWith(prefix)) continue;
+      if (/hourly limit/.test(w.slice(prefix.length).split(';')[0] ?? '')) return 'quota';
+      cause = 'other';
+    }
+  }
+  return cause;
+}
 
 /** Under Stages when crawl.status could not be read (its error is shown above, under Latest snapshot). */
 export const STATUS_UNREAD_STAGES = 'The crawl status could not be read, so the stages are not shown. Try again above.';
@@ -61,6 +138,18 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   const running = current?.state === 'running';
   /** running but silent for 20 minutes: the consumer died; the resolver allows a restart */
   const stale = running && status.load.value?.live === false;
+  /** a stage waits out a long wait from Jira; Start crawl on a stale one goes on with it (resolver crawl.start) */
+  const cause = waitingCause(current);
+  const waiting = cause !== null;
+  /**
+   * The last read was refused because Jira asked the app to wait a long time (its hourly limit on the app's calls is
+   * used up), while the read before showed a running crawl. Every read until the time Jira named is refused the same way
+   * (each one is the admin check), so the page shows the wait, not an error, and reads again only after that time. Only
+   * for a live run: the page does not poll a stale one, so it would never read again by itself, and the error notice's
+   * Try again (its message names the time) is then the way to read it.
+   */
+  const statusRetryAt = running && !stale && status.load.state === 'error' ? status.load.error.retryAt : undefined;
+  const statusWait = statusRetryAt !== undefined;
 
   const fixture = transport.kind === 'fixture';
   const visible = usePageVisible();
@@ -81,34 +170,61 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   }, [status.load]);
 
   const polling = running && !stale && visible;
+  /** when the last refused read may be repeated (ms since the epoch), while statusWait; read when it is set */
+  const statusWaitUntil = useRef(0);
   useEffect(() => {
     if (!polling) return;
+    const delay = statusWait
+      ? retryReadMs(statusRetryAt, Date.now(), pollTiming)
+      : waiting && !fixture
+        ? Math.max(pollMs, pollTiming.waitingMs ?? WAITING_POLL_MS)
+        : pollMs;
+    statusWaitUntil.current = statusWait ? Date.now() + delay : 0;
     const h = setTimeout(() => {
       status.reload();
       setNow(new Date());
-    }, pollMs);
+    }, delay);
     return () => clearTimeout(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polling, pollMs, answers]);
+  }, [polling, pollMs, answers, waiting, statusWait, statusRetryAt]);
 
   // a tab shown again while a run is going reads the status at once, not after the wait it had reached
   const wasVisible = useRef(visible);
   useEffect(() => {
     const shownAgain = visible && !wasVisible.current;
     wasVisible.current = visible;
-    if (shownAgain && running && !stale) {
+    // a read refused for a long wait is not repeated before the time Jira named: it would be refused the same way
+    if (shownAgain && running && !stale && !(statusWait && Date.now() < statusWaitUntil.current)) {
       status.reload();
       setNow(new Date());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  // when a run finishes, the snapshot changed: re-read coverage once
-  const finishedAt = current?.finishedAt ?? null;
+  // The page reads coverage once when it opens. It reads it again only when that answer is not about the snapshot the
+  // status names (crawl.status latestRunId): a crawl that finishes while the page is open, or one that was published
+  // between the two first reads. Every snapshot.coverage call on Forge makes one Jira call (the admin check) and a few
+  // KVS reads, so opening the page on a finished run must not read it twice; a run that fails stores no snapshot
+  // (src/crawl/consumer.ts finish), so it changes nothing here. At most one re-read per stored run: an answer that still
+  // disagrees, or a failed re-read, is left to Try again.
+  const statusLatest = status.load.value ? status.load.value.latestRunId : undefined;
+  const firstLatest = useRef<string | null | undefined>(undefined);
+  const coverageReadAgainFor = useRef<string | null>(null);
   useEffect(() => {
-    if (finishedAt) coverage.reload();
+    if (statusLatest === undefined) return;
+    if (firstLatest.current === undefined) firstLatest.current = statusLatest;
+    if (statusLatest === null || coverage.load.state === 'loading') return;
+    if (coverageReadAgainFor.current === statusLatest) return;
+    const outdated =
+      coverage.load.state === 'ok'
+        ? coverage.load.value.runId !== statusLatest
+        : // NO_SNAPSHOT while the status names a snapshot, or any refusal from before a crawl finished on this page
+          coverage.load.error.code === 'NO_SNAPSHOT' || statusLatest !== firstLatest.current;
+    if (!outdated) return;
+    coverageReadAgainFor.current = statusLatest;
+    coverage.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finishedAt]);
+  }, [statusLatest, coverage.load]);
 
   /** the run the stored snapshot is from; null when no crawl has stored one */
   const latestRunId = status.load.value?.latestRunId ?? null;
@@ -129,6 +245,8 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
 
   const latestAsOf = status.load.value?.latestAsOf ?? null;
   const model = fieldModelOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
+  /** a field-schemes site whose field schemes were not read: said as the Fields and Field pages say it */
+  const schemesUnread = schemesUnreadOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
 
   return (
     <div>
@@ -141,7 +259,12 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
         <div className="card">
           <h2 className="section-title">Latest snapshot</h2>
           {status.load.state === 'loading' && !status.load.value ? <Loading what="crawl status" /> : null}
-          {status.load.state === 'error' ? <ErrorNotice error={status.load.error} title="Could not read the crawl status" onRetry={status.reload} /> : null}
+          {status.load.state === 'error' && !statusWait ? <ErrorNotice error={status.load.error} title="Could not read the crawl status" onRetry={status.reload} /> : null}
+          {statusWait && status.load.state === 'error' ? (
+            <Notice kind="info">
+              {status.load.error.message} {STATUS_WAIT_NOTE}
+            </Notice>
+          ) : null}
           {status.load.value ? (
             <dl className="kv">
               <dt>As of</dt>
@@ -158,7 +281,9 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
                       ? 'Field schemes (where a field is available and required is set per field scheme)'
                       : model === 'fieldConfigurations'
                         ? 'Field configurations and contexts'
-                        : <span className="muted">not known: the Field schemes stage did not finish</span>}
+                        : schemesUnread
+                          ? 'Field schemes (not read: the Field schemes stage did not finish)'
+                          : <span className="muted">not known: the Field schemes stage did not finish</span>}
                   </dd>
                 </>
               ) : null}
@@ -178,9 +303,11 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
             disabled={(running && !stale) || start.pending || status.load.state === 'loading' || statusUnknown}
             title={statusUnread ? STATUS_UNREAD_START : undefined}
           >
-            {running && !stale ? 'Crawl running…' : start.pending ? 'Starting…' : stale ? 'Restart crawl' : 'Start crawl'}
+            {running && !stale ? 'Crawl running…' : start.pending ? 'Starting…' : stale && waiting ? 'Continue crawl' : stale ? 'Restart crawl' : 'Start crawl'}
           </button>
-          {stale ? <Notice kind="warning">The last run has been silent for 20 minutes: its consumer stopped without reporting. Restart to run it again.</Notice> : null}
+          {stale && waiting ? <Notice kind="warning">{cause === 'quota' ? STALE_WAITING_NOTE : STALE_WAITING_OTHER_NOTE}</Notice> : null}
+          {stale && !waiting ? <Notice kind="warning">The last run has been silent for 20 minutes: its consumer stopped without reporting. Restart to run it again.</Notice> : null}
+          {waiting && !stale ? <Notice kind="info">{cause === 'quota' ? WAITING_NOTE : WAITING_OTHER_NOTE}</Notice> : null}
           {start.error ? <ErrorNotice error={start.error} title="The crawl did not start" /> : null}
           {startedRunId !== null && !stale && (!startedRun || startedRun.state === 'running') ? (
             <Notice kind="success">
@@ -230,7 +357,7 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
                     <td className={`num${m.calls === 0 ? ' num--zero' : ''}`}>{m.calls}</td>
                     <td>{m.status === 'pending' ? '-' : durationLabel(m.startedAt, m.finishedAt, now)}</td>
                     <td>
-                      {modelSkip ? <span className="muted small" title={m.warnings.join('\n')}>{modelSkipNote(m)}</span> : null}
+                      {modelSkip ? <span className="muted small" title={m.warnings.join('\n')}>{modelSkipNote(m, current.stages.fieldSchemes)}</span> : null}
                       {!modelSkip && m.error ? <span className="small">{m.error}</span> : null}
                       {modelSkip ? null : m.warnings.length > 0 ? (
                         <ul className="warnings small">

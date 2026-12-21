@@ -135,7 +135,7 @@ function scopeOf(ix: SnapshotIndex, field: FieldRec, scheme: FieldSchemeRec, wor
     if (here !== 'all' && here.length === 0) continue;
     reach.push({ projectId, key: project.key, workTypeIds: here, unsure: ix.unsureScheme(projectId) });
   }
-  const forTypes = asked === 'all' ? '' : ` for ${workTypeWords(ix, affected === 'all' ? asked : affected)} issues`;
+  const forTypes = asked === 'all' ? '' : ` for ${issuesOfTypes(ix, affected === 'all' ? asked : affected)}`;
   // by key, so sentences, rows and links list the projects alike whatever order Jira lists the scheme's projects in
   reach.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return { scheme, item, holds, asked, affected, reach, forTypes };
@@ -433,26 +433,56 @@ export function removesFromWholeScheme(ix: SnapshotIndex, fieldId: string, schem
  * restrictedToWorkTypes), so the change reaches only the workflows of those work types, which the crawl cannot tell
  * apart (text.ts WORKFLOW_WORK_TYPES_LINE). A project whose work types are not known counts when the change or the
  * scheme names work types. True also for a removal that leaves the field on no work type of S, when the scheme gave it
- * only some.
+ * only some. For setRequiredInFieldScheme (`required` given), a work type the scheme already sets the asked way does
+ * not change, so only the work types whose required flag changes count: making the field required while it is already
+ * required for "Task" reaches the other work types only, and making it optional while it is required only for "Task"
+ * reaches "Task" only.
  */
-export function reachesSomeWorkTypes(ix: SnapshotIndex, fieldId: string, schemeId: string, workTypeIds?: readonly string[]): boolean {
+export function reachesSomeWorkTypes(ix: SnapshotIndex, fieldId: string, schemeId: string, workTypeIds?: readonly string[], required?: boolean): boolean {
   const scheme = ix.fieldSchemesById.get(schemeId);
   if (!scheme || !scheme.fieldIds.includes(fieldId)) return false;
   const asked = workTypeIds === undefined || workTypeIds.length === 0 ? null : new Set(workTypeIds);
+  const item = required === undefined ? null : ix.schemeItem(schemeId, fieldId) ?? defaultSchemeItem(schemeId, fieldId);
   return [...new Set(scheme.projectIds)].filter((p) => ix.projectsById.has(p)).some((p) => {
     const held = ix.fieldWorkTypesUnder(scheme, fieldId, p);
     const offered = ix.projectWorkTypes(p);
     if (offered === null) return asked !== null || held !== 'all';
-    const reached = offered.filter((w) => (held === 'all' || held.includes(w)) && (asked === null || asked.has(w)));
+    const reached = offered.filter((w) => (held === 'all' || held.includes(w)) && (asked === null || asked.has(w))
+      && (item === null || requiredForWorkType(item, w) !== required));
     return reached.length > 0 && reached.length < offered.length;
   });
+}
+
+/**
+ * Work types per project in words: 'on "Epic" issues' when every project listed has the same ones, else located: 'on
+ * "Epic" issues in APPS and on "Story" issues in ITS' (`located` true). Projects with none are left out; '' when none
+ * has any.
+ */
+function typesPerProject(ix: SnapshotIndex, per: ReadonlyArray<{ key: string; types: readonly string[] }>): { on: string; located: boolean; types: string[] } {
+  const groups = new Map<string, { keys: string[]; types: string[] }>();
+  for (const { key, types } of per) {
+    if (types.length === 0) continue;
+    const sorted = [...new Set(types)].sort();
+    const sig = sorted.join(',');
+    const g = groups.get(sig) ?? { keys: [], types: [...new Set(types)] };
+    g.keys.push(key);
+    groups.set(sig, g);
+  }
+  const all = [...groups.values()];
+  if (all.length === 0) return { on: '', located: false, types: [] };
+  if (all.length === 1) return { on: `on ${issuesOfTypes(ix, all[0]!.types)}`, located: false, types: all[0]!.types };
+  return {
+    on: all.map((g) => `on ${issuesOfTypes(ix, g.types)} in ${keyList(g.keys)}`).join(' and '),
+    located: true,
+    types: [...new Set(all.flatMap((g) => g.types))],
+  };
 }
 
 const NOT_ON_ASKED_TYPES_SUMMARY = 'Not affected: in this scheme the field is not on those work types';
 
 function notOnAskedTypes(ix: SnapshotIndex, scope: Scope): string | null {
   if (scope.affected !== 'all' && scope.affected.length === 0) {
-    return `Nothing changes: in ${q(scope.scheme.name)} the field is only on ${workTypeWords(ix, scope.item.workTypeIds)} issues`;
+    return `Nothing changes: in ${q(scope.scheme.name)} the field is only on ${issuesOfTypes(ix, scope.item.workTypeIds)}`;
   }
   return null;
 }
@@ -518,7 +548,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     }
     return [...groups.values()].map((g) => {
       const types = g[0]!.workTypeIds;
-      return `${types === 'all' ? '' : `${on}${workTypeWords(ix, types)} issues `}in ${keysOf(g)}`;
+      return `${types === 'all' ? '' : `${on}${issuesOfTypes(ix, types)} `}in ${keysOf(g)}`;
     }).join(' and ');
   };
   const availableWords = asked === 'all' ? `in ${keys}` : typedIn(scope.reach);
@@ -558,10 +588,33 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     if (!projectIds.some((p) => keeping.has(p))) return { on: '', located: false };
     const named = reach.filter((r) => projectIds.includes(r.projectId));
     const sigs = new Set(named.map((r) => (r.workTypeIds === 'all' ? 'all' : [...r.workTypeIds].sort().join(','))));
-    if (sigs.size === 1 && !sigs.has('all')) return { on: ` on ${workTypeWords(ix, named[0]!.workTypeIds as string[])} issues`, located: false };
+    if (sigs.size === 1 && !sigs.has('all')) return { on: ` on ${issuesOfTypes(ix, named[0]!.workTypeIds as string[])}`, located: false };
     return { on: ` ${typedIn(named)}`, located: true };
   };
   const onFor = (projectIds: readonly string[]): string => onWords(projectIds).on;
+  /**
+   * The work types that keep the field in these projects, for a sentence that says what still holds there (the
+   * validator still requires it, the field stays): undefined when the field is on every work type of such a project
+   * (the sentence says "other work types"); 'on "Epic" issues', or located per project, when the scheme gives it only
+   * some, so a work type the field was never on is never said to keep it; '' when none keeps it.
+   */
+  const keptOf = (projectIds: readonly string[]): { on: string; located: boolean } | undefined => {
+    const per: Array<{ key: string; types: string[] }> = [];
+    for (const p of projectIds) {
+      const r = reachOf(p);
+      if (!r || r.workTypeIds === 'all') continue;
+      const before = ix.fieldWorkTypesUnder(scheme, field.id, p);
+      if (before === 'all') return undefined;
+      const offered = ix.projectWorkTypes(p);
+      const removed = new Set(r.workTypeIds);
+      per.push({ key: r.key, types: before.filter((w) => !removed.has(w) && (offered === null || offered.includes(w))) });
+    }
+    return typesPerProject(ix, per);
+  };
+  const keptWords = (projectIds: readonly string[]): string | undefined => keptOf(projectIds)?.on;
+  // the same for a project of S the app cannot see: its work types are not known, so the scheme item's restriction
+  const hiddenKept: string | undefined = whole || scope.item.workTypeIds.length === 0 ? undefined
+    : typesPerProject(ix, [{ key: '', types: scope.item.workTypeIds.filter((w) => !asked.includes(w)) }]).on;
   /** 'Bug issues in APPS' / 'Bug issues in APPS and Ask a question issues in ITS', or the keys when none keeps the field */
   const leaves = (projectIds: readonly string[]): string => {
     if (onFor(projectIds) === '') return keyList(ix.projectKeys(projectIds));
@@ -611,7 +664,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     if (chains.length === 0) continue;
     const screens = [...new Set(chains.map((c) => q(c.screen?.name ?? c.screenId)))];
     const names = screens.join(', ');
-    const forTypes = onFor([r.projectId]) === '' || r.workTypeIds === 'all' ? '' : ` for ${workTypeWords(ix, r.workTypeIds)} issues`;
+    const forTypes = onFor([r.projectId]) === '' || r.workTypeIds === 'all' ? '' : ` for ${issuesOfTypes(ix, r.workTypeIds)}`;
     items.push(verdict('screens', 'COSMETIC', 'F-10',
       projectSubject(project, `Project ${r.key} reaches ${screens.length === 1 ? 'screen' : 'screens'} ${names}, which hold${screens.length === 1 ? 's' : ''} ${q(field.name)}`, chains.map((c) => chainText(c, ix)).join('; ')),
       `Users in ${r.key} no longer see the field on ${names}${forTypes}, although the screen${screens.length === 1 ? ' still lists' : 's still list'} it`,
@@ -827,9 +880,14 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
           fit(`The board's ${what} of issues from ${where} may stop`, `The board's ${what} of issues from those projects may stop`)));
         continue;
       }
+      // where the field stays: on the work types that keep it (keptWords: only those the scheme gives it, so a work type
+      // it was never on is not said to keep it), or "the other work types" when it was on every one
+      const keptOn = partly ? keptOf(hit) : undefined;
+      const stays = keptOn === undefined ? ' but stays on the other work types there'
+        : keptOn.on === '' ? '' : ` but stays ${keptOn.on}${keptOn.located ? '' : ' there'}`;
       items.push(partly
         ? verdict('boards', 'MAY_CHANGE', 'F-13', subject,
-          `${q(field.name)} leaves ${leaves(hit)} but stays on the other work types there, so the board's ${what} of ${onWords(hit).located ? 'those issues' : onFor(hit).replace(/^ on /, '')} may stop (which work types the board shows was not read)`,
+          `${q(field.name)} leaves ${leaves(hit)}${stays}, so the board's ${what} of ${onWords(hit).located ? 'those issues' : onFor(hit).replace(/^ on /, '')} may stop (which work types the board shows was not read)`,
           `The board's ${what} of the issues that lose the field may stop`)
         : verdict('boards', 'BREAKS', 'F-13', subject,
           `Board ${q(board.name)} ${use === 'estimates with' ? 'estimates' : 'ranks issues'} with a field ${where} no longer has`,
@@ -863,7 +921,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     + (builtInRequired(ref) ? 1 : 0);
   // the work types a project of S the app cannot see loses, in words: its work types are not known, so the change's own
   // (none for a change that takes the field out of S)
-  const hiddenOn = whole ? '' : ` on ${workTypeWords(ix, scope.affected === 'all' ? asked : scope.affected)} issues`;
+  const hiddenOn = whole ? '' : ` on ${issuesOfTypes(ix, scope.affected === 'all' ? asked : scope.affected)}`;
   for (const ref of [...ruleRefs].sort((a, b) => rank(a) - rank(b))) {
     // which projects use the workflow could not be read: the row is said as holding if a project of R uses it
     const { hit, unread } = ruleHitOf(ix, ref.workflowId, inR);
@@ -875,16 +933,20 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     const subject = { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) };
     const t = q(ref.transitionName);
     const { on, located } = hidden.length > 0 ? { on: hiddenOn, located: false } : onWords(hit);
+    // the work types that keep the field there, which the validator still requires it on
+    const kept = hidden.length > 0 ? hiddenKept : keptWords(hit);
     const app = !isBuiltInRule(ref);
     const open = builtInRequired(ref) ? null : (app ? REMOVE_FS_APP_RULE_VERDICTS : REMOVE_FS_OTHER_RULE_VERDICTS)[ref.ruleKind];
     const beside = open === null ? besides.get(`${ref.workflowId}/${ref.transitionId}`) ?? null : null;
     const row = open === null
       ? beside !== null
-        ? verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_BESIDE_RULE(hitKeys, t, q(field.name), beside.kind, on, located, beside.app),
+        ? verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_BESIDE_RULE(hitKeys, t, q(field.name), beside.kind, on, located, beside.app, kept),
           (beside.app ? REMOVE_FS_APP_RULE_VERDICTS : REMOVE_FS_OTHER_RULE_VERDICTS)[beside.kind].summary(ref.transitionName, hitKeys, on, located))
-        : verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_VERDICT.consequence(hitKeys, t, q(field.name), on, located),
+        : verdict('workflows', REMOVE_FS_VALIDATOR_VERDICT.effect, REMOVE_FS_VALIDATOR_VERDICT.rule, subject, REMOVE_FS_VALIDATOR_VERDICT.consequence(hitKeys, t, q(field.name), on, located, kept),
           REMOVE_FS_VALIDATOR_VERDICT.summary(hitKeys, ref.transitionName, field.name, on, located))
-      : verdict('workflows', open.effect, open.rule, subject, open.consequence(hitKeys, t, on, located, trashTestedRule(ref) !== null), open.summary(ref.transitionName, hitKeys, on, located));
+      // a built-in rule names its type, so two rules of one kind on the transition (one item) each say which they are
+      : verdict('workflows', open.effect, open.rule, subject, open.consequence(hitKeys, t, on, located, trashTestedRule(ref) !== null, app ? undefined : ruleTypeLabel(ref.ruleType, ref.ruleSubType)),
+        open.summary(ref.transitionName, hitKeys, on, located));
     // short forms of the row's outcome, for when its summary does not fit with the condition
     const some = on === '' ? '' : ' on some work types';
     const kind = open === null ? beside?.kind ?? null : ref.ruleKind;
@@ -953,14 +1015,14 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     if (r.workTypeIds !== 'all' && rt.issueTypeId === null) {
       const lost = FORM_LOSES_FIELD_VERDICT(`on those issues in ${rt.projectKey}`, field.id, formHoldOf(rt, field.id), true);
       items.push(verdict('portal', 'MAY_CHANGE', 'F-12', requestTypeSubject(rt, field, ix),
-        `If the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues: ${lowerFirst(lost.consequence)}; the crawl did not record its work type`,
-        fit(`The form may lose the field if the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues`, 'The form may lose the field (its work type was not recorded)')));
+        `If the request type creates ${issuesOfTypes(ix, r.workTypeIds, 'or')}: ${lowerFirst(lost.consequence)}; the crawl did not record its work type`,
+        fit(`The form may lose the field if the request type creates ${issuesOfTypes(ix, r.workTypeIds, 'or')}`, 'The form may lose the field (its work type was not recorded)')));
       continue;
     }
     if (r.workTypeIds !== 'all' && rt.issueTypeId !== null && !r.workTypeIds.includes(rt.issueTypeId)) continue;
     // where the project keeps the field on other work types, it leaves only the request type's own work type there
-    const typeWords = rt.issueTypeId !== null ? workTypeWords(ix, [rt.issueTypeId]) : r.workTypeIds === 'all' ? null : workTypeWords(ix, r.workTypeIds);
-    const onType = onFor([rt.projectId]) !== '' && typeWords !== null ? ` on ${typeWords} issues` : '';
+    const typeWords = rt.issueTypeId !== null ? issuesOfTypes(ix, [rt.issueTypeId]) : r.workTypeIds === 'all' ? null : issuesOfTypes(ix, r.workTypeIds);
+    const onType = onFor([rt.projectId]) !== '' && typeWords !== null ? ` on ${typeWords}` : '';
     // the JSM form was not tested: a REST create that set a field no longer in the project's scheme was refused [E2], so
     // a form that still sends it may get its requests refused rather than lose the field quietly (FORM_LOSES_FIELD_VERDICT)
     const lost = FORM_LOSES_FIELD_VERDICT(`${onType === '' ? '' : `${onType.trimStart()} `}in ${rt.projectKey}`, field.id, formHoldOf(rt, field.id), true);
@@ -1034,7 +1096,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
     if (setters.length > 0) {
       const open = on === '' ? REMOVE_FS_SET_ACTION_VERDICT : REMOVE_FS_SET_ACTION_SOME_TYPES_VERDICT;
       const summary = on === '' ? REMOVE_FS_SET_ACTION_VERDICT.summary(hitKeys) : REMOVE_FS_SET_ACTION_SOME_TYPES_VERDICT.summary(hitKeys, on, located);
-      parts.push({ effect: open.effect, rule: open.rule, text: open.consequence(hitKeys, field.id, andList(setters.map(componentWords)), on, located), summary });
+      parts.push({ effect: open.effect, rule: open.rule, text: open.consequence(hitKeys, field.id, andList(setters.map(componentWords)), on, located, keptWords(hit)), summary });
     }
     if (triggers.length > 0) {
       parts.push({ effect: 'MAY_CHANGE', rule: 'F-29', text: `${andList(triggers.map(componentWords))} ${triggers.length === 1 ? 'watches' : 'watch'} a field that is unavailable${inHit}, so the rule may no longer fire there`,
@@ -1238,9 +1300,9 @@ export function setRequiredInFieldSchemeItems(ix: SnapshotIndex, field: FieldRec
     : wideAlready ? [] : item.workTypeRequired.filter((w) => w.isRequired === required).map((w) => w.workTypeId);
   // the work types that change are named whenever they are not every work type: also with no work types named, on a
   // field the scheme gives only some work types (scope.affected is then a list)
-  const forTypes = changing === 'all' ? scope.forTypes : ` for ${workTypeWords(ix, changing)} issues`;
+  const forTypes = changing === 'all' ? scope.forTypes : ` for ${issuesOfTypes(ix, changing)}`;
   const alreadyWords = wideAlready ? `; it is already ${word} there for every other work type`
-    : already.length === 0 ? '' : `; it is already ${word} there for ${workTypeWords(ix, already)} issues, which stay as they are`;
+    : already.length === 0 ? '' : `; it is already ${word} there for ${issuesOfTypes(ix, already)}, which stay as they are`;
   // a project changes when it has a work type that changes (a project whose work types are not known counts)
   const changesIn = (r: Reach): boolean => {
     const types = r.workTypeIds === 'all' ? ix.projectWorkTypes(r.projectId) : r.workTypeIds;
@@ -1405,22 +1467,85 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       const stopTypes = [...new Set(types.flatMap((t) => (t === 'all' ? [] : t)))];
       const onTypes = types.some((t) => t === 'all') ? '' : ` on ${issuesOfTypes(ix, stopTypes)} (which work type uses which workflow was not read)`;
       // with only some work types made optional, the scheme may still require the field on the others there: then the
-      // issues of those work types the post function moves still end up without a required value, as before
-      const stillOn = (projectId: string, stops: WorkTypes): boolean => {
-        if (stops === 'all') return false;
+      // issues of those work types the post function moves still end up without a required value, as before. Which
+      // ones: the work types of the project that stay required (named whenever some other work type there is optional,
+      // so the sentence never says "the other work types" of ones the scheme does not require)
+      const item = scope.item;
+      const stillOf = (projectId: string, stops: WorkTypes): { types: string[] | null; allOther: boolean } => {
+        if (stops === 'all') return { types: [], allOther: false };
         const available = ix.availabilityIn(field.id, projectId);
         const offered = available === 'all' || available === 'unknown' ? ix.projectWorkTypes(projectId) : available;
         // work types not known: the scheme item says whether it requires the field beyond those that stop
-        if (offered === null) return scope.item.isRequired === true || scope.item.workTypeRequired.some((w) => w.isRequired && !stops.includes(w.workTypeId));
-        return offered.some((w) => !stops.includes(w) && requiredForWorkType(scope.item, w));
+        if (offered === null && item.workTypeIds.length > 0) {
+          // the scheme gives the field only some work types: those of them that stay required, by name
+          return { types: item.workTypeIds.filter((w) => !stops.includes(w) && requiredForWorkType(item, w)), allOther: false };
+        }
+        if (offered === null) {
+          const named = item.workTypeRequired.filter((w) => w.isRequired && !stops.includes(w.workTypeId)).map((w) => w.workTypeId);
+          return item.isRequired === true ? { types: null, allOther: !item.workTypeRequired.some((w) => !w.isRequired && !stops.includes(w.workTypeId)) } : { types: named, allOther: false };
+        }
+        const others = offered.filter((w) => !stops.includes(w));
+        const req = others.filter((w) => requiredForWorkType(item, w));
+        // "the other work types" means every other work type of the project: never when the scheme gives the field
+        // only some of them (available is a list), since the others never had it
+        const everyOther = available === 'all' || available === 'unknown';
+        return { types: req, allOther: everyOther && req.length > 0 && req.length === others.length };
       };
-      const still = onTypes !== '' && (hidden.length > 0
-        ? hiddenTypes !== 'all' && (scope.item.isRequired === true || scope.item.workTypeRequired.some((w) => w.isRequired && !hiddenTypes.includes(w.workTypeId)))
-        : hit.some((p) => stillOn(p, stopping(p))));
+      let still = false;
+      let stillWords: { on: string; issues: string } | undefined;
+      if (onTypes !== '' && hidden.length > 0) {
+        // a project the app cannot see: its work types are not known, so the scheme item says where it stays required
+        if (hiddenTypes !== 'all' && item.workTypeIds.length > 0) {
+          // the scheme gives the field only some work types: those of them that stay required are named, never "the
+          // other work types there", most of which never had the field
+          const required = item.workTypeIds.filter((w) => !hiddenTypes.includes(w) && requiredForWorkType(item, w));
+          if (required.length > 0) {
+            still = true;
+            stillWords = { on: `on ${issuesOfTypes(ix, required)} there`, issues: `the ${issuesOfTypes(ix, required)}` };
+          }
+        } else if (hiddenTypes !== 'all') {
+          const optional = item.workTypeRequired.filter((w) => !w.isRequired && !hiddenTypes.includes(w.workTypeId)).map((w) => w.workTypeId);
+          const required = item.workTypeRequired.filter((w) => w.isRequired && !hiddenTypes.includes(w.workTypeId)).map((w) => w.workTypeId);
+          if (item.isRequired === true) {
+            still = true;
+            if (optional.length > 0) stillWords = { on: `on the other work types there except ${issuesOfTypes(ix, optional)}`, issues: 'the issues of those work types' };
+          } else if (required.length > 0) {
+            still = true;
+            stillWords = { on: `on ${issuesOfTypes(ix, required)} there`, issues: `the ${issuesOfTypes(ix, required)}` };
+          }
+        }
+      } else if (onTypes !== '') {
+        const per = hit.map((p) => {
+          const stops = stopping(p);
+          return { key: ix.projectKey(p), stops, ...stillOf(p, stops) };
+        });
+        const withStill = per.filter((x) => x.types === null || x.types.length > 0);
+        still = withStill.length > 0;
+        // "the other work types" only when every other work type stays required in EVERY project of the row: a project
+        // where none stays required (or only some do) must not fall under that clause, so then each project's are named
+        if (still && !per.every((x) => x.allOther)) {
+          const known = withStill.filter((x) => x.types !== null);
+          const unknown = withStill.filter((x) => x.types === null);
+          const words = typesPerProject(ix, known.map((x) => ({ key: x.key, types: x.types ?? [] })));
+          if (!words.located && unknown.length === 0 && withStill.length === per.length) {
+            stillWords = { on: `${words.on} there`, issues: `the ${issuesOfTypes(ix, words.types)}` };
+          } else {
+            // located per project: the known work types by key ('on "Task" issues in APPS'); a project whose work types
+            // were not read by what the scheme item says ('on the other work types in ITS except "Bug" issues')
+            const parts = words.on === '' ? [] : words.located ? [words.on] : [`${words.on} in ${keyList(known.map((x) => x.key))}`];
+            for (const x of unknown) {
+              const optional = scope.item.workTypeRequired
+                .filter((w) => !w.isRequired && (x.stops === 'all' || !x.stops.includes(w.workTypeId))).map((w) => w.workTypeId);
+              parts.push(`on the other work types in ${x.key}${x.allOther || optional.length === 0 ? '' : ` except ${issuesOfTypes(ix, optional)}`}`);
+            }
+            stillWords = { on: parts.join(' and '), issues: 'those issues' };
+          }
+        }
+      }
       const keys = ix.projectKeys(hit);
       const open = SET_OPTIONAL_CLEARING_POST_FUNCTION_VERDICT;
       const row = verdict('workflows', open.effect, open.rule, { ...ruleRefSubject(ix, ref, field), projectKeys: keys },
-        open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keyList(keys), q(field.name), onTypes, still ? issuesOfTypes(ix, stopTypes) : undefined),
+        open.consequence(q(ref.transitionName), hidden.length > 0 ? hiddenLabels(hidden) : keyList(keys), q(field.name), onTypes, still ? issuesOfTypes(ix, stopTypes) : undefined, stillWords),
         open.summary(ref.transitionName, field.name, still));
       const outcomes = still
         ? [`${ref.transitionName} still clears the field, which some work types no longer require`, `${ref.transitionName} clears the field, now optional on some work types`,
@@ -1692,8 +1817,16 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
       // the form shows the field as optional: it is expected to ask for it once the scheme requires it
       if (rt.issueTypeId !== null && r.workTypeIds !== 'all' && !r.workTypeIds.includes(rt.issueTypeId)) continue;
       const open = SET_REQUIRED_OPTIONAL_ON_FORM_VERDICT;
-      const ifType = r.workTypeIds !== 'all' && rt.issueTypeId === null ? ` (if the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues; the crawl did not record its work type)` : '';
-      items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), `${open.consequence(q(rt.name), form, F)}${ifType}`, open.summary()));
+      if (r.workTypeIds !== 'all' && rt.issueTypeId === null) {
+        // the change names work types and the crawl did not record the request type's: the condition opens the sentence,
+        // and the summary keeps it, as the rows for a form that does not show the field do
+        const ifTypes = issuesOfTypes(ix, r.workTypeIds, 'or');
+        items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix),
+          `If the request type creates ${ifTypes}: ${lowerFirst(open.consequence(q(rt.name), form, F))}; the crawl did not record its work type`,
+          fit(`The form may require the field if it creates ${ifTypes}`, 'The form may require the field (its work type was not recorded)')));
+        continue;
+      }
+      items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), open.consequence(q(rt.name), form, F), open.summary()));
       continue;
     }
     // E5 tested a platform REST create only (POST /rest/api/3/issue): the portal, the JSM request API and the email
@@ -1701,34 +1834,43 @@ function setRequiredRows(ix: SnapshotIndex, field: FieldRec, scope: Scope, requi
     const refused = `Jira refuses a create without ${F} (${requiredFieldAnswer(field.name)})`;
     const untested = portal ? 'the portal and email were not tested' : 'the form itself was not tested; it has no request type group, so customers never see it';
     const portalWhy = `${refused}, and the ${form} of ${q(rt.name)} does not show the field, so requests raised through that form cannot supply it and are expected to be refused (${untested}); ${REST_CREATE_STILL_WORKS}`;
-    if (r.workTypeIds !== 'all' && rt.issueTypeId === null) {
-      items.push(verdict('portal', 'MAY_CHANGE', 'F-28', requestTypeSubject(rt, field, ix),
-        `If the request type creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues: ${lowerFirst(portalWhy)}; the crawl did not record its work type`,
-        fit(`Requests may be refused if it creates ${workTypeWords(ix, r.workTypeIds, 'or')} issues`, 'Requests may be refused (its work type was not recorded)')));
-      continue;
-    }
+    // the change names work types and the crawl did not record the request type's: each row below holds only if it
+    // creates one of them, so the condition opens the sentence, the row is MAY_CHANGE, and the summary keeps the
+    // condition (and, for a form customers never see, the doubt about which channels use it)
+    const unknownType = r.workTypeIds !== 'all' && rt.issueTypeId === null;
     if (r.workTypeIds !== 'all' && rt.issueTypeId !== null && !r.workTypeIds.includes(rt.issueTypeId)) continue;
+    const ifTypes = r.workTypeIds === 'all' ? '' : issuesOfTypes(ix, r.workTypeIds, 'or');
+    const push = (effect: Effect, consequence: string, summary: string): void => {
+      items.push(unknownType
+        ? verdict('portal', 'MAY_CHANGE', 'F-28', requestTypeSubject(rt, field, ix),
+          `If the request type creates ${ifTypes}: ${lowerFirst(consequence)}; the crawl did not record its work type`,
+          portal
+            ? fit(`Requests may be refused if it creates ${ifTypes}`, 'Requests may be refused (its work type was not recorded)')
+            : fit(`If it creates ${ifTypes} and a channel uses its form, requests may be refused`,
+              'If a channel uses its form, its requests may be refused (its work type was not recorded)'))
+        : verdict('portal', effect, 'F-28', requestTypeSubject(rt, field, ix), consequence, summary));
+    };
     const shows = createsShowField.get(rt.projectId);
     if (!portal && shows !== undefined) {
       // a form customers never see, in a project whose create screen offers the field: which channels use it was not read
       const open = SET_REQUIRED_HIDDEN_FORM_VERDICT;
-      items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), open.consequence(q(rt.name), refused, shows), open.summary()));
+      push(open.effect, open.consequence(q(rt.name), refused, shows), open.summary());
       continue;
     }
     if (!portal && createsUnrecorded.has(rt.projectId)) {
       // a form customers never see, in a project whose create screens the crawl did not record: not known, so MAY_CHANGE
       const open = SET_REQUIRED_NO_GROUP_UNRECORDED_VERDICT;
-      items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), open.consequence(q(rt.name), refused, rt.projectKey, createsScreensUnlisted.has(rt.projectId)), open.summary()));
+      push(open.effect, open.consequence(q(rt.name), refused, rt.projectKey, createsScreensUnlisted.has(rt.projectId)), open.summary());
       continue;
     }
     if (!portal) {
       // a form customers never see, in a project whose create screens do not all offer the field either (README Verdict table: MAY_CHANGE, as the hidden-form row: which channels use the form was not read)
       const lack = createsLack.get(rt.projectId) ?? `the create screens of ${rt.projectKey} do not all show the field`;
       const open = SET_REQUIRED_NO_GROUP_FORM_VERDICT;
-      items.push(verdict('portal', open.effect, open.rule, requestTypeSubject(rt, field, ix), open.consequence(q(rt.name), refused, lack), open.summary()));
+      push(open.effect, open.consequence(q(rt.name), refused, lack), open.summary());
       continue;
     }
-    items.push(verdict('portal', 'BREAKS', 'F-28', requestTypeSubject(rt, field, ix), portalWhy, 'Requests raised through its portal form are expected to be refused'));
+    push('BREAKS', portalWhy, 'Requests raised through its portal form are expected to be refused');
   }
 
   const actions = createActionsOf(ix);

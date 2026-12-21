@@ -8,12 +8,19 @@
 // pending. (KVS has no compare-and-set: two copies delivered at the same instant can still both pass.)
 // A new stage is not started once less than STAGE_START_RESERVE_MS of the budget is left, so a stage that starts late
 // still has the reserve (plus Forge's 300 s past the budget) before the hard kill.
-import type { JiraFetch } from '../jira/fetch';
+// A stage also checkpoints once it has spent CHECKPOINT_POINTS of Jira's hourly app quota in the invocation, and a long
+// wait from Jira (its hourly app quota) makes the run wait and go on from the stage's last checkpoint, rather than end
+// (src/crawl/long-wait.ts).
+import type { CallCounter, JiraFetch } from '../jira/fetch';
 import { JiraLongWaitError, longWaitCause, longWaitTime } from '../jira/fetch';
 import type { CrawlStatus, JqlFieldRef, Snapshot, Stage, StageMeta } from '../model/types';
 import { STAGES, STAGE_OUTPUTS } from '../model/types';
 import type { SnapshotStore } from '../store/snapshot-store';
 import { SKIP_MARKER, SKIP_MODEL_MARKER, addWarning } from './shared';
+import {
+  CHECKPOINT_POINTS, MAX_SAME_CURSOR_WAITS, checkpointWaitsOf, dropWaitLines, nextCrawlWait, nextDelaySeconds, parseWaitCursor, showWaited, showWaiting, stoppedAfterWaitsError, waitCursor, waitingWarning, waitsSpent,
+} from './long-wait';
+import type { CrawlWait } from '../store/snapshot-store';
 import type { ArrayKey, StageContext, StageRunner } from './stage';
 
 export interface CrawlEvent {
@@ -28,8 +35,11 @@ export interface ConsumerDeps {
   store: SnapshotStore;
   fetch: JiraFetch;
   runners: readonly StageRunner[];
-  enqueue: (event: CrawlEvent) => Promise<void>;
+  /** pushes an event; `delayInSeconds` (at most 900 in Forge) delays it */
+  enqueue: (event: CrawlEvent, options?: { delayInSeconds?: number }) => Promise<void>;
   now: () => Date;
+  /** points of Jira's hourly app quota a stage may spend in one invocation before it checkpoints (default CHECKPOINT_POINTS) */
+  checkpointPoints?: number;
   /** how long one invocation may work before it hands over to the next event (Forge allows 900 s) */
   budgetMs?: number;
   /** a new stage is not started when less than this much of the budget is left */
@@ -120,6 +130,8 @@ export async function markRunFailed(store: SnapshotStore, runId: string, err: un
     failed.startedAt ??= at;
     failed.finishedAt = at;
     failed.error = line;
+    // the run ends here: a waiting line (the crawl goes on after ...) or a line about reading across a wait no longer holds
+    dropWaitLines(failed);
   } else {
     const latest = await store.getLatest();
     if (latest?.runId === runId) {
@@ -182,9 +194,74 @@ async function acceptEvent(event: CrawlEvent, status: CrawlStatus, deps: Consume
 }
 
 /** Records the event the chain expects, then pushes it (in that order, so the event never arrives before its record). */
-async function handOver(deps: ConsumerDeps, event: { runId: string; stage: Stage; cursor?: string }): Promise<void> {
+async function handOver(deps: ConsumerDeps, event: { runId: string; stage: Stage; cursor?: string }, options?: { delayInSeconds: number }): Promise<void> {
   await deps.store.setExpectedEvent({ runId: event.runId, stage: event.stage, cursor: event.cursor ?? null });
-  await deps.enqueue(event);
+  if (options) await deps.enqueue(event, options);
+  else await deps.enqueue(event);
+}
+
+/**
+ * An event of a waiting run (its cursor is a waitCursor; src/crawl/long-wait.ts). It is taken only when the
+ * expected-event record names it. Before the wait is over it refreshes lastEventAt and pushes the next hop, delayed by
+ * up to 900 s ('waiting'); once it is over it takes up the record, turns the stage's waiting line into its waited line,
+ * and the stage runs again from its checkpoint ('wake'). Anything else is a re-delivered or stale copy ('ignored').
+ */
+async function takeWaitEvent(
+  event: CrawlEvent & { stage: Stage },
+  hop: { hop: number; cursor: string | null },
+  status: CrawlStatus,
+  deps: ConsumerDeps,
+  log: (l: string) => void,
+): Promise<'ignored' | 'waiting' | 'wake'> {
+  const expected = await deps.store.getExpectedEvent();
+  if (!expected || expected.runId !== event.runId || expected.stage !== event.stage || expected.cursor !== (event.cursor ?? null)) {
+    log(`wait event for ${event.runId} at ${event.stage} (hop ${hop.hop}) ignored: it is not the event the crawl expects next`);
+    return 'ignored';
+  }
+  const meta = status.stages[event.stage];
+  if (isTerminal(meta)) {
+    log(`wait event for ${event.runId} at ${event.stage} ignored: that stage is already ${meta.status}`);
+    return 'ignored';
+  }
+  const wait = await deps.store.getCrawlWait();
+  const now = deps.now();
+  const until = wait !== null && wait.runId === event.runId ? new Date(wait.until) : now;
+  if (now.getTime() < until.getTime()) {
+    status.lastEventAt = now.toISOString();
+    await save(deps, status);
+    const delayInSeconds = nextDelaySeconds(until, now);
+    await handOver(deps, { runId: event.runId, stage: event.stage, cursor: waitCursor(hop.hop + 1, hop.cursor) }, { delayInSeconds });
+    log(`${event.stage}: still waiting for Jira until ${until.toISOString()}; next check in ${delayInSeconds} s`);
+    return 'waiting';
+  }
+  await deps.store.clearExpectedEvent();
+  // the waited line only when the stage kept records from before a wait (some wait of it came at a checkpoint)
+  const mine = wait !== null && wait.runId === event.runId;
+  showWaited(meta, mine ? checkpointWaitsOf(wait) : hop.cursor !== null ? 1 : 0, mine ? wait.quota : true);
+  log(`${event.stage}: the wait for Jira is over; going on from ${hop.cursor === null ? 'the start of the stage' : `checkpoint ${hop.cursor}`}`);
+  return 'wake';
+}
+
+/**
+ * Makes the run wait after `stage` got a long wait from Jira (src/crawl/long-wait.ts): the stage's warnings go back to
+ * what they were when it started in this invocation (it runs again from `cursor`, its last checkpoint, and adds them
+ * again), plus its waiting line; the stage stays running; ct:crawl:wait records the wait; the first wait event is
+ * recorded and pushed, delayed.
+ */
+async function waitForJira(deps: ConsumerDeps, status: CrawlStatus, stage: Stage, cursor: string | null, warningsBefore: string[], stopLines: readonly string[], w: CrawlWait, e: JiraLongWaitError, log: (l: string) => void): Promise<void> {
+  const meta = status.stages[stage];
+  const now = deps.now();
+  const until = new Date(w.until);
+  meta.warnings = warningsBefore;
+  // a line that holds until the stage finishes (StageContext.stopLine) stays: the stage has not finished
+  keepStopLines(meta, stopLines);
+  showWaiting(meta, waitingWarning(stage, e.wait, until, now));
+  status.lastEventAt = now.toISOString();
+  await save(deps, status);
+  await deps.store.setCrawlWait(w);
+  const delayInSeconds = nextDelaySeconds(until, now);
+  await handOver(deps, { runId: status.runId, stage, cursor: waitCursor(0, cursor) }, { delayInSeconds });
+  log(`${stage}: ${longWaitCause(e.wait)}; waiting until ${w.until} (wait ${w.waits} of the run), then going on from ${cursor === null ? 'the start of the stage' : `checkpoint ${cursor}`}`);
 }
 
 export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Promise<{ ran: Stage[]; handedOver: boolean }> {
@@ -192,7 +269,13 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
   const budgetMs = deps.budgetMs ?? DEFAULT_BUDGET_MS;
   const reserveMs = deps.reserveMs ?? STAGE_START_RESERVE_MS;
   const invocationStart = deps.now().getTime();
-  const outOfTime = () => deps.now().getTime() - invocationStart > budgetMs;
+  const checkpointPoints = deps.checkpointPoints ?? CHECKPOINT_POINTS;
+  // the counter of the stage running now: it checkpoints once it has spent checkpointPoints in this invocation, so a
+  // stop for Jira's hourly app quota loses at most about that much reading
+  let stageCounter: CallCounter = { calls: 0, points: 0 };
+  // the points the stage had spent when it called startPointsCount (its list read again on a resume): not counted
+  let stagePointsBase = 0;
+  const outOfTime = () => deps.now().getTime() - invocationStart > budgetMs || (stageCounter.points ?? 0) - stagePointsBase >= checkpointPoints;
   const noTimeForAnotherStage = () => deps.now().getTime() - invocationStart > budgetMs - reserveMs;
   const hardLimitMs = deps.hardLimitMs ?? FORGE_INVOCATION_LIMIT_MS;
   const msLeft = () => hardLimitMs - (deps.now().getTime() - invocationStart);
@@ -208,11 +291,21 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
     return { ran, handedOver: false };
   }
 
-  let stage: Stage | null = await acceptEvent(event, status, deps, log);
-  if (stage === null) return { ran, handedOver: false };
+  const hop = event.stage ? parseWaitCursor(event.cursor) : null;
+  let stage: Stage | null;
+  let cursor: string | null;
+  if (hop !== null && event.stage) {
+    const taken = await takeWaitEvent({ ...event, stage: event.stage }, hop, status, deps, log);
+    if (taken !== 'wake') return { ran, handedOver: taken === 'waiting' };
+    stage = event.stage;
+    cursor = hop.cursor;
+  } else {
+    stage = await acceptEvent(event, status, deps, log);
+    if (stage === null) return { ran, handedOver: false };
+    cursor = event.stage ? (event.cursor ?? null) : null;
+  }
   // until the runs earlier versions stored are all in the run index: one bounded slice of that search per invocation
   await indexLegacyRuns(deps, log);
-  let cursor: string | null = event.stage ? (event.cursor ?? null) : null;
 
   while (stage !== null) {
     const meta: StageMeta = status.stages[stage];
@@ -234,7 +327,14 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
     await save(deps, status);
     ran.push(stage);
 
-    const counter = { calls: 0 };
+    const counter: CallCounter = { calls: 0, points: 0 };
+    stageCounter = counter;
+    stagePointsBase = 0;
+    // the stage's warnings as it starts here: a wait for Jira puts them back, since the stage runs again from `cursor`
+    const warningsBefore = [...meta.warnings];
+    // the lines that hold until the stage finishes (StageContext.stopLine): kept through a wait and a failure, removed
+    // when it finishes. One an earlier invocation recorded is in warningsBefore, and the stage records it again here.
+    const stopLines: string[] = [];
     const ctx: StageContext = {
       runId: status.runId,
       fetch: deps.fetch,
@@ -243,6 +343,9 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
       warn: (m) => addWarning(meta.warnings, m),
       log,
       outOfTime,
+      startPointsCount: () => {
+        stagePointsBase = counter.points ?? 0;
+      },
       now: () => deps.now().getTime(),
       msLeft,
       read: <K extends ArrayKey>(key: K): Promise<Snapshot[K]> => deps.store.readArray(status.runId, key),
@@ -251,6 +354,10 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
       },
       cursor,
       stages: status.stages,
+      stopLine: (m) => {
+        if (!stopLines.includes(m)) stopLines.push(m);
+        keepStopLines(meta, stopLines);
+      },
     };
 
     // the cursor of a checkpoint the stage returned; handed over after the try, so that a refused queue push (or a KVS
@@ -264,15 +371,32 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
       if (!result.done) {
         checkpoint = result.cursor;
       } else {
+        // the stage finished: what its stop lines said no longer holds
+        meta.warnings = meta.warnings.filter((w) => !stopLines.includes(w));
         meta.status = wasSkipped(stage, meta) ? 'skipped' : 'done';
         meta.finishedAt = deps.now().toISOString();
-        log(`${stage}: ${meta.status}, ${result.count} records in ${counter.calls} calls`);
+        log(`${stage}: ${meta.status}, ${result.count} records in ${counter.calls} calls (about ${counter.points ?? 0} points of Jira's hourly app quota)`);
       }
     } catch (e) {
       meta.calls += counter.calls;
+      let stopError: string | null = null;
+      if (e instanceof JiraLongWaitError) {
+        const w = nextCrawlWait(await deps.store.getCrawlWait(), status.runId, stage, cursor, e.wait);
+        if (!waitsSpent(w)) {
+          await waitForJira(deps, status, stage, cursor, warningsBefore, stopLines, w, e, log);
+          return { ran, handedOver: true };
+        }
+        // waited too often: the run stops as a run did before it could wait (stopForLongWait below)
+        const sameCursor = w.sameCursorWaits > MAX_SAME_CURSOR_WAITS;
+        stopError = stoppedAfterWaitsError(e.wait, e.at, { waits: sameCursor ? w.sameCursorWaits - 1 : w.waits - 1, sameCursor, atStart: cursor === null });
+      }
       meta.status = 'failed';
       meta.finishedAt = deps.now().toISOString();
-      meta.error = e instanceof JiraLongWaitError ? longWaitStageError(e) : errorLine(e);
+      // the failed stage's records are removed below, so a line about reading across a wait (or waiting) goes too
+      dropWaitLines(meta);
+      // the stage did not finish, so its stop lines hold (they survive dropFailedStageRecords and stopForLongWait)
+      keepStopLines(meta, stopLines);
+      meta.error = e instanceof JiraLongWaitError ? (stopError ?? longWaitStageError(e)) : errorLine(e);
       log(`${stage}: failed: ${meta.error}`);
       await dropFailedStageRecords(deps.store, status.runId, stage, meta, log);
       if (e instanceof JiraLongWaitError) {
@@ -356,13 +480,23 @@ export function longWaitStageError(e: JiraLongWaitError): string {
   return `${longWaitCause(e.wait)}, so the crawl stopped. Start a new crawl after ${longWaitTime(e.wait, e.at)}`;
 }
 
+/**
+ * Puts the stage's stop lines (StageContext.stopLine) first on its warnings, each once. They go in front of the warning
+ * cap (src/crawl/shared.ts addWarning), so a stage with many warnings never loses one.
+ */
+function keepStopLines(meta: StageMeta, lines: readonly string[]): void {
+  const missing = lines.filter((l) => !meta.warnings.includes(l));
+  if (missing.length > 0) meta.warnings = [...missing, ...meta.warnings];
+}
+
 /** The warning each stage not yet read gets when the crawl stopped for a long wait. */
 export function longWaitSkipWarning(stage: Stage, e: JiraLongWaitError): string {
   return `${stage}: not read because ${longWaitCause(e.wait)}`;
 }
 
 /**
- * Ends the run after `failedStage` got a long wait from Jira: every call until then gets the same answer, so no later
+ * Ends the run after `failedStage` got a long wait from Jira once the run may not wait again (src/crawl/long-wait.ts
+ * waitsSpent: it waited MAX_WAITS times, or MAX_SAME_CURSOR_WAITS times in a row at one checkpoint): every call until then gets the same answer, so no later
  * stage is started (each would fail on its first call, after waiting for nothing). Each stage not yet read is skipped
  * with longWaitSkipWarning. When a snapshot is stored, the run fails and is not published: the stored snapshot stays,
  * rather than one where the stages after the stop are missing. With none stored the run ends as any other does
@@ -390,7 +524,21 @@ async function stopForLongWait(deps: ConsumerDeps, status: CrawlStatus, failedSt
   status.state = 'failed';
   await save(deps, status);
   log(`run ${status.runId} failed: the snapshot of run ${latest.runId} stays`);
+  await clearWait(deps, status.runId, log);
   await removeOtherRuns(deps, [latest.runId, ...(deps.keepFailedRun ? [status.runId] : [])], log);
+}
+
+/**
+ * Removes ct:crawl:wait once its run has ended. A KVS error is logged, not thrown: the run is already saved, and a wait
+ * record of a run that is not the current running one is never acted on (src/crawl/long-wait.ts).
+ */
+async function clearWait(deps: ConsumerDeps, runId: string, log: (l: string) => void): Promise<void> {
+  try {
+    const wait = await deps.store.getCrawlWait();
+    if (wait !== null && wait.runId === runId) await deps.store.clearCrawlWait();
+  } catch (e) {
+    log(`the record of the run's wait for Jira could not be removed now (${errorLine(e)}); it names an ended run, so nothing acts on it`);
+  }
 }
 
 async function save(deps: ConsumerDeps, status: CrawlStatus): Promise<void> {
@@ -415,6 +563,7 @@ async function finish(deps: ConsumerDeps, status: CrawlStatus, log: (l: string) 
     status.state = 'failed';
     await save(deps, status);
     log(`run ${status.runId} failed: a core stage did not complete`);
+    await clearWait(deps, status.runId, log);
     const latest = await deps.store.getLatest();
     const keep = [...(latest ? [latest.runId] : []), ...(deps.keepFailedRun ? [status.runId] : [])];
     await removeOtherRuns(deps, keep, log);
@@ -428,6 +577,7 @@ async function finish(deps: ConsumerDeps, status: CrawlStatus, log: (l: string) 
   status.state = 'done';
   await save(deps, status);
   log(`run ${status.runId} is the latest snapshot`);
+  await clearWait(deps, status.runId, log);
   await scrubPublished(deps, status.runId, log);
   await removeOtherRuns(deps, [status.runId], log);
 }

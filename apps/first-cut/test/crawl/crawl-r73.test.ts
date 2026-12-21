@@ -18,7 +18,7 @@ import { gapWarnings } from '../../src/impact/text';
 import type { StageMeta } from '../../src/model/types';
 import { scrubStoredRecords } from '../../src/store/snapshot-store';
 import {
-  FIELD_SCHEMES_RAW, FS_FIELDS, FS_PROJECTS, ISSUE_TYPES_RAW, ISSUE_TYPE_SCHEME_MAPPING_RAW, ISSUE_TYPE_SCHEME_PROJECTS_RAW, SCHEME_FIELDS_RAW,
+  FIELD_SCHEMES_RAW, FS_FIELDS, FS_PROJECTS, ISSUE_TYPES_RAW, ISSUE_TYPE_SCHEME_MAPPING_RAW, ISSUE_TYPE_SCHEME_PROJECTS_RAW, NONE_AVAILABLE_RAW, SCHEME_FIELDS_RAW,
   SCHEME_PROJECTS_RAW,
 } from '../fixtures/jira/field-schemes';
 import { FIELDS, SYSTEM_FIELDS } from '../fixtures/jira/site';
@@ -37,6 +37,7 @@ function schemeSite(projectIds: readonly string[], projects: Record<string, unkn
     { path: `/rest/api/3/issuetypescheme/project?${companyManaged}`, paged: { items: ISSUE_TYPE_SCHEME_PROJECTS_RAW, style: 'offset', pageSize: 50 } },
     { path: '/rest/api/3/issuetypescheme/mapping?issueTypeSchemeId=10000', paged: { items: ISSUE_TYPE_SCHEME_MAPPING_RAW.filter((m) => m.issueTypeSchemeId === '10000'), style: 'offset', pageSize: 50 } },
     { path: '/rest/api/3/issuetypescheme/mapping?issueTypeSchemeId=10243&issueTypeSchemeId=10244&issueTypeSchemeId=10000', paged: { items: ISSUE_TYPE_SCHEME_MAPPING_RAW, style: 'offset', pageSize: 50 } },
+    { path: /^\/rest\/api\/3\/field\/search\?type=custom&id=/, body: NONE_AVAILABLE_RAW },
   ];
   for (const s of FIELD_SCHEMES_RAW) {
     const id = String(s.id);

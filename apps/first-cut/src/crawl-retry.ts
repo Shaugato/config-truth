@@ -11,7 +11,8 @@
 //
 // So, before the event reaches runCrawlEvent: a re-delivery (any retry reason) for the current running run, that the
 // consumer would turn away, while no expected-event record of the run exists (nothing was handed over), ends the run:
-// - a stage still running or pending is marked failed with a plain error naming the reason. The run is not re-run: a
+// - a stage still running or pending is marked failed with a plain error naming the reason, and loses its waiting and
+//   waited lines (src/crawl/long-wait.ts dropWaitLines), since the crawl does not go on. The run is not re-run: a
 //   stage that was killed once at 900 s or for memory is likely to be killed again, and a failed run with the reason is
 //   something the admin can act on.
 // - when every stage had ended, the invocation stopped inside finish() (src/crawl/consumer.ts), which publishes before
@@ -22,6 +23,7 @@
 // invocation died before any stage started) goes to runCrawlEvent as before.
 import type { CrawlEvent } from './crawl/consumer';
 import { CORE_STAGES, publishFailedWarning } from './crawl/consumer';
+import { dropWaitLines } from './crawl/long-wait';
 import type { CrawlStatus } from './model/types';
 import { STAGES } from './model/types';
 import type { SnapshotStore } from './store/snapshot-store';
@@ -84,6 +86,8 @@ export async function handleRetriedCrawlEvent(
     stopped.meta.startedAt ??= iso;
     stopped.meta.finishedAt = iso;
     stopped.meta.error = killedInvocationError(retry.retryReason);
+    // the run ends here: a waiting line (the crawl goes on after ...) or a line about reading across a wait no longer holds
+    dropWaitLines(stopped.meta);
   } else {
     // every stage had ended: the invocation stopped inside finish()
     const latest = await store.getLatest();

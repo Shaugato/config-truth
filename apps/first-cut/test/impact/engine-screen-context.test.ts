@@ -15,8 +15,8 @@ describe('impactOf: removeFromScreen', () => {
     expect(items(r, 'screens')[1]).toMatchObject({ effect: 'BREAKS', rule: 'F-26', objectKind: 'project', objectId: P.ITS, projectKeys: ['ITS'], link: '/browse/ITS' });
     // ITS has its own context of Severity, limited to issue type 10010: the global context does not cover ITS, so the
     // requirement counts only for that issue type
-    expect(items(r, 'screens')[1]?.what).toBe('"Severity" is required in ITS by field configuration "ITS incident fields" for "10010", and screen "ITS incident create" is its create screen');
-    expect(items(r, 'screens')[1]?.consequence).toBe('Jira refuses to create "10010" issues in ITS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "ITS incident create", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it; users in ITS no longer see the field on this screen when creating issues');
+    expect(items(r, 'screens')[1]?.what).toBe('"Severity" is required in ITS by field configuration "ITS incident fields" for issue type 10010, and screen "ITS incident create" is its create screen');
+    expect(items(r, 'screens')[1]?.consequence).toBe('Jira refuses to create issues of issue type 10010 in ITS without "Severity" ("Severity is required.", the wording Jira gave when a REST create left out a different required field), and "Severity" is no longer on the create screen "ITS incident create", so creating them through the UI is expected to fail (the UI create form was not tested); creates through the API or automation must set it; users in ITS no longer see the field on this screen when creating issues');
     // ITS has one screen scheme, so this is the create screen of every work type there
     expect(items(r, 'portal')[0]?.consequence).toBe('This is the create screen of every work type in ITS, so the request type form may lose the field');
     expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-31', objectId: '103', projectKeys: ['ITS'] });
@@ -30,11 +30,11 @@ describe('impactOf: removeFromScreen', () => {
     expect(items(r, 'screens')[1]?.consequence).toBe('Users in ITS no longer see the field on this screen when editing or viewing issues');
     const [resolve, escalate] = items(r, 'workflows');
     expect(resolve).toMatchObject({ effect: 'BREAKS', rule: 'F-30', objectId: 'its-incident/31', projectKeys: ['ITS'] });
-    expect(resolve?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Resolve" from Jira\'s screens on "10010" issues in ITS (which work type uses which workflow was not read): the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it');
+    expect(resolve?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Resolve" from Jira\'s screens on issues of issue type 10010 in ITS (which work type uses which workflow was not read): the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it');
     expect(escalate).toMatchObject({ effect: 'BREAKS', rule: 'F-30', objectId: 'its-incident/41', projectKeys: ['ITS'] });
     // a field-configuration site: E5 (a REST edit set a field on no screen) was seen on a field-schemes site only, and
     // classic Jira refuses a REST edit of a field off the edit screen, so the sentence does not offer it
-    expect(escalate?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Escalate" from Jira\'s screens on "10010" issues in ITS (which work type uses which workflow was not read): it has no screen of its own, and no edit screen there holds the field any more');
+    expect(escalate?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Escalate" from Jira\'s screens on issues of issue type 10010 in ITS (which work type uses which workflow was not read): it has no screen of its own, and no edit screen there holds the field any more');
     expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-31', objectId: '103' });
     expect(r.headline).toBe('Removing "Severity" from screen "ITS incident view and edit" breaks 2 things across 1 project; 1 thing may change.');
   });

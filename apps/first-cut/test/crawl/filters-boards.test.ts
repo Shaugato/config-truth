@@ -184,14 +184,15 @@ describe('boards stage', () => {
     const jira = fakeJira(boardRoutes);
     const first = fakeCtx(jira.fetch, { outOfTimeAfter: 1 });
     await seededBoards(first);
-    expect(await boardsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:1', count: 1 });
+    expect(await boardsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:list1:1', count: 1 });
     expect(await first.ctx.read('jqlFieldRefs')).toEqual([...FILTER_REFS, ...BOARD_REFS.slice(0, 2)]);
 
-    const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:1' });
+    const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:list1:1' });
     expect(await boardsStage.run(second.ctx)).toEqual({ done: true, count: 3 });
     expect((await second.ctx.read('boards')).map((b) => b.id)).toEqual(['1', '2', '3']);
     expect(await second.ctx.read('jqlFieldRefs')).toEqual([...FILTER_REFS, ...BOARD_REFS]);
     expect(jira.calls.filter((c) => c.includes('board/1/configuration'))).toHaveLength(1);
+    // the resume went on from the stored list: the boards were listed once
   });
 
   it('a 400 or 403 on a board\'s project list is a warning and an empty list', async () => {

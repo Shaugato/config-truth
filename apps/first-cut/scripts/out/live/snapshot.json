@@ -1,12 +1,12 @@
 {
-  "runId": "20261221T170603Z-vsfg",
-  "asOf": "2026-12-21T17:06:16.111Z",
+  "runId": "20261221T191917Z-qkqa",
+  "asOf": "2026-12-21T19:19:30.607Z",
   "stages": {
     "projects": {
       "stage": "projects",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:03.005Z",
-      "finishedAt": "2026-12-21T17:06:03.235Z",
+      "startedAt": "2026-12-21T19:19:17.060Z",
+      "finishedAt": "2026-12-21T19:19:17.384Z",
       "count": 4,
       "calls": 1,
       "warnings": [],
@@ -15,8 +15,8 @@
     "fields": {
       "stage": "fields",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:03.236Z",
-      "finishedAt": "2026-12-21T17:06:03.651Z",
+      "startedAt": "2026-12-21T19:19:17.384Z",
+      "finishedAt": "2026-12-21T19:19:17.814Z",
       "count": 70,
       "calls": 3,
       "warnings": [],
@@ -25,8 +25,8 @@
     "contexts": {
       "stage": "contexts",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:03.651Z",
-      "finishedAt": "2026-12-21T17:06:09.851Z",
+      "startedAt": "2026-12-21T19:19:17.814Z",
+      "finishedAt": "2026-12-21T19:19:23.868Z",
       "count": 73,
       "calls": 72,
       "warnings": [],
@@ -35,8 +35,8 @@
     "screens": {
       "stage": "screens",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:09.851Z",
-      "finishedAt": "2026-12-21T17:06:11.398Z",
+      "startedAt": "2026-12-21T19:19:23.868Z",
+      "finishedAt": "2026-12-21T19:19:25.304Z",
       "count": 45,
       "calls": 19,
       "warnings": [],
@@ -45,11 +45,12 @@
     "fieldSchemes": {
       "stage": "fieldSchemes",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:11.399Z",
-      "finishedAt": "2026-12-21T17:06:12.646Z",
+      "startedAt": "2026-12-21T19:19:25.305Z",
+      "finishedAt": "2026-12-21T19:19:27.027Z",
       "count": 5,
-      "calls": 16,
+      "calls": 21,
       "warnings": [
+        "fieldSchemes: Jira lists 2 custom fields as available in a project whose field scheme does not hold them (Jira makes some product fields available outside field schemes): Incident manager (customfield_10044) in ITS; Status pages (customfield_10043) in ITS",
         "fieldSchemes: 2 custom fields are in no field scheme and are available in no company-managed project: Design (customfield_10040), Vulnerability (customfield_10041)"
       ],
       "error": null
@@ -57,20 +58,20 @@
     "fieldConfigs": {
       "stage": "fieldConfigs",
       "status": "skipped",
-      "startedAt": "2026-12-21T17:06:12.647Z",
-      "finishedAt": "2026-12-21T17:06:12.648Z",
+      "startedAt": "2026-12-21T19:19:27.028Z",
+      "finishedAt": "2026-12-21T19:19:27.028Z",
       "count": 0,
       "calls": 0,
       "warnings": [
-        "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)"
+        "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here"
       ],
       "error": null
     },
     "workflows": {
       "stage": "workflows",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:12.649Z",
-      "finishedAt": "2026-12-21T17:06:13.660Z",
+      "startedAt": "2026-12-21T19:19:27.028Z",
+      "finishedAt": "2026-12-21T19:19:28.170Z",
       "count": 22,
       "calls": 8,
       "warnings": [],
@@ -79,8 +80,8 @@
     "filters": {
       "stage": "filters",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:13.660Z",
-      "finishedAt": "2026-12-21T17:06:13.893Z",
+      "startedAt": "2026-12-21T19:19:28.170Z",
+      "finishedAt": "2026-12-21T19:19:28.339Z",
       "count": 15,
       "calls": 1,
       "warnings": [],
@@ -89,8 +90,8 @@
     "boards": {
       "stage": "boards",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:13.893Z",
-      "finishedAt": "2026-12-21T17:06:15.336Z",
+      "startedAt": "2026-12-21T19:19:28.340Z",
+      "finishedAt": "2026-12-21T19:19:29.801Z",
       "count": 5,
       "calls": 12,
       "warnings": [],
@@ -99,8 +100,8 @@
     "requestTypes": {
       "stage": "requestTypes",
       "status": "done",
-      "startedAt": "2026-12-21T17:06:15.336Z",
-      "finishedAt": "2026-12-21T17:06:16.111Z",
+      "startedAt": "2026-12-21T19:19:29.801Z",
+      "finishedAt": "2026-12-21T19:19:30.607Z",
       "count": 4,
       "calls": 7,
       "warnings": [],

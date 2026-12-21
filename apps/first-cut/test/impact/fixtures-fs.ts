@@ -33,7 +33,7 @@ export const WORKFLOW = 'c99cf0d4-1660-47ef-8f48-4573ce890500';
 export const RULE = '01900000-0000-7000-8000-00000000a001';
 
 export const FIELD_CONFIGS_NOT_USED =
-  "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)";
+  "fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here";
 
 function field(id: string, name: string, type: string, schemaType: string, searcher: string, description: string, alias: string): FieldRec {
   const n = id.replace('customfield_', '');

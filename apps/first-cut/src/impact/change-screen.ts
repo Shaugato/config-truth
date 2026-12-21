@@ -4,7 +4,7 @@ import { FIELD_SCHEMES_REFUSAL } from './field-model';
 import { isAvailable, type Requirement, type ScreenChain, type SnapshotIndex } from './index';
 import {
   automationRuleSubject, automationRules, boardSubject, chainText, configItemSubject, isEditOrCreateAction, jqlSources, jqlSourceSubject,
-  orList, projectSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, unsureSchemeWords, workTypeWords, verdict, workflowProjectIds,
+  orList, projectSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, unsureSchemeWords, workTypeWords, issuesOfTypes, verdict, workflowProjectIds,
   ifWorkflowUsed, ruleHitOf, usageUnreadWords, workflowUsageUnreadWhy, hiddenLabels, ifHiddenLive, workflowHiddenProjects, transitionScreenEvidence, transitionObjectName, transitionTail,
 } from './dependents';
 import { hiddenMayHaveField } from './change-delete';
@@ -160,21 +160,30 @@ export function jqlTextItems(ix: SnapshotIndex, field: FieldRec, affected: reado
   return items;
 }
 
-/** The summary of an F-30 row: issues without a value can no longer complete the transition from Jira's screens (or may not). */
-function blockSummary(transition: string, fieldName: string, may: boolean): string {
+/**
+ * The summary of an F-30 row: issues without a value can no longer complete the transition from Jira's screens (or may
+ * not). `some`: the sentence names the work types the field is on in a project (inWords), so only some issues there
+ * are held up, and the summary says "Some issues".
+ */
+function blockSummary(transition: string, fieldName: string, may: boolean, some = false): string {
   const verb = may ? 'may no longer complete' : 'can no longer complete';
-  return fit(...named(fieldName, (f) => `Issues without ${f} ${verb} ${transition} from Jira's screens`),
-    `Issues without a value ${verb} the transition from Jira's screens`);
+  const who = some ? 'Some issues' : 'Issues';
+  return fit(...named(fieldName, (f) => `${who} without ${f} ${verb} ${transition} from Jira's screens`),
+    `${who} without a value ${verb} the transition from Jira's screens`);
 }
 
-/** 'issues' or 'Bug or Task issues' */
-export function issuesOfTypes(ix: SnapshotIndex, workTypeIds: string[] | 'all'): string {
-  return workTypeIds === 'all' ? 'issues' : `${workTypeWords(ix, workTypeIds)} issues`;
-}
+// 'issues', '"Bug" and "Task" issues', 'issues of issue type 10010' (dependents.ts, where workTypeWords is)
+export { issuesOfTypes };
+
+/**
+ * What a removeFromScreen workflow row adds when it names work types (inWords): the report's Not covered then says
+ * which work type uses which workflow was not read (text.ts WORKFLOW_WORK_TYPES_LINE; engine.ts impactOf looks for it).
+ */
+export const WORKFLOW_WORK_TYPES_NOT_READ = 'which work type uses which workflow was not read';
 
 /** Why the field is not available in the project, by field model: its field scheme, or its contexts. */
 function notAvailableWhy(ix: SnapshotIndex, field: FieldRec, projectId: string, key: string): string {
-  if (ix.fieldModel === 'fieldSchemes') {
+  if (ix.schemesSite) {
     const scheme = ix.schemeOfProject(projectId);
     if (!scheme) return `it uses no field scheme`;
     return scheme.fieldIds.includes(field.id)
@@ -190,6 +199,8 @@ function notAvailableWhy(ix: SnapshotIndex, field: FieldRec, projectId: string, 
  */
 export function unknownWhy(ix: SnapshotIndex, projectIds: readonly string[]): string {
   const keys = (ids: readonly string[]): string => keyList(ix.projectKeys(ids));
+  // a field-schemes site whose field schemes were not read: the contexts do not decide there, so they are not the reason
+  if (ix.schemesUnread) return "the crawl could not read the site's field schemes";
   if (ix.fieldModel !== 'fieldSchemes') return `the field's contexts were not all read, and none read covers ${keys(projectIds)}`;
   const several = projectIds.filter((p) => ix.unsureScheme(p));
   const none = projectIds.filter((p) => !ix.unsureScheme(p));
@@ -320,7 +331,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     // E5 (field-schemes site): with the field required in the project's scheme and on no create screen, Jira's create
     // metadata does not list it. Only when this was the project's only create screen; another create screen may still
     // hold it for the work types that use it
-    const createMeta = others.length === 0 && ix.fieldModel === 'fieldSchemes' ? ", and integrations that read Jira's create metadata are not told about it" : '';
+    const createMeta = others.length === 0 && ix.schemesSite ? ", and integrations that read Jira's create metadata are not told about it" : '';
     items.push(verdict('screens', 'BREAKS', 'F-26', subject,
       `${createRefused(what, project.key, field.name)}, and ${q(field.name)} is no longer on the create screen ${S}, ${UI_CREATE_EXPECTED_TO_FAIL(creating)}; creates through the API or automation must set it${createMeta}; ${unseen}`,
       // a fallback keeps the work types' limit ("some work types") whenever the sentence names work types. "the create
@@ -362,14 +373,19 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
     }
     const parts = [
       ...(whole.length > 0 ? [`in ${keyList(ix.projectKeys(whole))}`] : []),
-      ...[...some.entries()].map(([sig, ids]) => `on ${workTypeWords(ix, sig.split(','))} issues in ${keyList(ix.projectKeys(ids))}`),
+      ...[...some.entries()].map(([sig, ids]) => `on ${issuesOfTypes(ix, sig.split(','))} in ${keyList(ix.projectKeys(ids))}`),
     ];
-    return `${parts.join(' and ')}${some.size === 0 ? '' : ' (which work type uses which workflow was not read)'}`;
+    return `${parts.join(' and ')}${some.size === 0 ? '' : ` (${WORKFLOW_WORK_TYPES_NOT_READ})`}`;
   };
+  // whether inWords names work types for any of these projects (the field is on only some work types there)
+  const namesSomeTypes = (projectIds: readonly string[]): boolean => projectIds.some((p) => {
+    const a = ix.availabilityIn(field.id, p);
+    return a !== 'all' && a !== 'unknown' && a.length > 0;
+  });
   // E5: on a field-schemes site a REST edit still set a field that the project's scheme holds but no screen shows; on a
   // field-configuration site Jira refuses a REST edit of a field off the edit screen ("cannot be set. It is not on the
   // appropriate screen"), so nothing is claimed there
-  const restEdit = ix.fieldModel === 'fieldSchemes';
+  const restEdit = ix.schemesSite;
   const onFieldScreens = new Set(ix.screenUsesOf(field.id).map((u) => u.screenId));
 
   // a validator on the field other than a required-field one, on a transition whose own screen is the one losing the
@@ -480,7 +496,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       const doubtNote = doubt.length === 0 ? '' : `; in ${doubtKeys} it may block too, but whether the field is available there is unknown (${unknownWhy(ix, doubt)})`;
       items.push(verdict('workflows', 'BREAKS', 'F-30', subject,
         `Issues without a value in ${q(field.name)} can no longer complete transition ${t} from Jira's screens${inKeys}: the field it requires is no longer on the transition's screen${wf ? ', and no other edit screen there holds it' : ''}${rest}${doubtNote}${keepNote}`,
-        blockSummary(ref.transitionName, field.name, false)));
+        blockSummary(ref.transitionName, field.name, false, wf && namesSomeTypes(sure))));
       continue;
     }
     // the transition's own screen: one that holds the field still lets the user fill it there; one that does not, or
@@ -520,13 +536,20 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
       const rest = restEdit ? REST_EDIT_FIRST : '';
       add(verdict('workflows', 'BREAKS', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(sure) },
         `Issues without a value in ${q(field.name)} can no longer complete transition ${t} from Jira's screens ${inWords(sure)}: ${itsScreen}, and no edit screen there holds the field any more${rest}${doubtNote}${keepNote}`,
-        blockSummary(ref.transitionName, field.name, false)));
+        blockSummary(ref.transitionName, field.name, false, namesSomeTypes(sure))));
       continue;
     }
+    // where the crawl could not tell whether the field is available, issues there may never have had it on that screen,
+    // so the sentence says so, as the transition-screen rows above do; when that is every project named, "may"
+    const lackDoubt = lacking.filter((p) => holdsIn(p) === 'unknown');
+    const allDoubt = lacking.length > 0 && lackDoubt.length === lacking.length;
+    const lackDoubtNote = lackDoubt.length === 0 ? ''
+      : allDoubt ? `; whether the field is available there is unknown (${unknownWhy(ix, lackDoubt)})`
+        : `; whether the field is available in ${keyList(ix.projectKeys(lackDoubt))} is unknown (${unknownWhy(ix, lackDoubt)})`;
     add(verdict('workflows', 'MAY_CHANGE', 'F-30', { ...ruleRefSubject(ix, ref, field), projectKeys: ix.projectKeys(hit) }, lacking.length > 0
-      ? `Issues without a value in ${q(field.name)} can no longer get one on the edit screen ${inWords(lacking)}, so transition ${t} may block for them (${itsScreen}${restNote})${keepNote}`
+      ? `Issues without a value in ${q(field.name)} ${allDoubt ? 'may no longer be able to get one' : 'can no longer get one'} on the edit screen ${inWords(lacking)}, so transition ${t} may block for them (${itsScreen}${restNote})${lackDoubtNote}${keepNote}`
       : `${ownScreen !== null ? `Transition ${t}'s own screen ${ownScreen} does not hold the field` : unrecorded ? `Transition ${t} shows a screen the crawl did not record` : `Transition ${t} has no screen of its own`}, and this screen no longer offers ${q(field.name)} for edit${keepNote}`,
-      lacking.length > 0 ? blockSummary(ref.transitionName, field.name, true)
+      lacking.length > 0 ? blockSummary(ref.transitionName, field.name, true, namesSomeTypes(lacking))
         : fit(...named(field.name, (f) => `This screen no longer offers ${f} for edit before ${ref.transitionName}`), 'This screen no longer offers the field for edit before the transition')));
   }
 
@@ -607,7 +630,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
 
   // on a field-schemes site a REST edit or create as a user still set a field that was on no screen (jira-behaviour-evidence E5)
   const editOrCreate = new Set([...editProjects, ...createProjects]);
-  const consequence = ix.fieldModel === 'fieldSchemes'
+  const consequence = ix.schemesSite
     ? `The Edit/Create issue action may stop setting the field: Atlassian documents the rule log '${SET_FIELDS_ERROR}' for a field off the screen, but on this kind of site a REST edit still set a field that was on no screen ${RULE_NOT_RUN}`
     : `The Edit/Create issue action may no longer set a field that is off the project's edit or create screen; Atlassian documents the rule log '${SET_FIELDS_ERROR}' ${RULE_NOT_RUN}`;
   for (const { subject } of editCreateRulesIn(ix, field, editOrCreate)) {
@@ -624,7 +647,7 @@ export function removeFromScreenItems(ix: SnapshotIndex, field: FieldRec, screen
  * there (README removeFromScreen F-30 row).
  */
 export function unavailableNote(ix: SnapshotIndex, ref: WorkflowRuleRef): string {
-  if (ix.fieldModel === 'fieldSchemes') return 'where the field is not available, the validator skips it';
+  if (ix.schemesSite) return 'where the field is not available, the validator skips it';
   const where = 'where no context of the field covers the project';
   if (ref.ignoreContext === true) return `${where}, the validator skips it, so nothing changes there`;
   if (ref.ignoreContext === false) return `${where}, the validator already asked for a value no screen there gave, so nothing changes there`;
@@ -636,7 +659,7 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
   const config = ix.fieldConfigsById.get(configId);
   const configName = config?.name ?? `field configuration ${configId}`;
   const row = ix.configItemsOf(field.id).find((i) => i.configId === configId) ?? { configId, fieldId: field.id, isHidden: false, isRequired: false, renderer: null };
-  if (ix.fieldModel === 'fieldSchemes') {
+  if (ix.schemesSite) {
     // the resolver refuses this change here; if it is asked anyway, say why nothing is modelled
     items.push(verdict('fieldConfigs', 'NONE', 'F-10', configItemSubject(ix, row, field), FIELD_SCHEMES_REFUSAL, FIELD_SCHEMES_REFUSAL_SUMMARY));
     return items;

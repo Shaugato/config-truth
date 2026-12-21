@@ -59,6 +59,13 @@ describe('labels', () => {
     expect(reachLabel(2, 'fieldSchemes')).toBe('2 projects (field schemes)');
   });
 
+  it('reachLabel with the field model unknown: the count is the contexts\', never "global context" as if they decided', () => {
+    expect(reachLabel(-1, 'unknown')).toBe('All projects by its contexts (field model not known)');
+    expect(reachLabel(0, 'unknown')).toBe('No projects by its contexts (field model not known)');
+    expect(reachLabel(1, 'unknown')).toBe('1 project by its contexts (field model not known)');
+    expect(reachLabel(3, 'unknown')).toBe('3 projects by its contexts (field model not known)');
+  });
+
   it('every stage, the new fieldSchemes stage included, has a label and an explainer', () => {
     for (const st of STAGES) {
       expect(STAGE_LABEL[st]).toBeTruthy();
@@ -354,8 +361,8 @@ describe('crawl trace and coverage', () => {
     expect(isModelSkip({ ...st.stages.boards, status: 'skipped', warnings: ['boards: 403 on first call /rest/agile/1.0/board; no Jira Software'] })).toBe(false);
     expect(isModelSkip({ ...st.stages.fieldSchemes, status: 'skipped', warnings: ['fieldSchemes: 404 on first call /rest/api/3/config/fieldschemes; this site still uses field configurations'] })).toBe(true);
     expect(isModelSkip({ ...st.stages.fieldSchemes, status: 'skipped', warnings: ['fieldSchemes: 403 on first call /rest/api/3/config/fieldschemes'] })).toBe(false);
-    expect(modelSkipNote(st.stages.fieldConfigs)).toBe('Not used on this site: it uses field schemes, which the previous stage read. Jira no longer applies field configurations here.');
-    expect(modelSkipNote(st.stages.fieldSchemes)).toBe('Not used on this site: it still uses field configurations, which the next stage reads.');
+    expect(modelSkipNote(st.stages.fieldConfigs, st.stages.fieldSchemes)).toBe('Not used on this site: it uses field schemes, which the previous stage read. Jira no longer applies field configurations here.');
+    expect(modelSkipNote(st.stages.fieldSchemes, st.stages.fieldSchemes)).toBe('Not used on this site: it still uses field configurations, which the next stage reads.');
 
     const lines = traceLines(st, null);
     const fc = lines.filter((l) => l.stage === 'fieldConfigs');
@@ -366,6 +373,19 @@ describe('crawl trace and coverage', () => {
     const cov = { runId: 'r1', asOf: 'x', stages: Object.values(st.stages), automation: null, notCovered: [] };
     expect(fieldModelOfCoverage(cov)).toBe('fieldSchemes');
     expect(fieldModelOfCoverage(null)).toBe('unknown');
+  });
+
+  it('a Field configurations skip after a failed Field schemes stage never says the field schemes were read', () => {
+    const st = status();
+    st.stages.fieldSchemes = { ...st.stages.fieldSchemes, status: 'failed', startedAt: '2026-12-20T03:00:05.000Z', finishedAt: '2026-12-20T03:00:08.000Z', calls: 10, error: 'Jira answered 503 on /rest/api/3/config/fieldschemes/36/fields' };
+    st.stages.fieldConfigs = { ...st.stages.fieldConfigs, status: 'skipped', startedAt: '2026-12-20T03:00:08.000Z', finishedAt: '2026-12-20T03:00:08.000Z', calls: 1, warnings: ["fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes)."] };
+    const unread = 'Not used on this site: it runs Jira’s field schemes, but the Field schemes stage did not finish, so they were not read.';
+    expect(modelSkipNote(st.stages.fieldConfigs, st.stages.fieldSchemes)).toBe(unread);
+    for (const status of ['skipped', 'running', 'pending'] as const) expect(modelSkipNote(st.stages.fieldConfigs, { status })).toBe(unread);
+    const fc = traceLines(st, null).filter((l) => l.stage === 'fieldConfigs');
+    expect(fc).toHaveLength(1);
+    expect(fc[0]?.text).toBe('Field configurations: not used on this site: it runs Jira’s field schemes, but the Field schemes stage did not finish, so they were not read.');
+    expect(traceLines(st, null).some((l) => /previous stage read/.test(l.text))).toBe(false);
   });
 
   it('notCoveredLines: without a snapshot everything is never-read; with one, the engine\'s own lines with dates in words', () => {

@@ -119,3 +119,10 @@ export const ISSUE_TYPE_SCHEME_MAPPING_RAW = [
   { issueTypeSchemeId: '10000', issueTypeId: '10014' },
   { issueTypeSchemeId: '10000', issueTypeId: '10000' },
 ];
+
+/**
+ * GET /rest/api/3/field/search?type=custom&id=...&projectIds=<one project> (src/crawl/field-schemes.ts AVAILABILITY_PATH),
+ * answering that none of the fields asked about is available in the project: what the test site answers for a custom
+ * field that no field scheme a project uses holds (Severity asked for a project whose scheme does not hold it).
+ */
+export const NONE_AVAILABLE_RAW = { startAt: 0, maxResults: 50, total: 0, isLast: true, values: [] };

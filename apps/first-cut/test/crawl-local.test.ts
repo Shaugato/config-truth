@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { forgeLimitedKvs, main, parseArgs, plannedChanges, wholeFieldList, LOCAL_BUDGET_MS } from '../scripts/crawl-local';
+import { forgeLimitedKvs, main, parseArgs, plannedChanges, runLocalCrawl, wholeFieldList, LOCAL_BUDGET_MS } from '../scripts/crawl-local';
 import type { FieldOptions, FieldSummary } from '../src/api';
 import type { ResolverMethods } from '../src/resolver';
 import { fieldsListPage } from '../src/resolver-deps';
@@ -391,5 +391,40 @@ describe('wholeFieldList: the runner joins every fields.list page', () => {
     const answer = await wholeFieldList(methods);
     expect(answer.ok).toBe(false);
     if (!answer.ok) expect(answer.error.code).toBe('SNAPSHOT_CHANGED');
+  });
+});
+
+describe('runLocalCrawl when Jira\'s hourly app quota is spent', () => {
+  it('waits out the delayed wait events and goes on to done, as the Forge queue would', async () => {
+    let t = Date.parse('2026-12-22T09:50:00.000Z');
+    const jira = fakeJira(ROUTES);
+    let refused = 0;
+    const fetch: JiraFetch = async (path, init) => {
+      t += 100;
+      if (path.startsWith('/rest/api/3/field/customfield_10001/context') && refused === 0) {
+        refused += 1;
+        return { status: 429, headers: { get: (n: string) => (n.toLowerCase() === 'ratelimit-reason' ? 'jira-quota-global-based' : null) }, text: async () => '{}' };
+      }
+      return jira.fetch(path, init);
+    };
+    const slept: number[] = [];
+    const lines: string[] = [];
+    const r = await runLocalCrawl({
+      fetch, budgetMs: LOCAL_BUDGET_MS, reserveMs: 0, now: () => new Date(t), print: (l) => lines.push(l),
+      sleep: async (ms) => {
+        slept.push(ms);
+        t += ms;
+      },
+    });
+    expect(r.status.state).toBe('done');
+    expect(refused).toBe(1);
+    // the wait ran to 10:01 (the reset plus a minute) in delays of at most 900 s
+    expect(slept.length).toBeGreaterThanOrEqual(1);
+    expect(slept.every((ms) => ms <= 900_000)).toBe(true);
+    expect(t).toBeGreaterThanOrEqual(Date.parse('2026-12-22T10:01:00.000Z'));
+    expect(lines.some((l) => /delayed \d+ s \(the crawl is waiting for Jira\)/.test(l))).toBe(true);
+    // the wait came at the stage's first field, before any checkpoint: the stage started over after it and keeps only
+    // what it read after the wait, so it gets no "read across a wait" line (and its waiting line is gone)
+    expect(r.status.stages.contexts.warnings.filter((w) => /^contexts: (read across|waiting: )/.test(w))).toEqual([]);
   });
 });

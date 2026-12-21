@@ -4,7 +4,7 @@ import type { FieldRec, FieldSchemeRec, ProjectRec, Snapshot } from '../model/ty
 import { buildIndex, defaultSchemeItem, hasLiveProject, requestTypeHasField } from './index';
 import { deleteItems } from './change-delete';
 import { renameItems } from './change-rename';
-import { hideItems, removeFromScreenItems } from './change-screen';
+import { WORKFLOW_WORK_TYPES_NOT_READ, hideItems, removeFromScreenItems } from './change-screen';
 import { narrowContextItems } from './change-context';
 import { reachesSomeWorkTypes, removeFromFieldSchemeItems, removesFromWholeScheme, setRequiredInFieldSchemeItems } from './change-scheme';
 import { headline, notCovered, totalsOf } from './text';
@@ -58,13 +58,15 @@ export function fieldSummaries(snapshot: Snapshot): FieldSummary[] {
     for (const ref of ix.jqlRefsOf(field.id)) if (ref.sourceKind !== 'filter') boards.add(ref.sourceId);
     const contexts = ix.contextsOf(field.id);
     // on a field-schemes site every field has a global context; availability there comes from the field schemes
-    const available = ix.fieldModel === 'fieldSchemes' ? ix.fieldProjectIds(field.id).length : null;
+    // (field schemes not read on such a site: the company-managed projects, where it may be available)
+    const available = ix.schemesSite ? ix.fieldProjectIds(field.id).length : null;
     const projectReach = available !== null
       ? (available > 0 && available === snapshot.projects.length ? -1 : available)
       : contexts.some((c) => c.isGlobalContext) ? -1 : new Set(contexts.flatMap((c) => c.projectIds)).size;
     // the fieldConfigs slot counts field schemes on a field-schemes site: those with a live project that hold the field
-    // (each is a COSMETIC row in its delete and rename reports; a scheme no live project uses is a NONE row there and is
-    // not counted); elsewhere the configurations that hide or require it
+    // (each is a row in its delete report, COSMETIC, or MAY_CHANGE when the scheme requires the field on a work type of a
+    // project that uses it, and a COSMETIC row in its rename report; a scheme no live project uses is a NONE row there
+    // and is not counted); elsewhere the configurations that hide or require it
     const placements = ix.fieldModel === 'fieldSchemes'
       ? ix.fieldSchemesOf(field.id).filter(liveScheme).length
       : new Set(ix.configItemsOf(field.id).map((i) => i.configId)).size;
@@ -133,7 +135,13 @@ export function impactOf(snapshot: Snapshot, fieldId: string, change: ChangeSpec
   const scheme = change.kind === 'removeFromFieldScheme' || change.kind === 'setRequiredInFieldScheme' ? change : null;
   const ix = scheme === null ? null : buildIndex(snapshot);
   const wholeScheme = change.kind === 'removeFromFieldScheme' && ix !== null && removesFromWholeScheme(ix, fieldId, change.schemeId, change.workTypeIds);
-  const someWorkTypes = scheme !== null && ix !== null && reachesSomeWorkTypes(ix, fieldId, scheme.schemeId, scheme.workTypeIds);
+  // for a required-flag change, only the work types whose flag changes count (a work type already set the asked way is
+  // not reached)
+  // removeFromScreen: a workflow row that names the work types the field is available on in a project says the
+  // work-type mapping was not read (change-screen.ts inWords), and Not covered says so too
+  const someWorkTypes = scheme !== null && ix !== null
+    ? reachesSomeWorkTypes(ix, fieldId, scheme.schemeId, scheme.workTypeIds, scheme.kind === 'setRequiredInFieldScheme' ? scheme.required : undefined)
+    : change.kind === 'removeFromScreen' && items.some((i) => i.area === 'workflows' && i.consequence.includes(WORKFLOW_WORK_TYPES_NOT_READ));
   return {
     fieldId,
     fieldName,

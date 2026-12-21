@@ -56,7 +56,7 @@ import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_CONTEXT_REFUSAL, LOCKED_FIELD_REFUS
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
   EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
-  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
+  idleSchemesPhrase, idleSchemeUseNote, keptLine, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, schemesUnreadReachLabel, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
   rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
@@ -118,7 +118,7 @@ function normaliseOptions(
   v: FieldOptions | null,
 ): (FieldOptions &
   Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme' | 'liveDescription'>> &
-  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds' | 'idleSchemes'>) | null {
+  Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds' | 'idleSchemes' | 'schemesUnread'>) | null {
   if (!v) return null;
   const o = v as FieldOptions & Partial<FieldOptionsAnswer>;
   return {
@@ -137,6 +137,7 @@ function normaliseOptions(
     unlistedContextProjectIds: o.unlistedContextProjectIds ?? [],
     unreachedConfigIds: o.unreachedConfigIds ?? null,
     idleSchemes: o.idleSchemes ?? [],
+    schemesUnread: o.schemesUnread ?? false,
   };
 }
 
@@ -199,6 +200,10 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
    */
   const liveDescription: string | null | undefined = opts?.liveDescription;
   const model: FieldModel | null = opts ? opts.fieldModel : null;
+  // a field-schemes site whose field schemes the crawl could not read: field.options names the model 'unknown' and says
+  // so in the same answer (schemesUnread), so the lede and the notice never show the contexts' reach (which decides
+  // nothing there) while a second read is pending or after it failed, and the page spends no extra call on it
+  const schemesUnread = model === 'unknown' && opts?.schemesUnread === true;
   const screens = useMemo(() => opts?.screens ?? [], [opts]);
   const configs = useMemo(() => opts?.fieldConfigs ?? [], [opts]);
   const projects = useMemo(() => opts?.projects ?? [], [opts]);
@@ -531,15 +536,19 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
                     {grantsThroughAll ? ` through ${plural(holding.length, 'field scheme')}` : ''}
                   </>
                 )
+            ) : schemesUnread ? (
+              schemesUnreadReachLabel(summary.projectReach)
             ) : model !== null && contextsUnread ? (
               // the contexts the snapshot holds may miss some: their projects are not the field's reach
               'the projects it reaches are not known (its contexts could not all be read)'
             ) : model !== null ? (
               // field configurations, or a model the snapshot does not record: contexts decide where the field is available
+              // (with the model unknown the count is still the contexts', said with the model left open)
               <>
-                {reachLabel(summary.projectReach, model)}
+                {model === 'unknown' ? reachCountLabel(summary.projectReach) : reachLabel(summary.projectReach, model)}
                 {summary.projectReach > 0 && unlisted.length > 0 ? ` (${unlisted.length} the app cannot see)` : ''}
                 {summary.field.contextsCount !== null ? ` through ${plural(summary.field.contextsCount, 'context')}` : ''}
+                {model === 'unknown' ? ' (field model not known)' : ''}
               </>
             ) : options.load.state === 'error' ? (
               // the reach count is the engine's own; only what decides it (schemes or contexts) is unknown here
@@ -692,7 +701,11 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
           {chipLabel(c.k)}: {c.block}
         </p>
       ))}
-      {model === 'unknown' ? (
+      {schemesUnread ? (
+        <Notice kind="info">
+          This site runs Jira's field schemes, but the last crawl could not read them (the Field schemes stage did not finish), so only the changes that work the same way under field schemes and field configurations are offered. Run a new crawl to judge removing the field from a field scheme or requiring it.
+        </Notice>
+      ) : model === 'unknown' ? (
         <Notice kind="info">
           The snapshot does not say whether this site uses field schemes or field configurations (the Field schemes stage did not finish), so only the changes that work the same way under both are offered. Run a new crawl to judge hiding, requiring or limiting the field.
         </Notice>

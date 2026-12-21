@@ -7,6 +7,8 @@
 // read (transition-screens.ts). On both paths the system workflow "jira" also gets the projects on Jira's Default
 // Workflow Scheme (default-workflow-scheme.ts). Cursor (newer API only): `<seq>:<id of the last workflow read>`; a resume searches again from the
 // start, reads every workflow the store does not hold yet, and drops stored workflows (and their refs) no longer listed.
+// The search's points do not count toward the points checkpoint (StageContext.startPointsCount): a search that alone
+// costs CHECKPOINT_POINTS (src/crawl/long-wait.ts) would otherwise leave room for one workflow per invocation.
 import { JiraHttpError, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
 import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
@@ -198,6 +200,7 @@ export const workflowsStage: StageRunner = {
       return { done: true, count: 0 };
     }
     if (search === 'gone') return classicPath(ctx, known);
+    ctx.startPointsCount?.();
 
     const stored: WorkflowRec[] = ctx.cursor === null ? [] : await ctx.read('workflows');
     const storedRefs: WorkflowRuleRef[] = ctx.cursor === null ? [] : await ctx.read('workflowRuleRefs');

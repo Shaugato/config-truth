@@ -264,7 +264,7 @@ describe('runCrawlEvent', () => {
       s === 'fieldConfigs'
         ? runner('fieldConfigs', async (ctx) => {
             ctx.counter.calls += 1;
-            ctx.warn("fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes). The legacy field-configuration reads answer with stale data there (no project has a field configuration scheme)");
+            ctx.warn("fieldConfigs: not used on this site; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here");
             return { done: true, count: 0 };
           })
         : okRunner(s),
