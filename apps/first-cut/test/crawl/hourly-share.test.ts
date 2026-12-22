@@ -240,7 +240,7 @@ describe('a run that spends its hourly share', () => {
     expect(waiting?.stages.contexts.warnings).toEqual([line]);
     expect(line.startsWith(`contexts: waiting: ${SHARE_WAIT_CAUSE}`)).toBe(true);
     const wait = await store.getCrawlWait();
-    expect(wait).toMatchObject({ runId: 'r1', stage: 'contexts', cursor: '3', until: '2026-12-22T10:01:00.000Z', quota: true, pool: null, share: true, waits: 0, sameCursorWaits: 0, checkpointWaits: 1 });
+    expect(wait).toMatchObject({ runId: 'r1', stage: 'contexts', cursor: '3', until: '2026-12-22T10:01:00.000Z', quota: true, pool: null, share: true, waits: 0, sameCursorWaits: 0, checkpointWaits: 1, checkpointWaitKinds: { share: 1, quota: 0, asked: 0 } });
     expect(await store.getHourPoints()).toEqual({ hour: '2026-12-22T09', points: 22 });
     expect(q.queue.map((x) => x.event)).toEqual([{ runId: 'r1', stage: 'contexts', cursor: waitCursor(0, '3') }]);
     expect(q.delays[q.delays.length - 1]).toBe(MAX_EVENT_DELAY_S);
@@ -250,7 +250,8 @@ describe('a run that spends its hourly share', () => {
     for (let e = q.next(); e !== null; e = q.next()) await runCrawlEvent(e, deps);
     const done = await store.getCurrent();
     expect(done?.state).toBe('done');
-    expect(done?.stages.contexts.warnings).toEqual([waitedWarning('contexts', 1, true)]);
+    // a wait for the app's own share, not one Jira asked for: the line says so
+    expect(done?.stages.contexts.warnings).toEqual(['contexts: read across a wait for this site’s share of Jira’s hourly limit on this app’s calls, so what it read before and after the wait is from different times']);
     // after the wait: fields 4 to 6 only, read from 10:01
     const after = site.calls.slice(callsBefore);
     expect(after).toHaveLength(3);
@@ -364,9 +365,11 @@ describe('the share wait record and line', () => {
     const prior = { runId: 'r1', stage: 'contexts' as Stage, cursor: '7', until: '2026-12-22T09:01:00.000Z', quota: true, pool: 'global' as const, waits: 3, sameCursorWaits: 2, stageWaits: 2, checkpointWaits: 1 };
     expect(nextShareWait(prior, 'r1', 'contexts', '12', until)).toEqual({
       runId: 'r1', stage: 'contexts', cursor: '12', until: until.toISOString(), quota: true, pool: null, waits: 3, sameCursorWaits: 0, stageWaits: 3, checkpointWaits: 2, share: true,
+      // the prior record has no counts by kind: its one wait at a checkpoint is read as its own kind (Jira's quota)
+      checkpointWaitKinds: { share: 1, quota: 1, asked: 0 },
     });
     // another run's record counts for nothing
-    expect(nextShareWait({ ...prior, runId: 'r0' }, 'r1', 'boards', null, until)).toMatchObject({ waits: 0, sameCursorWaits: 0, stageWaits: 1, checkpointWaits: 0 });
+    expect(nextShareWait({ ...prior, runId: 'r0' }, 'r1', 'boards', null, until)).toMatchObject({ waits: 0, sameCursorWaits: 0, stageWaits: 1, checkpointWaits: 0, checkpointWaitKinds: { share: 0, quota: 0, asked: 0 } });
   });
 
   it('the next hour, with the margin, and the hour names', () => {

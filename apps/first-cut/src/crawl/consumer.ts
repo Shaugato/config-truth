@@ -20,9 +20,9 @@ import { JiraLongWaitError, longWaitCause, longWaitTime } from '../jira/fetch';
 import type { CrawlStatus, JqlFieldRef, Snapshot, Stage, StageMeta } from '../model/types';
 import { STAGES, STAGE_OUTPUTS } from '../model/types';
 import type { SnapshotStore } from '../store/snapshot-store';
-import { SKIP_MARKER, SKIP_MODEL_MARKER, addWarning } from './shared';
+import { SKIP_MARKER, SKIP_MODEL_MARKER, addWarning, placeWarning } from './shared';
 import {
-  CHECKPOINT_POINTS, HOURLY_SHARE_POINTS, MAX_SAME_CURSOR_WAITS, checkpointWaitsOf, dropWaitLines, nextCrawlWait, nextDelaySeconds, nextShareWait, parseWaitCursor, shareResumeTime,
+  CHECKPOINT_POINTS, HOURLY_SHARE_POINTS, MAX_RELIST_BOUND_SHARE_WAITS, MAX_SAME_CURSOR_WAITS, checkpointKindsOf, relistBound, relistBoundError, relistBoundWaitsOf, checkpointWaitsOf, dropWaitLines, nextCrawlWait, nextDelaySeconds, nextShareWait, parseWaitCursor, shareResumeTime,
   shareWaitingWarning, showWaited, showWaiting, stoppedAfterWaitsError, utcHourOf, waitCursor, waitingWarning, waitsSpent,
 } from './long-wait';
 import type { CrawlWait } from '../store/snapshot-store';
@@ -169,7 +169,7 @@ export async function markRunFailed(store: SnapshotStore, runId: string, err: un
     // a run whose core stage did not complete is never published, so only a completed run gets the reason
     if (CORE_STAGES.every((s) => status.stages[s].status === 'done')) {
       const lastStage = STAGES[STAGES.length - 1]!;
-      status.stages[lastStage].warnings.push(publishFailedWarning(lastStage, line));
+      placeWarning(status.stages[lastStage].warnings, publishFailedWarning(lastStage, line));
     }
   }
   status.state = 'failed';
@@ -247,6 +247,14 @@ async function takeWaitEvent(
     return 'ignored';
   }
   const wait = await deps.store.getCrawlWait();
+  // Start a new crawl may have replaced the run since its status was read (it clears the expected-event and wait
+  // records, then writes the new run): read the current run again before anything is written, so this event never
+  // writes the replaced run back over the new one (src/resolver.ts crawl.start, confirmStarted)
+  const current = await deps.store.getCurrent();
+  if (!current || current.runId !== event.runId || current.state !== 'running') {
+    log(`wait event for ${event.runId} at ${event.stage} (hop ${hop.hop}) ignored: current run is ${current?.runId ?? 'none'}${current && current.runId === event.runId ? ` (${current.state})` : ''}`);
+    return 'ignored';
+  }
   const now = deps.now();
   const until = wait !== null && wait.runId === event.runId ? new Date(wait.until) : now;
   if (now.getTime() < until.getTime()) {
@@ -260,7 +268,8 @@ async function takeWaitEvent(
   await deps.store.clearExpectedEvent();
   // the waited line only when the stage kept records from before a wait (some wait of it came at a checkpoint)
   const mine = wait !== null && wait.runId === event.runId;
-  showWaited(meta, mine ? checkpointWaitsOf(wait) : hop.cursor !== null ? 1 : 0, mine ? wait.quota : true);
+  // with no record of the wait its cause is not known, so the waited line names none
+  showWaited(meta, mine ? checkpointWaitsOf(wait) : hop.cursor !== null ? 1 : 0, mine ? checkpointKindsOf(wait) : null);
   log(`${event.stage}: the wait for Jira is over; going on from ${hop.cursor === null ? 'the start of the stage' : `checkpoint ${hop.cursor}`}`);
   return 'wake';
 }
@@ -291,14 +300,16 @@ async function waitForJira(deps: ConsumerDeps, status: CrawlStatus, stage: Stage
  * Makes the run wait because this installation spent its hourly share of Jira's pool (src/crawl/long-wait.ts
  * HOURLY_SHARE_POINTS): `stage` goes on from `cursor` (a checkpoint it returned; null: it has not started) after the next
  * UTC hour starts. Nothing read is dropped, so the stage's warnings stay; it gets the share's waiting line; ct:crawl:wait
- * records the wait (not counted toward MAX_WAITS or MAX_SAME_CURSOR_WAITS); the first wait event is recorded and pushed,
- * delayed.
+ * records the wait (not counted toward MAX_WAITS or MAX_SAME_CURSOR_WAITS; `relistBoundWaits` as nextShareWait takes it);
+ * the first wait event is recorded and pushed, delayed.
  */
-async function waitForShare(deps: ConsumerDeps, status: CrawlStatus, stage: Stage, cursor: string | null, share: number, spent: number, log: (l: string) => void): Promise<void> {
+async function waitForShare(
+  deps: ConsumerDeps, status: CrawlStatus, stage: Stage, cursor: string | null, share: number, spent: number, log: (l: string) => void, relistBoundWaits?: number,
+): Promise<void> {
   const meta = status.stages[stage];
   const now = deps.now();
   const until = shareResumeTime(now);
-  const w = nextShareWait(await deps.store.getCrawlWait(), status.runId, stage, cursor, until);
+  const w = nextShareWait(await deps.store.getCrawlWait(), status.runId, stage, cursor, until, relistBoundWaits);
   showWaiting(meta, shareWaitingWarning(stage, share, until, now, cursor !== null));
   status.lastEventAt = now.toISOString();
   await save(deps, status);
@@ -505,12 +516,28 @@ export async function runCrawlEvent(event: CrawlEvent, deps: ConsumerDeps): Prom
     }
     status.lastEventAt = clock().toISOString();
     await save(deps, status);
-    if (checkpoint !== null) {
-      if (shareSpent()) {
-        log(`${stage}: checkpoint at ${checkpoint} after ${counter.calls} calls`);
-        await waitForShare(deps, status, stage, checkpoint, share, hourPoints(), log);
+    if (checkpoint !== null && shareSpent()) {
+      log(`${stage}: checkpoint at ${checkpoint} after ${counter.calls} calls`);
+      // a stage held back by listing its input again in every hour's share fails rather than wait without end
+      // (src/crawl/long-wait.ts relistBound)
+      const held = relistBound(stagePointsBase, counter.points ?? 0, share);
+      const relisted = held ? relistBoundWaitsOf(await deps.store.getCrawlWait(), status.runId, stage) + 1 : 0;
+      if (relisted < MAX_RELIST_BOUND_SHARE_WAITS) {
+        await waitForShare(deps, status, stage, checkpoint, share, hourPoints(), log, relisted);
         return { ran, handedOver: true };
       }
+      meta.status = 'failed';
+      meta.finishedAt = clock().toISOString();
+      dropWaitLines(meta);
+      keepStopLines(meta, stopLines);
+      meta.error = relistBoundError(stagePointsBase, share, relisted);
+      log(`${stage}: failed: ${meta.error}`);
+      await dropFailedStageRecords(deps.store, status.runId, stage, meta, log);
+      status.lastEventAt = clock().toISOString();
+      await save(deps, status);
+      checkpoint = null;
+    }
+    if (checkpoint !== null) {
       log(`${stage}: checkpoint at ${checkpoint} after ${counter.calls} calls; handing over`);
       await handOver(deps, { runId: status.runId, stage, cursor: checkpoint });
       return { ran, handedOver: true };
@@ -615,7 +642,7 @@ async function stopForLongWait(deps: ConsumerDeps, status: CrawlStatus, failedSt
     if (s === failedStage || isTerminal(m)) continue;
     m.status = 'skipped';
     m.finishedAt = at;
-    m.warnings.push(longWaitSkipWarning(s, e));
+    placeWarning(m.warnings, longWaitSkipWarning(s, e));
   }
   status.lastEventAt = at;
   log(`run ${status.runId} stopped at ${failedStage}: ${longWaitStageError(e)}`);

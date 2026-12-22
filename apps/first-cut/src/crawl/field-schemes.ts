@@ -49,8 +49,8 @@ import type { FieldRec, FieldSchemeItem, FieldSchemeRec, ProjectRec, ProjectWork
 import { FIELD_SCHEMES_SEEN_WARNING_START } from '../impact/schemes-site';
 import type { StageContext, StageRunner } from './stage';
 import {
-  EXPERIMENTAL_API, SKIP_MARKER, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectItem, cursorIndex, fetchOpts, idStr, isCustomFieldId, isItemMissOrForbidden,
-  isSkipStatus, mergeByKey, num, str, uniq,
+  EXPERIMENTAL_API, SKIP_MARKER, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectItem, cursorIndex, droppedWarningCount, fetchOpts, idStr, isCustomFieldId,
+  isItemMissOrForbidden, isSkipStatus, mergeByKey, num, str, uniq,
 } from './shared';
 
 export const SCHEME_PAGE = 100;
@@ -254,9 +254,6 @@ export function unseenProjectWarning(scheme: Pick<FieldSchemeRec, 'id' | 'name'>
 }
 
 const UNSEEN_PROJECT_RE = /^fieldSchemes: no project [^;]*? is visible to the app, but it uses field scheme (\S+) \(/;
-/** src/crawl/shared.ts addWarning: past the warning cap, the stage's last warning counts the warnings it did not keep. */
-const WARNINGS_DROPPED_RE = /^… and \d+ more warnings? not kept$/;
-
 /**
  * For the impact engine: the ids of the field schemes that a live project the app cannot see uses (from the
  * fieldSchemes stage's warnings), and whether the stage dropped warnings past the cap, so any scheme with no recorded
@@ -268,8 +265,9 @@ export function unseenProjectSchemeIds(warnings: readonly string[]): { schemeIds
     const m = UNSEEN_PROJECT_RE.exec(w);
     if (m?.[1] !== undefined) schemeIds.add(m[1]);
   }
-  const last = warnings[warnings.length - 1];
-  return { schemeIds, maybeMore: last !== undefined && WARNINGS_DROPPED_RE.test(last) };
+  // the counting line wherever it is (src/crawl/shared.ts droppedWarningCount): a list an earlier version stored can
+  // have the stage's waited line after it
+  return { schemeIds, maybeMore: droppedWarningCount(warnings) > 0 };
 }
 
 const UNSEEN_PROJECT_IDS_RE = /^fieldSchemes: no project (?:\S+ \((\d+)\)|(\d+)) is visible to the app, but it uses field scheme (\S+) \(/;

@@ -9,7 +9,7 @@ import { fakeCtx, seed } from './fake-ctx';
 import { fakeJira } from './fake-jira';
 import type { Route } from './fake-jira';
 
-const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions';
+const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions&orderBy=created';
 const WF1_ID = '3a1b2c3d-0000-4000-8000-000000000001';
 const WF1 = `/rest/api/3/workflow/${WF1_ID}`;
 

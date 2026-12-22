@@ -922,6 +922,32 @@ export const DELETE_IDLE_JQL_VERDICT: OpenVerdict<[gone: string, board: boolean]
 };
 
 /**
+ * delete x an automation rule that uses a field no field scheme a live project uses holds [E3, E2d]: Jira already
+ * refuses to set such a field on edit and create ("cannot be set"), issue reads leave its values out, and JQL validation
+ * already reports it unknown, so a trigger watching it may already not fire and the rule's other parts that use it may
+ * already fail. What the delete changes for such a rule was not tested (no rule was run), so MAY_CHANGE, never BREAKS.
+ * `what`: the parts' own words (change-delete.ts idleRuleParts); the caller adds IDLE_UNSEEN_DOUBT when it applies.
+ */
+export const DELETE_IDLE_AUTOMATION = {
+  effect: 'MAY_CHANGE',
+  consequence: (what: string): string => `No field scheme a live project uses holds the field, so Jira already refuses to set it on edit and create, issue reads already leave its values out, and JQL already does not know it: ${what}; what the delete changes for the rule was not tested ${RULE_NOT_RUN}`,
+  summary: (trigger: boolean): string => (trigger
+    ? 'Its trigger may already not fire, what the delete changes was not tested'
+    : 'Its parts may already fail, what the delete changes was not tested'),
+} as const;
+
+/**
+ * delete x an automation rule that uses a field whose availability the crawl could not settle (fieldsMaybeUnknownToJql):
+ * what holds if no project has the field (unsettled-jql.ts UNSETTLED_IF_UNUSED's place), and the row's summary.
+ */
+export const DELETE_UNSETTLED_AUTOMATION = {
+  ifUnused: (trigger: boolean): string => `Jira already refuses to set the field on edit and create and JQL already does not know it, so ${trigger ? 'the rule may already not run' : 'the parts that use it may already fail or behave differently'}, and what the delete changes for the rule was not tested`,
+  summary: (field: string, trigger: boolean): string => (trigger
+    ? fit(...named(field, (f) => `The rule may stop running once ${f} is deleted (availability not known)`), 'The rule may stop running once the field is deleted (availability not known)')
+    : fit(...named(field, (f) => `A part of the rule may fail once ${f} is deleted (availability not known)`), 'A part of the rule may fail once the field is deleted (availability not known)')),
+} as const;
+
+/**
  * rename x a JQL text that names, by name, a field no field scheme a live project uses holds [E3, E1]: JQL already does
  * not know the field, so the rename changes nothing there now; the saved JQL is never rewritten [E1], so if the field is
  * added back to a field scheme a live project uses, the old name no longer names it. MAY_CHANGE for that. Args: Jira's
@@ -935,8 +961,8 @@ export const RENAME_IDLE_JQL_VERDICT: OpenVerdict<[gone: string, who: string], [
 };
 
 /**
- * Added to every idle row (DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, RENAME_IDLE_JQL_VERDICT, the rename
- * automation part) when a live project the app cannot see uses a field scheme (jql-scope.ts idleUnseenDoubt): the crawl
+ * Added to every idle row (DELETE_IDLE_DATA_VERDICT, DELETE_IDLE_JQL_VERDICT, DELETE_IDLE_AUTOMATION,
+ * RENAME_IDLE_JQL_VERDICT, the rename automation part) when a live project the app cannot see uses a field scheme (jql-scope.ts idleUnseenDoubt): the crawl
  * asked only the projects it can see whether Jira makes the field available outside their field scheme, as it does for
  * some product fields (docs/field-schemes.md 2.5), so the field may be in use, and known to JQL, through that project.
  */

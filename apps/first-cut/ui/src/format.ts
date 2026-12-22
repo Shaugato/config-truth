@@ -790,14 +790,24 @@ export function failedRunOutcome(runId: string, latestRunId: string | null): str
 
 /**
  * The activity trace of a crawl, oldest first (newest at the bottom), built only from the status record and, for a
- * failed run's last line, the run the stored snapshot is from (crawl.status latestRunId).
+ * failed run's last line, the run the stored snapshot is from (crawl.status latestRunId). A stage that has not started
+ * has no line, except the waiting line of a running run that waits before starting it (src/crawl/consumer.ts puts the
+ * wait on this site's share of Jira's hourly limit on the next stage when the share is spent between stages), timed at
+ * the run's last sign of life, as a wait at a checkpoint shows under its running stage.
  */
 export function traceLines(status: CrawlStatus | null, latestRunId: string | null): TraceLine[] {
   if (!status) return [];
   const lines: TraceLine[] = [{ at: status.startedAt, stage: null, kind: 'run', status: 'running', text: `run ${status.runId} queued` }];
   for (const stage of STAGES) {
     const m = status.stages[stage];
-    if (m.status === 'pending') continue;
+    if (m.status === 'pending') {
+      if (status.state !== 'running') continue;
+      const label = STAGE_LABEL[stage];
+      for (const w of m.warnings) {
+        if (w.startsWith(`${stage}: waiting: `)) lines.push({ at: status.lastEventAt ?? status.startedAt, stage, kind: 'warning', status: 'pending', text: `${label}: ${warningText(stage, w)}` });
+      }
+      continue;
+    }
     const label = STAGE_LABEL[stage];
     if (m.status === 'running') {
       lines.push({ at: m.startedAt, stage, kind: 'stage', status: 'running', text: `${label}: reading\u2026 ${m.calls} calls so far, ${m.count} records` });

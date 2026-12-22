@@ -259,7 +259,7 @@ describe('a run that waits for Jira', () => {
     const done = await store.getCurrent();
     expect(done?.state).toBe('done');
     expect(done?.stages.contexts.status).toBe('done');
-    expect(done?.stages.contexts.warnings).toEqual([waitedWarning('contexts', 1, true)]);
+    expect(done?.stages.contexts.warnings).toEqual([waitedWarning('contexts', 1, { share: 0, quota: 1, asked: 0 })]);
     expect(done?.stages.contexts.warnings[0]).toBe('contexts: read across a wait for Jira’s hourly limit on this app’s calls, so what it read before and after the wait is from different times');
     // after the wait the stage went on at field 4: fields 1-3 were not read again
     const after = site.calls.slice(callsBefore);

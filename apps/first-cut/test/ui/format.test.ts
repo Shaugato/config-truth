@@ -332,6 +332,21 @@ describe('crawl trace and coverage', () => {
     expect(traceLines(null, null)).toEqual([]);
   });
 
+  it('traceLines: a run waiting on the site\'s share before its next stage starts shows the wait as its last line', () => {
+    const st = status();
+    st.stages.contexts = { ...st.stages.contexts, status: 'done', finishedAt: '2026-12-20T03:00:09.000Z' };
+    const line = 'screens: waiting: this site\u2019s share of Jira\u2019s hourly limit on this app\u2019s calls is used up (15,000 points this hour); the crawl starts this stage after 04:01 UTC';
+    st.stages.screens = { ...st.stages.screens, warnings: [line] };
+    st.lastEventAt = '2026-12-20T03:00:09.500Z';
+    const lines = traceLines(st, null);
+    expect(lines.at(-1)).toEqual({ at: '2026-12-20T03:00:09.500Z', stage: 'screens', kind: 'warning', status: 'pending', text: `Screens: ${line.slice('screens: '.length)}` });
+    // a pending stage's other lines stay out, and a run that has ended shows no wait
+    st.stages.screens.warnings = ['screens: something else'];
+    expect(traceLines(st, null).some((l) => l.stage === 'screens')).toBe(false);
+    st.stages.screens.warnings = [line];
+    expect(traceLines({ ...st, state: 'failed', finishedAt: '2026-12-20T03:01:00.000Z' }, null).some((l) => l.stage === 'screens')).toBe(false);
+  });
+
   it('traceLines: a finished or failed run ends with its line', () => {
     const done = { ...status(), state: 'done' as const, finishedAt: '2026-12-20T03:01:00.000Z' };
     expect(traceLines(done, 'r1').at(-1)?.text).toBe('run r1 finished; snapshot stored');

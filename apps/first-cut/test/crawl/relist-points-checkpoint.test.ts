@@ -2,8 +2,9 @@
 // reading item by item. Jira charges 1 point per call plus 1 per object returned, so listing 10,500 boards costs about
 // 10,700 points. Were that listing counted toward the checkpoint, and made again on every resume, each invocation
 // would read one board and the stage would never finish. The boards stage stores its list at the first checkpoint and
-// goes on from it; the workflows stage (and boards, after listing) start the points count once the list is read
-// (StageContext.startPointsCount).
+// goes on from it, and starts the points count once the list is read (StageContext.startPointsCount). The workflows
+// stage reads its search a page at a time and goes on from a list position, so it lists nothing again and its pages
+// count toward the checkpoint like any other read.
 import { describe, expect, it } from 'vitest';
 import { boardsStage } from '../../src/crawl/boards';
 import type { ConsumerDeps, CrawlEvent } from '../../src/crawl/consumer';
@@ -158,8 +159,8 @@ describe('the consumer: points spent before startPointsCount do not count toward
   });
 });
 
-describe('workflows: the search is not counted toward the points checkpoint', () => {
-  const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions';
+describe('workflows: the search pages count toward the points checkpoint', () => {
+  const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions&orderBy=created';
   const WF1 = '/rest/api/3/workflow/3a1b2c3d-0000-4000-8000-000000000001';
   const WF2 = '/rest/api/3/workflow/3a1b2c3d-0000-4000-8000-000000000002';
   const statusesOf = (values: readonly unknown[]) => {
@@ -176,16 +177,16 @@ describe('workflows: the search is not counted toward the points checkpoint', ()
     { path: '/rest/api/3/workflowscheme', paged: { items: WORKFLOW_SCHEMES_RAW, style: 'offset', pageSize: 1 } },
   ];
 
-  it('starts the points count right after the search, before any workflow is read', async () => {
+  it('does not mark a list to leave out of the count: the search is read a page at a time between the workflows', async () => {
     const jira = fakeJira(routes);
     const f = fakeCtx(jira.fetch);
     await seed(f, 'fields', FIELDS);
     const marks: string[][] = [];
     f.ctx.startPointsCount = () => void marks.push([...jira.calls]);
-    await workflowsStage.run(f.ctx);
-    expect(marks).toHaveLength(1);
-    expect(marks[0]!.length).toBeGreaterThan(0);
-    expect(marks[0]!.every((c) => c.startsWith(V2_PATH))).toBe(true);
-    expect(jira.calls.slice(marks[0]!.length).some((c) => c.startsWith(V2_PATH))).toBe(false);
+    expect(await workflowsStage.run(f.ctx)).toEqual({ done: true, count: 2 });
+    expect(marks).toEqual([]);
+    // the second search page is read after the first workflow's usage reads
+    const second = jira.calls.findIndex((c) => c.startsWith(`${V2_PATH}&startAt=1`));
+    expect(jira.calls.slice(0, second).some((c) => c.startsWith(`${WF1}/projectUsages`))).toBe(true);
   });
 });

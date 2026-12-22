@@ -72,6 +72,7 @@ import { STAGES, STAGE_OUTPUTS, emptySnapshot } from '../model/types';
 import { hasAccountIdOrEmail, redactJqlUsers } from '../crawl/jql-redact';
 import type { KvsLike } from './kvs';
 import type { HourPoints } from '../crawl/long-wait';
+import { keepCountingLineLast } from '../crawl/shared';
 
 export const CHUNK_BYTES = 150_000;
 const KEY_CURRENT = 'ct:crawl:current';
@@ -112,6 +113,24 @@ export interface CrawlWait {
    * version wrote.
    */
   share?: boolean;
+  /**
+   * checkpointWaits counted by what each wait was for (src/crawl/long-wait.ts checkpointKindsOf), so the stage's waited
+   * line names the right cause. Absent in a record an earlier version wrote.
+   */
+  checkpointWaitKinds?: WaitKinds;
+  /**
+   * How many waits in a row for this installation's hourly share came after an invocation in which the stage spent at
+   * least half the share listing its input again and read almost nothing past that list (src/crawl/long-wait.ts
+   * relistBound). Absent (0) in a wait Jira asked for and in a record an earlier version wrote.
+   */
+  relistBoundWaits?: number;
+}
+
+/** Waits counted by kind: this installation's hourly share (share), Jira's hourly quota (quota), a long Retry-After (asked). */
+export interface WaitKinds {
+  share: number;
+  quota: number;
+  asked: number;
 }
 
 /** The queue event the crawl chain expects next (see ct:crawl:next above). */
@@ -338,6 +357,7 @@ function cutLine(w: string): string {
  * the stage's own counting line). Only a reader that cannot get the full list back ever sees it.
  */
 export function inlineWarnings(warnings: readonly string[]): string[] {
+  warnings = countingLineLast(warnings);
   const lastLine = warnings[warnings.length - 1];
   const overflow = lastLine === undefined ? null : OVERFLOW_RE.exec(lastLine);
   const lines = overflow ? warnings.slice(0, -1) : warnings;
@@ -353,6 +373,31 @@ export function inlineWarnings(warnings: readonly string[]): string[] {
   const n = lines.length - out.length + (overflow ? Number(overflow[1]) : 0);
   if (n > 0) out.push(`… and ${n} more warning${n === 1 ? '' : 's'} not kept`);
   return out;
+}
+
+/**
+ * The warnings with the stage's counting line (`… and N more warnings not kept`) last: a status an earlier version
+ * stored can have a stage's waited line after it, and every reader looks for it as the last line. The same array when
+ * it is already last (or there is none); never changes `warnings`.
+ */
+function countingLineLast(warnings: readonly string[]): readonly string[] {
+  const copy = [...warnings];
+  keepCountingLineLast(copy);
+  return copy.every((w, i) => w === warnings[i]) ? warnings : copy;
+}
+
+/** A status whose stages' warnings each have their counting line last (countingLineLast); the same status when they do. */
+function withCountingLinesLast(status: CrawlStatus): CrawlStatus {
+  let stages: CrawlStatus['stages'] | null = null;
+  for (const s of STAGES) {
+    const meta = status.stages[s];
+    if (!meta || !Array.isArray(meta.warnings)) continue;
+    const warnings = countingLineLast(meta.warnings);
+    if (warnings === meta.warnings) continue;
+    stages ??= { ...status.stages };
+    stages[s] = { ...meta, warnings: [...warnings] };
+  }
+  return stages ? { ...status, stages } : status;
 }
 
 /** FNV-1a of a text, to tell whether the warnings kept outside already hold this list. */
@@ -597,7 +642,9 @@ export class SnapshotStore {
    * (StoredValueIncompleteError), is thrown: it is never answered as the short copy.
    */
   private async unpackStatus(stored: StoredStatus, owner: StatusOwner): Promise<{ status: CrawlStatus; missing: Stage[] }> {
-    const { warningsOutside, ...status } = stored;
+    const { warningsOutside, ...stillStored } = stored;
+    // every stage's counting line last, as every reader expects (a status an earlier version stored may not have it so)
+    const status = withCountingLinesLast(stillStored);
     if (!Array.isArray(warningsOutside) || warningsOutside.length === 0) return { status, missing: [] };
     const stages = { ...status.stages };
     const missing: Stage[] = [];
@@ -607,7 +654,7 @@ export class SnapshotStore {
         const s = stage as Stage;
         if (!stages[s]) return;
         const full = await this.readWarnings(owner, status.runId, s);
-        if (full) stages[s] = { ...stages[s], warnings: full };
+        if (full) stages[s] = { ...stages[s], warnings: [...countingLineLast(full)] };
         else {
           stages[s] = { ...stages[s], warnings: [...stages[s].warnings] };
           missing.push(s);

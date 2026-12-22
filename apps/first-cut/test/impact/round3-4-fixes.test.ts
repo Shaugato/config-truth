@@ -104,7 +104,7 @@ describe('a board on a filter that names no project keeps the field-value narrow
     expect(new Set(find(after, 'filter', QFILTER.byImpact)?.projectKeys)).toEqual(new Set(['APPS', 'ITS']));
     const board = find(after, 'board', '99');
     expect(new Set(board?.projectKeys)).toEqual(new Set(['APPS', 'ITS']));
-    expect(board?.what).toContain(boardOpenNarrowNote('Severity', ['APPS', 'ITS']));
+    expect(board?.what).toContain(boardOpenNarrowNote('Severity', ['APPS', 'ITS'], true));
     expect(board?.what).not.toContain(BOARD_OPEN_NOTE);
     expect(after.headline).toContain('across 2 projects');
     // a filter that can return issues from anywhere still gives every project and the old note (board 43, Target release date: <= is a value test, and every project has the field)
@@ -124,7 +124,7 @@ describe('F-13 is BREAKS only when the board\'s location loses the field', () =>
     expect(platform?.consequence).toBe(`"Story Points" leaves APPS, so the board's estimates of issues from APPS may stop; the field stays in PAPI, where the board is located (which issues the board shows from APPS was not read)`);
     const apps = items(r, 'boards').find((i) => i.objectId === QBOARD.apps && i.rule === 'F-13');
     expect(apps).toMatchObject({ effect: 'BREAKS', rule: 'F-13' });
-    expect(apps?.consequence).toBe('Board "APPS board" estimates with a field APPS no longer has');
+    expect(apps?.consequence).toBe('"Story Points" leaves APPS, so no project whose issues the board shows has the field afterwards: estimates can no longer be entered or seen on its issues (issue views, edit and create drop the field there), and its estimation statistic, sprint commitment and velocity figures are expected to stop; the values stay stored and JQL still matches them, but what a board\'s estimates do with such hidden values was not tested');
     expect(read('README.md')).toContain('board estimating or ranking with the field located in a project outside R that shows issues from projects of R');
   });
 });
@@ -221,7 +221,7 @@ describe('the narrowing to where the field is available states its limit (hidden
     // Target release date is available in every project: nothing to say
     const td = items(impactOf(fs(), QF.targetRelease, { kind: 'delete' }), 'data')[0];
     expect(td?.consequence).not.toContain(HIDDEN_VALUES_ELSEWHERE);
-    expect(boardOpenNarrowNote('Severity', ['APPS'])).toContain('issues in other projects may still hold hidden values in it, which JQL still matches');
+    expect(boardOpenNarrowNote('Severity', ['APPS'], true)).toContain('issues in other projects may still hold hidden values in it, which JQL still matches');
     const readme = read('README.md');
     expect(readme).toContain('That is the\nlimit of the narrowing: it reads where the field is available now.');
     expect(readme).toContain('`cf[10123] = Gold` kept returning SUPON-1 and SUPON-3');

@@ -1164,12 +1164,22 @@ const BOARD_OPEN_LEAD = 'its filter does not limit the projects';
 export const BOARD_OPEN_NOTE = `${BOARD_OPEN_LEAD}, so the board can show issues from every project`;
 
 /**
- * Said instead of BOARD_OPEN_NOTE when the board's JQL can match only issues holding a value in the field: it names the
- * projects where the field is available. Values stored in a project whose field scheme no longer holds the field are
- * hidden there but still match JQL [E2], and the snapshot does not record them, so the note says so.
+ * What a note that names the projects where the field is available says of the other projects. On a site that runs
+ * field schemes (or whose field model was not read: SnapshotIndex.schemesSite), values stored in a project whose field
+ * scheme no longer holds the field are hidden there but still match JQL [E2], and the snapshot does not record them. On
+ * a field-configurations site nothing was read or tested about values outside the field's contexts, so the note says so
+ * instead of stating the field-schemes result.
  */
-export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[], lead: string = BOARD_OPEN_LEAD, maybe = false): string =>
-  `${lead}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is ${maybe ? 'or may be ' : ''}available (issues in other projects may still hold hidden values in it, which JQL still matches)`;
+export const otherProjectsValuesNote = (schemesSite: boolean): string => (schemesSite
+  ? '(issues in other projects may still hold hidden values in it, which JQL still matches)'
+  : '(whether issues in other projects still hold values in it, and whether JQL matches them, was not read or tested)');
+
+/**
+ * Said instead of BOARD_OPEN_NOTE when the board's JQL can match only issues holding a value in the field: it names the
+ * projects where the field is available, then what is known of the others (otherProjectsValuesNote).
+ */
+export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[], schemesSite: boolean, lead: string = BOARD_OPEN_LEAD, maybe = false): string =>
+  `${lead}, but the board matches only issues with a value in ${q(fieldName)}, so it can show issues from ${listKeys(keys)}, where the field is ${maybe ? 'or may be ' : ''}available ${otherProjectsValuesNote(schemesSite)}`;
 
 /** Whether the field's availability is not known in some of these projects (availabilityIn 'unknown'): the note then says "is or may be available". */
 function someUnsure(ix: SnapshotIndex, field: FieldRec, ids: readonly string[]): boolean {
@@ -1215,7 +1225,7 @@ function boardOpenNote(ix: SnapshotIndex, board: BoardRec, field?: FieldRec): st
   // a project the sub-filter rules out is never named as one the board can show issues from (jqlCoverIds leaves out
   // only those the filter's own JQL rules out)
   const shown = cover.filter((p) => !ruledOut.has(p));
-  return all ? open : `${boardOpenNarrowNote(field!.name, ix.projectKeys(shown), lead, someUnsure(ix, field!, shown))}${locatedNote(ix, board, boardReachIds(ix, board, field), shown)}`;
+  return all ? open : `${boardOpenNarrowNote(field!.name, ix.projectKeys(shown), ix.schemesSite, lead, someUnsure(ix, field!, shown))}${locatedNote(ix, board, boardReachIds(ix, board, field), shown)}`;
 }
 
 /** How a located note opens (mergeBoardWhats says it once). */
@@ -1364,6 +1374,22 @@ function placesText(ix: SnapshotIndex, source: JqlSource): string {
 }
 
 /**
+ * Said of a JQL text whose project clause names some projects the app can see and some values that match none
+ * (`project in (OLDPROJ, APPS)`, jqlProjectScope 'set' with `unresolved`): Jira returns the issues of the projects it
+ * knows, so the row names those, and this says what else the clause names. A key-shaped value may be a project's former
+ * key (verdicts.ts DEAD_PROJECTS_LEAD), so it is said to be no project's key, id or name, never to match no project.
+ * Null when there are none.
+ */
+export function unresolvedProjectsNote(ix: SnapshotIndex, jql: string | null | undefined): string | null {
+  if (jql === null || jql === undefined || jql.trim() === '') return null;
+  const scope = jqlProjectScope(ix, jql);
+  const values = scope.kind === 'set' ? scope.unresolved ?? [] : [];
+  if (values.length === 0) return null;
+  const one = values.length === 1;
+  return `its project clause also names ${andList(values)}, ${one ? 'which is not the key, id or name of any project' : 'none of which is the key, id or name of a project'} the app can see, so the row does not name ${one ? 'it' : 'them'}`;
+}
+
+/**
  * Why a filter reaches the projects its row names (filterProjectIds). When its where clause names no project, as the
  * board note says it for a board (boardOpenNote): its JQL can return issues from every project (every other one, when it
  * rules some out), or, when it matches only issues with a value in the field, from where the field is available. Then,
@@ -1377,18 +1403,44 @@ function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, 
   if (scope.kind === 'unknown') return null;
   const notes: string[] = [];
   let cover: string[];
-  if (scope.kind === 'set') cover = scope.ids;
-  else {
+  if (scope.kind === 'set') {
+    cover = scope.ids;
+    const unresolved = unresolvedProjectsNote(ix, filter.jql);
+    if (unresolved !== null) notes.push(unresolved);
+  } else {
     const ruledOut = scope.excluded ?? [];
     const lead = ruledOut.length === 0 ? 'its JQL does not limit the projects' : `its JQL does not limit the projects except to rule out ${keyList(ix.projectKeys(ruledOut))}`;
     cover = jqlCoverIds(ix, filter.jql, field) ?? [];
     const all = ix.snapshot.projects.filter((p) => !ruledOut.includes(p.id)).every((p) => cover.includes(p.id));
     notes.push(all
       ? `${lead}, so it can return issues from ${ruledOut.length === 0 ? 'every' : 'every other'} project`
-      : `${lead}, but it matches only issues with a value in ${q(field.name)}, so it can return issues from ${listKeys(ix.projectKeys(cover))}, where the field is ${someUnsure(ix, field, cover) ? 'or may be ' : ''}available (issues in other projects may still hold hidden values in it, which JQL still matches)`);
+      : `${lead}, but it matches only issues with a value in ${q(field.name)}, so it can return issues from ${listKeys(ix.projectKeys(cover))}, where the field is ${someUnsure(ix, field, cover) ? 'or may be ' : ''}available ${otherProjectsValuesNote(ix.schemesSite)}`);
   }
   // the projects the row names beyond those: shared with, the location of a board built on it, or listed for such a board
   const extra = ids.filter((p) => !cover.includes(p) && ix.projectsById.has(p));
+  const where = scope.kind === 'set' ? `, outside the ${scope.ids.length === 1 ? 'project' : 'projects'} its JQL names` : '';
+  notes.push(...filterBeyondNotes(ix, filter, extra, where));
+  return notes.length === 0 ? null : notes.join('; ');
+}
+
+/**
+ * The projects among `ids` (those filterProjectIds gives) that a filter's row names for a reason other than its JQL
+ * returning issues from them: those it is shared with, and the location of a board built on it or the projects such a
+ * board's sub-filter names. A row that names only some of the projects its JQL can return issues from (full-text.ts)
+ * keeps these, as every other filter row does.
+ */
+export function filterBeyondIds(ix: SnapshotIndex, filter: FilterRec, ids: readonly string[]): string[] {
+  const boards = ix.boardsByFilterId.get(filter.id) ?? [];
+  return ids.filter((p) => (filter.sharedProjectIds ?? []).includes(p) || boards.some((b) => b.projectId === p || (subFilterProjectIds(ix, b) ?? []).includes(p)));
+}
+
+/**
+ * Why a filter's row names each of `extra` (recorded projects beyond those its JQL can return issues from): it is shared
+ * with them, a board built on it is located there, such a board's sub-filter names them, or Jira lists them for such a
+ * board; each said once. `where` follows the project keys of the first two (", outside the project its JQL names").
+ */
+export function filterBeyondNotes(ix: SnapshotIndex, filter: FilterRec, extra: readonly string[], where = ''): string[] {
+  const notes: string[] = [];
   const shared = extra.filter((p) => (filter.sharedProjectIds ?? []).includes(p));
   const boards = ix.boardsByFilterId.get(filter.id) ?? [];
   const located = extra.filter((p) => !shared.includes(p) && boards.some((b) => b.projectId === p));
@@ -1396,12 +1448,11 @@ function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, 
   const bySub = extra.filter((p) => !shared.includes(p) && !located.includes(p) && boards.some((b) => (subFilterProjectIds(ix, b) ?? []).includes(p)));
   const listed = extra.filter((p) => !shared.includes(p) && !located.includes(p) && !bySub.includes(p));
   const them = (n: number): string => (n === 1 ? 'it' : 'them');
-  const where = scope.kind === 'set' ? `, outside the ${scope.ids.length === 1 ? 'project' : 'projects'} its JQL names` : '';
   if (shared.length > 0) notes.push(`it is shared with ${keyList(ix.projectKeys(shared))}${where}, so the row names ${them(shared.length)} too`);
   if (located.length > 0) notes.push(`a board built on it is located in ${keyList(ix.projectKeys(located))}${where}, so the row names ${them(located.length)} too`);
   if (bySub.length > 0) notes.push(`a board built on it has a sub-filter naming ${keyList(ix.projectKeys(bySub))}, so the row names ${them(bySub.length)} too`);
   if (listed.length > 0) notes.push(`Jira lists ${keyList(ix.projectKeys(listed))} among the projects of a board built on it, so the row names ${them(listed.length)} too`);
-  return notes.length === 0 ? null : notes.join('; ');
+  return notes;
 }
 
 /**

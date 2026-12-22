@@ -22,10 +22,10 @@ describe('fullTextClause and negation', () => {
     expect(fullTextClause('text !~ card')).toBeNull();
   });
 
-  it('an even run of NOT, a negated group holding more, or a later positive clause still counts', () => {
+  it('an even run of NOT, or a later positive clause, still counts', () => {
     expect(fullTextClause('NOT NOT text ~ card')).toBe('text');
-    expect(fullTextClause('NOT (text ~ card OR priority = High)')).toBe('text');
-    expect(fullTextClause('NOT text ~ card AND textFields ~ refund')).toBe('textFields');
+    // a negated full-text clause anywhere empties the whole query (read-only probe, 22 Dec 2026), so nothing searches
+    expect(fullTextClause('NOT text ~ card AND textFields ~ refund')).toBeNull();
     expect(fullTextClause('priority = High AND NOT status = Done AND text ~ card')).toBe('text');
   });
 });

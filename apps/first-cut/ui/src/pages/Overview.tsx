@@ -156,16 +156,28 @@ export const STALE_WAITING_OTHER_NOTE =
  * it has been silent for RESUME_WAITING_RUN_MS or more (`silentLong`), or the record of where it goes on from is gone.
  */
 export function staleWaitingEndedNote(cause: WaitCause, silentLong: boolean): string {
-  const why =
-    cause === 'quota'
-      ? 'was waiting for Jira’s hourly limit'
-      : cause === 'share'
-        ? 'was waiting for the next hour, after spending this site’s share of Jira’s hourly limit'
-        : 'was waiting because Jira asked the app to wait';
   const end = silentLong
     ? 'has been silent for more than a day, so it is not continued: the stages it finished were read too long ago.'
     : 'its queued wait stopped, and the record of where it would go on from is gone, so it cannot be continued.';
-  return `The crawl ${why}, and ${end} Restart crawl reads everything again.`;
+  return `The crawl ${waitedWhy(cause)}, and ${end} Restart crawl reads everything again.`;
+}
+
+/**
+ * Shown when a waiting run went silent and whether Start crawl can go on with it could not be checked (crawl.status
+ * `resumableUnread`: a read of its wait records failed, so they may well still be there). Try again reads the status
+ * again; Restart crawl starts a new run.
+ */
+export function staleWaitingUnreadNote(cause: WaitCause): string {
+  return `The crawl ${waitedWhy(cause)}, and its queued wait stopped. Whether it can be continued from its last checkpoint could not be checked, because reading its wait record failed. Try again checks once more. Restart crawl reads everything again.`;
+}
+
+/** The run's wait, by cause, as the stalled-run notes say it. */
+function waitedWhy(cause: WaitCause): string {
+  return cause === 'quota'
+    ? 'was waiting for Jira’s hourly limit'
+    : cause === 'share'
+      ? 'was waiting for the next hour, after spending this site’s share of Jira’s hourly limit'
+      : 'was waiting because Jira asked the app to wait';
 }
 
 /** True when a stage of the run shows that it waits out a long wait from Jira (src/crawl/long-wait.ts waitingWarning). */
@@ -268,6 +280,13 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   /** the stale run has been silent for RESUME_WAITING_RUN_MS or more (by this page's clock): too old to go on with */
   const silentLong = stale && current !== null && now.getTime() - Date.parse(current.lastEventAt ?? current.startedAt) >= RESUME_WAITING_RUN_MS;
   /**
+   * a stale run for which whether Start crawl goes on with it could not be checked (crawl.status `resumableUnread`: a read
+   * of its wait records failed): not said to be gone, and Try again reads the status again. Only for a run that shows a
+   * waiting line (`waiting`), the one case whose note (staleWaitingUnreadNote) says what Try again does: a run that never
+   * waited has nothing to continue, and gets only Restart crawl
+   */
+  const resumeUnread = stale && waiting && !resumable && !silentLong && status.load.value?.resumableUnread === true;
+  /**
    * The last read was refused because Jira asked the app to wait a long time (its hourly limit on the app's calls is
    * used up), while the read before showed a running crawl. Every read until the time Jira named is refused the same way
    * (each one is the admin check), so the page shows the wait, not an error, and reads again only after that time. Only
@@ -361,17 +380,33 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
   // the last answer stays while coverage reloads (after a run finishes), so the list does not flash to the never-read lines
   const notCovered = useMemo(() => notCoveredLines(coverage.load.value ?? null), [coverage.load]);
 
+  /**
+   * After a start: the reload of the status made once crawl.start answered (useAnswer valueTick), and the running run the
+   * start was pressed to replace, if any (Start a new crawl, Restart crawl)
+   */
+  const [afterStart, setAfterStart] = useState<{ tick: number; replacing: string | null } | null>(null);
+
   /** `fresh`: a new run even when the stale run could be continued (Start a new crawl, Restart crawl) */
   async function onStart(fresh: boolean) {
+    const replacing = fresh && current?.state === 'running' ? current.runId : null;
     await start.run(fresh ? { fresh: true } : {});
     // read the status whatever the answer: a refusal (CRAWL_RUNNING) means another tab or admin started a run, which the
     // page then shows and polls like its own
-    status.reload();
+    const tick = status.reload();
+    setAfterStart({ tick, replacing });
   }
 
   /** the run this page started, as the status now reports it: null until the status names it */
   const startedRunId = start.value && !start.error ? start.value.runId : null;
   const startedRun = startedRunId !== null && current?.runId === startedRunId ? current : null;
+  /**
+   * A status read after the start answered names another run as the current one: the run this page started is not the
+   * current run (its queued event finds another run current and does nothing, src/crawl/consumer.ts runCrawlEvent), so
+   * the page no longer says it was queued. Only a read made after the start counts: one made before it names the old run.
+   */
+  const startOvertaken = startedRunId !== null && afterStart !== null && status.valueTick >= afterStart.tick && current !== null && current.runId !== startedRunId;
+  /** ...and that run is the one the start was to replace, still running: it wrote its status back at the same moment */
+  const replacedKept = startOvertaken && afterStart?.replacing === current?.runId && running ? current : null;
 
   const latestAsOf = status.load.value?.latestAsOf ?? null;
   const model = fieldModelOfCoverage(coverage.load.state === 'ok' ? coverage.load.value : null);
@@ -455,16 +490,34 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
                 Start a new crawl
               </button>
             ) : null}
+            {resumeUnread ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  status.reload();
+                  setNow(new Date());
+                }}
+                disabled={start.pending || status.load.state === 'loading'}
+              >
+                Try again
+              </button>
+            ) : null}
           </div>
           {resumable ? <Notice kind="warning">{staleWaitingNoteOf(cause)}</Notice> : null}
-          {stale && !resumable && cause !== null ? <Notice kind="warning">{staleWaitingEndedNote(cause, silentLong)}</Notice> : null}
+          {stale && !resumable && cause !== null ? <Notice kind="warning">{resumeUnread ? staleWaitingUnreadNote(cause) : staleWaitingEndedNote(cause, silentLong)}</Notice> : null}
           {stale && !resumable && !waiting ? <Notice kind="warning">The last run has been silent for 20 minutes: its consumer stopped without reporting. Restart to run it again.</Notice> : null}
           {cause !== null && !stale ? <Notice kind="info">{waitingNoteOf(cause, shareWaitBeforeStage(current))}</Notice> : null}
           {replaceable ? <Notice kind="info">{replaceShareWaitNote(current, now)}</Notice> : null}
           {start.error ? <ErrorNotice error={start.error} title="The crawl did not start" /> : null}
-          {startedRunId !== null && !stale && (!startedRun || startedRun.state === 'running') ? (
+          {startedRunId !== null && !stale && !startOvertaken && (!startedRun || startedRun.state === 'running') ? (
             <Notice kind="success">
               Crawl <code>{startedRunId}</code> queued. This page checks its progress while it runs.
+            </Notice>
+          ) : null}
+          {replacedKept ? (
+            <Notice kind="warning">
+              Crawl <code>{startedRunId}</code> was queued, but the crawl it was to replace (<code>{replacedKept.runId}</code>) is the current run again, so <code>{startedRunId}</code> is not running.
             </Notice>
           ) : null}
           {startedRun?.state === 'done' ? (

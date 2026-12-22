@@ -33,7 +33,8 @@ import { SnapshotStore } from '../src/store/snapshot-store';
 import type { ArrayKey } from '../src/store/snapshot-store';
 import { HOURLY_SHARE_POINTS, nextCrawlWait, nextShareWait, shareWaitingWarning, waitCursor, waitingWarning } from '../src/crawl/long-wait';
 import { runCrawlEvent } from '../src/crawl/consumer';
-import { SHARE_REPLACE_MARGIN_MS, SHARE_WAIT_ENDING_REFUSAL, shareWaitReplaceable, waitingRunResumable } from '../src/resolver';
+import { SHARE_REPLACE_MARGIN_MS, SHARE_WAIT_ENDING_REFUSAL, shareWaitReplaceable, showsWaitingLine, waitingRunResumable } from '../src/resolver';
+import { OTHER_RUN_STARTED_REFUSAL, REPLACED_RUN_KEPT_REFUSAL, SHARE_HOP_GUARD_MS, SHARE_WAIT_HOP_REFUSAL, nextShareHopDueMs } from '../src/resolver';
 import { projectsStage } from '../src/crawl/projects';
 import { fieldsStage } from '../src/crawl/fields';
 import { crawlStartPayloadOf } from '../src/resolver-deps';
@@ -3342,5 +3343,230 @@ describe('a live run waiting on this site\'s hourly share: Start a new crawl rep
     expect(await shareWaitReplaceable(h.store, st, NOW_IN_WAIT)).toBe(false);
     expect(expectOk(await h.methods['crawl.status']({})).replaceable).toBe(false);
     expectError(await h.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+  });
+});
+
+describe('Start a new crawl and the wait events of the run it replaces', () => {
+  // A run waiting on this site's share stays live through a chain of delayed wait events, one at most every 900 s. Each
+  // one reads the run's status and wait records, then writes the status back and pushes the next. A replace that falls
+  // between those reads and writes would be undone: the old run written back over the new one, and the new run's
+  // queued event turned away. crawl.start keeps clear of the next event, and checks after queuing that its run is
+  // still the current one.
+  const STARTED = '2026-12-22T09:00:00.000Z';
+  const LAST = '2026-12-22T19:05:00.000Z';
+  const UNTIL = new Date('2026-12-22T20:01:00.000Z');
+  /** the next wait event: LAST plus the 900 s it was pushed with */
+  const HOP_DUE = Date.parse(LAST) + 900_000;
+  const EVENT = { runId: 'r-long', stage: 'fieldConfigs' as const, cursor: waitCursor(3, '12') };
+
+  async function shareWaitingRun(store: SnapshotStore, lastEventAt = LAST): Promise<void> {
+    const st = pendingStatus('r-long', STARTED);
+    st.lastEventAt = lastEventAt;
+    for (const s of ['projects', 'fields', 'contexts', 'screens', 'fieldSchemes'] as const) st.stages[s].status = 'done';
+    st.stages.fieldConfigs.status = 'running';
+    st.stages.fieldConfigs.warnings = [shareWaitingWarning('fieldConfigs', HOURLY_SHARE_POINTS, UNTIL, new Date(lastEventAt), true)];
+    await store.setCurrent(st);
+    await store.setCrawlWait(nextShareWait(null, 'r-long', 'fieldConfigs', '12', UNTIL));
+    await store.setExpectedEvent(EVENT);
+  }
+
+  it('nextShareHopDueMs is when the consumer pushed the next wait event for: its lastEventAt plus the delay it pushed with', async () => {
+    const at = new Date(HOP_DUE);
+    const h = harness({ now: at });
+    await shareWaitingRun(h.store);
+    expect(nextShareHopDueMs((await h.store.getCurrent())!, UNTIL.getTime())).toBe(HOP_DUE);
+    // the real consumer handles that event and pushes the next one: the formula gives the time it pushed it for
+    const pushed: { event: unknown; delay: number | undefined }[] = [];
+    await runCrawlEvent(EVENT, { store: h.store, fetch: fakeFetch().fetch, runners: [], enqueue: async (event, o) => void pushed.push({ event, delay: o?.delayInSeconds }), now: () => at });
+    const after = (await h.store.getCurrent())!;
+    expect(after.lastEventAt).toBe(at.toISOString());
+    expect(pushed).toHaveLength(1);
+    expect(nextShareHopDueMs(after, UNTIL.getTime())).toBe(at.getTime() + pushed[0]!.delay! * 1000);
+    // near the end of the wait the delay is the time left
+    expect(nextShareHopDueMs({ ...after, lastEventAt: '2026-12-22T19:58:00.000Z' }, UNTIL.getTime())).toBe(UNTIL.getTime());
+    expect(nextShareHopDueMs({ ...after, lastEventAt: null }, UNTIL.getTime())).toBeNull();
+  });
+
+  it('refused within SHARE_HOP_GUARD_MS of the next wait event, and while that event is due but not yet handled; nothing is cleared or queued', async () => {
+    for (const at of [HOP_DUE - SHARE_HOP_GUARD_MS, HOP_DUE, HOP_DUE + 4 * 60_000]) {
+      const h = harness({ now: new Date(at) });
+      await shareWaitingRun(h.store);
+      const st = expectOk(await h.methods['crawl.status']({}));
+      expect(st.live).toBe(true);
+      const refused = expectError(await h.methods['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+      expect(refused.message).toBe(SHARE_WAIT_HOP_REFUSAL);
+      expect(h.enqueued).toEqual([]);
+      expect((await h.store.getCurrent())?.runId).toBe('r-long');
+      expect(await h.store.getCrawlWait()).not.toBeNull();
+      expect(await h.store.getExpectedEvent()).toEqual(EVENT);
+    }
+    // a second before the guard: replaced
+    const ok = harness({ now: new Date(HOP_DUE - SHARE_HOP_GUARD_MS - 1000) });
+    await shareWaitingRun(ok.store);
+    const { runId } = expectOk(await ok.methods['crawl.start']({ fresh: true }));
+    expect((await ok.store.getCurrent())?.runId).toBe(runId);
+    // once the event has been handled (lastEventAt moved on), the next one is 900 s later and the replace is open again
+    const moved = harness({ now: new Date(HOP_DUE + 60_000) });
+    await shareWaitingRun(moved.store, new Date(HOP_DUE).toISOString());
+    expect(expectOk(await moved.methods['crawl.start']({ fresh: true })).runId).not.toBe('r-long');
+  });
+
+  it('the old run written back while the new one was queued: CRAWL_RUNNING with its own message, and the old run keeps its wait record', async () => {
+    const at = new Date('2026-12-22T19:10:00.000Z');
+    const h = harness({ now: at });
+    await shareWaitingRun(h.store);
+    const old = (await h.store.getCurrent())!;
+    const wait = await h.store.getCrawlWait();
+    // a wait event of the old run that read its records before the replace writes its status and next event after it
+    const deps: ResolverDeps = {
+      ...h.deps,
+      enqueueCrawl: async (id) => {
+        h.enqueued.push(id);
+        await h.store.setCurrent({ ...old, lastEventAt: at.toISOString() });
+        await h.store.setExpectedEvent({ ...EVENT, cursor: waitCursor(4, '12') });
+      },
+    };
+    const refused = expectError(await buildResolverMethods(deps)['crawl.start']({ fresh: true }), 'CRAWL_RUNNING');
+    expect(refused.message).toBe(REPLACED_RUN_KEPT_REFUSAL);
+    expect(h.enqueued).toHaveLength(1);
+    expect((await h.store.getCurrent())?.runId).toBe('r-long');
+    // the wait record the replace cleared is back, so the old run's next wait event goes on waiting
+    expect(await h.store.getCrawlWait()).toEqual(wait);
+    expect(await h.store.getExpectedEvent()).toEqual({ ...EVENT, cursor: waitCursor(4, '12') });
+    // the new run's queued event finds another run current and does nothing
+    const out = await runCrawlEvent({ runId: h.enqueued[0]! }, { store: h.store, fetch: fakeFetch().fetch, runners: [], enqueue: async () => undefined, now: () => at });
+    expect(out).toEqual({ ran: [], handedOver: false });
+  });
+
+  it('another start wrote its run while this one was queued: CRAWL_RUNNING, not the run id', async () => {
+    const h = harness();
+    const deps: ResolverDeps = {
+      ...h.deps,
+      enqueueCrawl: async (id) => {
+        h.enqueued.push(id);
+        await h.store.setCurrent(pendingStatus('20261220T031500Z-zzzz', NOW.toISOString()));
+      },
+    };
+    const refused = expectError(await buildResolverMethods(deps)['crawl.start']({}), 'CRAWL_RUNNING');
+    expect(refused.message).toBe(OTHER_RUN_STARTED_REFUSAL);
+    expect((await h.store.getCurrent())?.runId).toBe('20261220T031500Z-zzzz');
+  });
+
+  it('a real wait event interleaved with the replace: the answer always agrees with the run that is current afterwards', async () => {
+    const at = new Date('2026-12-22T19:10:00.000Z');
+    const h = harness({ now: at });
+    await shareWaitingRun(h.store);
+    // the wait event (a copy delivered early, as no delayed event is) stops after it read the wait record, until the
+    // replace has queued its run
+    let reached!: () => void;
+    const atWait = new Promise<void>((r) => (reached = r));
+    let release!: () => void;
+    const go = new Promise<void>((r) => (release = r));
+    let paused = false;
+    const hopStore = new Proxy(h.store, {
+      get(target, key, receiver) {
+        if (key === 'getCrawlWait' && !paused) {
+          return async () => {
+            paused = true;
+            const w = await target.getCrawlWait();
+            reached();
+            await go;
+            return w;
+          };
+        }
+        const v = Reflect.get(target, key, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const hop = runCrawlEvent(EVENT, { store: hopStore, fetch: fakeFetch().fetch, runners: [], enqueue: async () => undefined, now: () => at });
+    await atWait;
+    const deps: ResolverDeps = {
+      ...h.deps,
+      enqueueCrawl: async (id) => {
+        h.enqueued.push(id);
+        release();
+        await hop;
+      },
+    };
+    const answer = await buildResolverMethods(deps)['crawl.start']({ fresh: true });
+    await hop;
+    const current = await h.store.getCurrent();
+    const newRun = h.enqueued[0]!;
+    if (answer.ok) {
+      // the wait event saw the replace and wrote nothing over it
+      expect(answer.value.runId).toBe(newRun);
+      expect(current?.runId).toBe(newRun);
+    } else {
+      expect(answer.error.message).toBe(REPLACED_RUN_KEPT_REFUSAL);
+      expect(current?.runId).toBe('r-long');
+      expect((await h.store.getCrawlWait())?.runId).toBe('r-long');
+      expect((await h.store.getExpectedEvent())?.runId).toBe('r-long');
+      expect(await runCrawlEvent({ runId: newRun }, { store: h.store, fetch: fakeFetch().fetch, runners: [], enqueue: async () => undefined, now: () => at })).toEqual({ ran: [], handedOver: false });
+    }
+  });
+});
+
+describe('crawl.status on a stalled waiting run whose wait record cannot be read', () => {
+  it('answers resumable false with resumableUnread true, not as if the record were gone; a read that works answers without it', async () => {
+    const now = new Date('2026-12-22T10:30:00.000Z');
+    const h = harness({ now });
+    const st = pendingStatus('r-old', '2026-12-22T08:30:00.000Z');
+    st.lastEventAt = '2026-12-22T09:10:00.000Z';
+    st.stages.fieldSchemes.status = 'running';
+    st.stages.fieldSchemes.warnings = [shareWaitingWarning('fieldSchemes', HOURLY_SHARE_POINTS, new Date('2026-12-22T10:01:00.000Z'), new Date('2026-12-22T09:10:00.000Z'), true)];
+    await h.store.setCurrent(st);
+    await h.store.setCrawlWait(nextShareWait(null, 'r-old', 'fieldSchemes', '3', new Date('2026-12-22T10:01:00.000Z')));
+    await h.store.setExpectedEvent({ runId: 'r-old', stage: 'fieldSchemes', cursor: waitCursor(2, '3') });
+    let fail = true;
+    const store = new Proxy(h.store, {
+      get(target, key, receiver) {
+        if (key === 'getCrawlWait' && fail) return async () => Promise.reject(new Error('Too many requests'));
+        const v = Reflect.get(target, key, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const methods = buildResolverMethods({ ...h.deps, store, enqueueCrawlEvent: async () => undefined });
+    const unread = expectOk(await methods['crawl.status']({}));
+    expect(unread.live).toBe(false);
+    expect(unread.resumable).toBe(false);
+    expect(unread.resumableUnread).toBe(true);
+    fail = false;
+    const read = expectOk(await methods['crawl.status']({}));
+    expect(read.resumable).toBe(true);
+    expect('resumableUnread' in read).toBe(false);
+    // records really gone: false, and still not unread
+    await h.store.clearCrawlWait();
+    const gone = expectOk(await methods['crawl.status']({}));
+    expect(gone.resumable).toBe(false);
+    expect('resumableUnread' in gone).toBe(false);
+  });
+
+  it('a stalled run that shows no waiting line answers plain resumable false when the read fails: nothing to continue, so no resumableUnread', async () => {
+    const now = new Date('2026-12-22T10:30:00.000Z');
+    const h = harness({ now });
+    // its consumer stopped mid-stage without reporting: no stage says it waits
+    const st = pendingStatus('r-dead', '2026-12-22T09:00:00.000Z');
+    st.lastEventAt = '2026-12-22T10:00:00.000Z';
+    st.stages.projects.status = 'done';
+    st.stages.fields.status = 'running';
+    await h.store.setCurrent(st);
+    const store = new Proxy(h.store, {
+      get(target, key, receiver) {
+        if (key === 'getCrawlWait' || key === 'getExpectedEvent') return async () => Promise.reject(new Error('Too many requests'));
+        const v = Reflect.get(target, key, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const answer = expectOk(await buildResolverMethods({ ...h.deps, store, enqueueCrawlEvent: async () => undefined })['crawl.status']({}));
+    expect(answer.live).toBe(false);
+    expect(answer.resumable).toBe(false);
+    expect('resumableUnread' in answer).toBe(false);
+    // the same run with a waiting line on its running stage: unread, as above
+    st.stages.fields.warnings = [waitingWarning('fields', { until: new Date('2026-12-22T11:00:00.000Z'), quota: true }, new Date('2026-12-22T11:00:00.000Z'), new Date('2026-12-22T10:00:00.000Z'), true)];
+    await h.store.setCurrent(st);
+    const waiting = expectOk(await buildResolverMethods({ ...h.deps, store, enqueueCrawlEvent: async () => undefined })['crawl.status']({}));
+    expect(waiting.resumableUnread).toBe(true);
+    expect(showsWaitingLine(st)).toBe(true);
+    expect(showsWaitingLine(pendingStatus('r-new', '2026-12-22T09:00:00.000Z'))).toBe(false);
   });
 });

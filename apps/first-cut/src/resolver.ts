@@ -29,13 +29,13 @@
 import Resolver from '@forge/resolver';
 import type { Answer, AnswerOf, MethodName, PayloadOf } from './api';
 import { METHOD_NAMES, RESUME_WAITING_RUN_MS } from './api';
-import { SHARE_WAIT_CAUSE, parseWaitCursor, resumeWaitingRun } from './crawl/long-wait';
+import { SHARE_WAIT_CAUSE, nextDelaySeconds, parseWaitCursor, resumeWaitingRun } from './crawl/long-wait';
 import type { JiraFetch } from './jira/fetch';
 import type { AutomationImport, CrawlStatus, Snapshot, Stage } from './model/types';
 import { STAGES, emptySnapshot, numericFieldId } from './model/types';
 import type { KvsLike } from './store/kvs';
 import { StoredValueIncompleteError } from './store/snapshot-store';
-import type { ArrayKey, SnapshotStore } from './store/snapshot-store';
+import type { ArrayKey, CrawlWait, SnapshotStore } from './store/snapshot-store';
 import {
   ADMIN_CHECK_FAILED, AnswerError, ERROR_MESSAGES, FORBIDDEN, JQL_CHECK_PATH, checkChangeAgainst, clearImportStaging, coverageOf, emptyValuesJql, crawlStartPayloadOf, fieldIdOf, fieldOptionsAnswerOf, fieldsListAnswerOf, fieldsListOffsetOf, importAutomationPart, jiraAdminCheck, jiraLongWaitOf, jqlCheckErrorsOf, makeRunId,
   packImpactReport, pageImpactOf, parseChange, parseValueCountPayload, readLiveFieldDescription, toAnswerError, uncountableAnswer, VALUE_COUNT_APPROXIMATE_NOTE, valueCountStatusNote,
@@ -223,6 +223,15 @@ export async function waitingRunResumable(store: Pick<SnapshotStore, 'getCrawlWa
 }
 
 /**
+ * True when some stage of `status` shows a waiting line (`<stage>: waiting: ...`, src/crawl/long-wait.ts showWaiting),
+ * whatever the wait's cause: the same test the Overview page uses to call a run waiting (ui/src/pages/Overview.tsx
+ * waitingCause).
+ */
+export function showsWaitingLine(status: CrawlStatus): boolean {
+  return STAGES.some((s) => status.stages[s].warnings.some((w) => w.startsWith(`${s}: waiting: `)));
+}
+
+/**
  * How long before its wait ends a run waiting on this installation's hourly share can still be replaced
  * (shareWaitReplaceable): the delayed event that wakes the run is due at the end of the wait, and must not start reading
  * while crawl.start replaces the run.
@@ -251,14 +260,14 @@ export async function shareWaitReplaceable(store: Pick<SnapshotStore, 'getCrawlW
  * the expected-event record names the run's wait event. `until`: when the wait ends (ms since the epoch). Null
  * otherwise, and for a wait whose end is not a time.
  */
-export async function shareWaitOf(store: Pick<SnapshotStore, 'getCrawlWait' | 'getExpectedEvent'>, status: CrawlStatus | null): Promise<{ until: number } | null> {
+export async function shareWaitOf(store: Pick<SnapshotStore, 'getCrawlWait' | 'getExpectedEvent'>, status: CrawlStatus | null): Promise<{ until: number; record: CrawlWait } | null> {
   if (!status || status.state !== 'running' || shareWaitingStages(status).length === 0) return null;
   const [wait, expected] = await Promise.all([store.getCrawlWait(), store.getExpectedEvent()]);
   if (wait === null || wait.runId !== status.runId || wait.share !== true) return null;
   if (!shareWaitingStages(status).includes(wait.stage)) return null;
   if (expected === null || expected.runId !== status.runId || parseWaitCursor(expected.cursor) === null) return null;
   const until = Date.parse(wait.until);
-  return Number.isFinite(until) ? { until } : null;
+  return Number.isFinite(until) ? { until, record: wait } : null;
 }
 
 /**
@@ -278,6 +287,49 @@ function shareWaitingStages(status: CrawlStatus): Stage[] {
  */
 export const SHARE_WAIT_ENDING_REFUSAL =
   'The crawl is about to go on by itself after its wait for the next hour, so it can no longer be replaced. Wait for it to finish.';
+
+/**
+ * How long before the next wait event of a share-waiting run is due Start a new crawl (crawl.start `fresh`) stops
+ * replacing the run, until that event has been handled. Each such event (src/crawl/consumer.ts takeWaitEvent) reads the
+ * run's status and wait records and then writes the status and its next event: a replace between those reads and writes
+ * would be undone, the old run written back over the new one. The event is pushed with its delay right after it writes
+ * the status's lastEventAt, and a delayed event is not delivered early, so it is due no sooner than
+ * nextShareHopDueMs says.
+ */
+export const SHARE_HOP_GUARD_MS = 30 * 1000;
+
+/**
+ * When the next wait event of a run waiting until `until` (ms since the epoch) is due: the run's lastEventAt (written by
+ * the event or wait that pushed it, just before the push) plus the delay it was pushed with (src/crawl/long-wait.ts
+ * nextDelaySeconds). Null when lastEventAt is not a time.
+ */
+export function nextShareHopDueMs(status: CrawlStatus, until: number): number | null {
+  const last = Date.parse(status.lastEventAt ?? '');
+  if (!Number.isFinite(last)) return null;
+  return last + (until > last ? nextDelaySeconds(new Date(until), new Date(last)) * 1000 : 0);
+}
+
+/**
+ * The CRAWL_RUNNING refusal of Start a new crawl within SHARE_HOP_GUARD_MS of the waiting run's next wait event, or
+ * after it is due while it has not been handled yet.
+ */
+export const SHARE_WAIT_HOP_REFUSAL =
+  'The waiting crawl is about to record its wait again, so it cannot be replaced right now. Try Start a new crawl again in a minute.';
+
+/**
+ * The CRAWL_RUNNING answer of Start a new crawl when, once the new run was queued, the run it replaced is the current run
+ * again: a wait event of that run wrote its status at the same moment. The new run's queued event then finds another
+ * run current and does nothing.
+ */
+export const REPLACED_RUN_KEPT_REFUSAL =
+  'The crawl it was to replace recorded its wait at the same moment and is still the current run, so the new crawl did not start. Try Start a new crawl again in a minute.';
+
+/**
+ * The CRAWL_RUNNING answer of crawl.start when, once the new run was queued, another run is the current one: a start from
+ * another page at the same moment. The new run's queued event then finds another run current and does nothing.
+ */
+export const OTHER_RUN_STARTED_REFUSAL =
+  'Another crawl was started at the same moment and is now the current run, so this one did not start.';
 
 /** The ten methods as plain async functions of their payload (they throw; `wrap` turns throws into Answers). */
 export function buildHandlers(deps: ResolverDeps): Handlers {
@@ -407,6 +459,33 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
     }
   }
 
+  /**
+   * After crawl.start queued `runId`: the run must still be the current one. Another writer may have put its own run
+   * there between this start's setCurrent and now (a wait event of the run this start replaced, which read its status
+   * before the replace and wrote it back after; or a start from another page). The queued event of `runId` then finds
+   * another run current and does nothing (src/crawl/consumer.ts runCrawlEvent), so the page must not be told the run
+   * started. When the replaced run is current again, its wait record, cleared by the replace, is put back, so its next
+   * wait event goes on waiting rather than seeing no record. A failed read here answers the start as it was queued.
+   */
+  async function confirmStarted(runId: string, replaced: { runId: string; wait: CrawlWait } | null): Promise<void> {
+    let cur: CrawlStatus | null;
+    try {
+      cur = await store.getCurrent();
+    } catch {
+      return;
+    }
+    if (cur === null || cur.runId === runId) return;
+    if (replaced !== null && cur.runId === replaced.runId) {
+      try {
+        if ((await store.getCrawlWait()) === null) await store.setCrawlWait(replaced.wait);
+      } catch {
+        // the run's next wait event then finds no record of its wait (src/crawl/consumer.ts takeWaitEvent)
+      }
+      throw new AnswerError('CRAWL_RUNNING', REPLACED_RUN_KEPT_REFUSAL);
+    }
+    throw new AnswerError('CRAWL_RUNNING', OTHER_RUN_STARTED_REFUSAL);
+  }
+
   return {
     'crawl.status': async () => {
       const now = deps.now();
@@ -428,14 +507,17 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         return { ...answer, replaceable: true, replaceableUntil: new Date(last).toISOString() };
       }
       // only for a stalled run (the page polls a live one, and reads nothing more for it): whether Start crawl goes on
-      // with it. A failed read of the wait records answers false: the page then offers a new run, which crawl.start
-      // starts when asked with `fresh`
+      // with it. A failed read of the wait records answers false with resumableUnread when a stage shows a waiting line:
+      // whether the run can be continued is then not known (the records may well be there), and the page says so and
+      // offers to read the status again. A run that shows no waiting line never waited at the place it stopped (the
+      // consumer saves the line before it writes the wait records, and removes it only after it clears the expected
+      // event), so there is nothing to continue and nothing to read again: plain false
       if (current?.state !== 'running' || live) return answer;
       let resumable = false;
       try {
         resumable = deps.enqueueCrawlEvent !== undefined && (await waitingRunResumable(store, current, now));
       } catch {
-        resumable = false;
+        return showsWaitingLine(current) ? { ...answer, resumable: false, resumableUnread: true } : { ...answer, resumable: false };
       }
       return { ...answer, resumable };
     },
@@ -445,16 +527,23 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       const { fresh } = crawlStartPayloadOf(payload);
       const now = deps.now();
       const current = await store.getCurrent();
+      /** the live share-waiting run this start replaces, and the wait record it had */
+      let replaced: { runId: string; wait: CrawlWait } | null = null;
       if (isLiveRun(current, now)) {
         // a live run is replaced only when the page asks for a new run and the run only waits on this site's hourly share
         if (!fresh) throw new Error('CRAWL_RUNNING');
         const wait = await shareWaitOf(store, current);
         if (wait === null) throw new Error('CRAWL_RUNNING');
         if (wait.until - now.getTime() <= SHARE_REPLACE_MARGIN_MS) throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_ENDING_REFUSAL);
+        // not near the run's next wait event, nor once it is due and not handled yet: that event reads the run's records
+        // and then writes its status back, so a replace in between would be undone (SHARE_HOP_GUARD_MS)
+        const hop = nextShareHopDueMs(current!, wait.until);
+        if (hop === null || now.getTime() >= hop - SHARE_HOP_GUARD_MS) throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_HOP_REFUSAL);
         // its queued wait event then finds another run current, and no record naming it, and does nothing; its arrays
         // are removed once a later run finishes (src/crawl/consumer.ts removeOtherRuns)
         await store.clearExpectedEvent();
         await store.clearCrawlWait();
+        replaced = { runId: current!.runId, wait: wait.record };
       }
       // a run waiting out Jira's hourly limit whose wait events stopped goes on from its last checkpoint: a new run would
       // spend the same points again and stop at the same place. Not when the page asks for a new run (`fresh`, Start a new
@@ -488,6 +577,7 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         await store.setCurrent(status);
         throw e;
       }
+      await confirmStarted(runId, replaced);
       return { runId };
     },
 

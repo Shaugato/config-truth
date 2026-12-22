@@ -6,7 +6,7 @@
     "schemeId": "36",
     "required": true
   },
-  "asOf": "2026-12-21T20:59:45.975Z",
+  "asOf": "2026-12-21T23:47:05.094Z",
   "totals": {
     "BREAKS": 1,
     "MAY_CHANGE": 1,
@@ -22,7 +22,7 @@
     "Dashboards and gadgets, Confluence macros, other apps and integrations: not read by this version",
     "Workflow rules from other apps: a field they name only by its display name, or inside a script, is not found",
     "Integrations that create or edit issues through the REST API: not read (they are refused for fields not in the project's field scheme, or missing a required one)",
-    "Automation Create issue actions that do not mention the field (they fail once it is required): not read"
+    "Automation Create issue actions that do not set the field: not read (such an action is expected to fail once the field is required: Jira refused a REST create without a required field, and an automation rule was not run)"
   ],
   "headline": "Making \"Root cause\" required in field scheme \"Quillbrook Apps field scheme\" breaks 1 thing across 1 project; any issues without a value in 1 project now lack a required value.",
   "groups": [

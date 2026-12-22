@@ -1,22 +1,26 @@
-// Stage `workflows`. Reads workflows through the newer workflows API first (workflows-v2.ts). When that search answers
-// 404 or 410 on the first call, the stage falls back to the deprecated GET /rest/api/3/workflow/search?expand=
-// transitions,transitions.rules,statuses,schemes,projects (paged, 50 per page; classicPath); 401/403 skip the stage.
-// Every rule configuration (conditions, also nested conditionsTree, validators, post functions) goes through
-// rule-scan.ts. Writes `workflows`, `workflowSchemes`,
-// `workflowRuleRefs`; every workflow record also carries the transitions that show a screen and whether its projects were
-// read (transition-screens.ts). On both paths the system workflow "jira" also gets the projects on Jira's Default
-// Workflow Scheme (default-workflow-scheme.ts). Cursor (newer API only): `<seq>:<id of the last workflow read>`; a resume searches again from the
-// start, reads every workflow the store does not hold yet, and drops stored workflows (and their refs) no longer listed.
-// The search's points do not count toward the points checkpoint (StageContext.startPointsCount): a search that alone
-// costs CHECKPOINT_POINTS (src/crawl/long-wait.ts) would otherwise leave room for one workflow per invocation.
+// Stage `workflows`. Reads the newer workflows search first (workflows-v2.ts: GET /rest/api/3/workflows/search, the
+// only search that lists team-managed workflows); 401/403 on its first page skip the stage. Only when that search is
+// absent (404 or 410 on its first page) the stage reads the deprecated GET /rest/api/3/workflow/search?expand=
+// transitions,transitions.rules,statuses,schemes,projects (paged, 50 per page) instead. Every rule configuration
+// (conditions, also nested conditionsTree, validators, post functions) goes through rule-scan.ts. Writes `workflows`,
+// `workflowSchemes`, `workflowRuleRefs`; every workflow record also carries the transitions that show a screen and
+// whether its projects were read (transition-screens.ts). On both paths the system workflow "jira" also gets the
+// projects on Jira's Default Workflow Scheme (default-workflow-scheme.ts).
+// Cursor (newer search only): `<seq>:<list position after the last workflow read>:<its id>`. A resume goes on from that
+// position (workflows-v2.ts walkWorkflowsV2) rather than searching from the start again, so each invocation pays only
+// for the pages it reads: the whole search costs about one point per workflow it lists, and searching it again on every
+// resume could spend a whole hour's share of Jira's points (src/crawl/long-wait.ts HOURLY_SHARE_POINTS) on a site with
+// many thousands of workflows and leave room for one workflow an hour. A cursor of the earlier form (`<seq>:<id>`, from
+// a version that searched from the start on every resume) starts the stage again. A workflow deleted after this crawl
+// read it stays in the snapshot: when the search's last page lists fewer workflows than the stage holds, a warning says so.
 import { JiraHttpError, pageOffset, query } from '../jira/fetch';
 import type { WorkflowRec, WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
 import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
 import type { RuleLike } from './rule-scan';
 import type { StageContext, StageResult, StageRunner } from './stage';
-import { asArr, asObj, bool, fetchOpts, idStr, mergeByKey, seqCursor, skipReason, str } from './shared';
+import { asArr, asObj, bool, cursorParts, fetchOpts, idStr, mergeByKey, seqCursor, skipReason, str } from './shared';
 import { SYSTEM_WORKFLOW_NAME, projectsOnDefaultWorkflowScheme } from './default-workflow-scheme';
-import { crawlWorkflowsV2, searchWorkflowsV2 } from './workflows-v2';
+import { walkWorkflowsV2, workflowSchemesNamed } from './workflows-v2';
 import { screensHoldingCustomFields } from './transition-screens';
 import type { TransitionScreenRec, WorkflowRecWithScreens } from './transition-screens';
 
@@ -188,34 +192,45 @@ async function holdingScreens(ctx: StageContext): Promise<ReadonlySet<string> | 
   return screensHoldingCustomFields(uses, meta?.status, meta?.warnings);
 }
 
+/** The list position and workflow id a checkpoint names (`<seq>:<next>:<id>`); null for no cursor or one of the earlier form. */
+export function workflowCheckpointOf(cursor: string | null): { next: number; lastId: string } | null {
+  const m = /^(\d+):(.+)$/.exec(cursorParts(cursor).tail ?? '');
+  if (!m) return null;
+  const next = Number(m[1]);
+  return Number.isSafeInteger(next) && next > 0 ? { next, lastId: m[2] ?? '' } : null;
+}
+
+/** The warning when the search now lists fewer workflows than the stage holds: some it read were deleted since. */
+export function deletedWhileReadWarning(held: number, listed: number): string {
+  const n = held - listed;
+  const one = n === 1;
+  return `workflows: the search now lists ${listed} workflows, ${n} fewer than this crawl read, so ${one ? 'a workflow was' : `${n} workflows were`} deleted while the crawl ran; ${one ? 'it is' : 'they are'} still in this snapshot (which ${one ? 'one' : 'ones'} is not known). Start a new crawl to leave ${one ? 'it' : 'them'} out`;
+}
+
 export const workflowsStage: StageRunner = {
   stage: 'workflows',
   needs: ['fields'],
   async run(ctx) {
     const known = new Set((await ctx.read('fields')).map((f) => f.id));
-    // a resume searches from the start again: the list position of a workflow moves when an earlier one is deleted
-    const search = await searchWorkflowsV2(ctx, 0);
-    if (search === 'skip') {
+    const from = workflowCheckpointOf(ctx.cursor);
+    if (ctx.cursor !== null && from === null) ctx.log(`workflows: checkpoint ${ctx.cursor} is of an earlier form that names no list position; reading the workflows again from the start`);
+    const stored: WorkflowRec[] = from === null ? [] : await ctx.read('workflows');
+    const storedRefs: WorkflowRuleRef[] = from === null ? [] : await ctx.read('workflowRuleRefs');
+    const walk = await walkWorkflowsV2(ctx, from?.next ?? 0, new Set(stored.map((w) => w.id)), known, await holdingScreens(ctx));
+    if (walk === 'skip') {
       await writeAll(ctx, [], [], []);
       return { done: true, count: 0 };
     }
-    if (search === 'gone') return classicPath(ctx, known);
-    ctx.startPointsCount?.();
-
-    const stored: WorkflowRec[] = ctx.cursor === null ? [] : await ctx.read('workflows');
-    const storedRefs: WorkflowRuleRef[] = ctx.cursor === null ? [] : await ctx.read('workflowRuleRefs');
-    const listed = new Set(search.workflows.flatMap((r) => {
-      const id = idStr(asObj(r)?.['id']);
-      return id === null ? [] : [id];
-    }));
-    const previous = stored.filter((w) => listed.has(w.id));
-    if (previous.length < stored.length) ctx.log(`workflows: ${stored.filter((w) => !listed.has(w.id)).map((w) => w.name).join(', ')} no longer listed since the checkpoint; dropped`);
-    const v2 = await crawlWorkflowsV2(ctx, search, known, new Set(previous.map((w) => w.id)), previous.flatMap((w) => w.schemeIds), await holdingScreens(ctx));
-    const workflows = mergeByKey(previous, v2.workflows, (w) => w.id);
-    const redone = new Set(v2.workflows.map((w) => w.id));
-    const kept = new Set(previous.map((w) => w.id));
-    const refs = [...storedRefs.filter((r) => kept.has(r.workflowId) && !redone.has(r.workflowId)), ...v2.refs];
-    await writeAll(ctx, workflows, v2.schemes, refs);
-    return v2.lastId === null ? { done: true, count: workflows.length } : { done: false, cursor: seqCursor(ctx.cursor, v2.lastId), count: workflows.length };
+    if (walk === 'gone') return classicPath(ctx, known);
+    const workflows = mergeByKey(stored, walk.workflows, (w) => w.id);
+    const refs = [...storedRefs, ...walk.refs];
+    if (walk.checkpoint !== null) {
+      await writeAll(ctx, workflows, [], refs);
+      return { done: false, cursor: seqCursor(ctx.cursor, `${walk.checkpoint.next}:${walk.checkpoint.lastId}`), count: workflows.length };
+    }
+    if (walk.total !== null && walk.total < workflows.length) ctx.warn(deletedWhileReadWarning(workflows.length, walk.total));
+    const schemes = await workflowSchemesNamed(ctx, new Set(workflows.flatMap((w) => w.schemeIds)));
+    await writeAll(ctx, workflows, schemes, refs);
+    return { done: true, count: workflows.length };
   },
 };

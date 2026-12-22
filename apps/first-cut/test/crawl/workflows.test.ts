@@ -59,7 +59,7 @@ describe('workflows stage', () => {
 
 // ---- the newer workflows API (primary); the deprecated search above is only read when it is absent
 
-const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions';
+const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions&orderBy=created';
 const WF1 = '/rest/api/3/workflow/3a1b2c3d-0000-4000-8000-000000000001';
 const WF2 = '/rest/api/3/workflow/3a1b2c3d-0000-4000-8000-000000000002';
 
@@ -116,21 +116,21 @@ describe('workflows stage, the newer workflows API', () => {
     const jira = fakeJira(v2Routes());
     const first = fakeCtx(jira.fetch, { outOfTimeAfter: 1 });
     await seed(first, 'fields', FIELDS);
-    expect(await workflowsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:3a1b2c3d-0000-4000-8000-000000000001', count: 1 });
+    expect(await workflowsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:1:3a1b2c3d-0000-4000-8000-000000000001', count: 1 });
     expect(await first.ctx.read('workflows')).toEqual([V2_WORKFLOWS[0]]);
     expect(await first.ctx.read('workflowRuleRefs')).toEqual(V2_REFS);
     expect(await first.ctx.read('workflowSchemes')).toEqual([]);
 
-    const second = fakeCtx(jira.fetch, { cursor: '1:3a1b2c3d-0000-4000-8000-000000000001', store: first.store, kvs: first.kvs });
+    const second = fakeCtx(jira.fetch, { cursor: '1:1:3a1b2c3d-0000-4000-8000-000000000001', store: first.store, kvs: first.kvs });
     expect(await workflowsStage.run(second.ctx)).toEqual({ done: true, count: 2 });
     expect(await second.ctx.read('workflows')).toEqual(V2_WORKFLOWS);
     expect(await second.ctx.read('workflowRuleRefs')).toEqual(V2_REFS);
     expect(await second.ctx.read('workflowSchemes')).toEqual([{ id: '10100', name: 'DEV: Workflow Scheme' }]);
     expect(jira.calls.filter((c) => c.startsWith(`${WF1}/projectUsages`))).toHaveLength(2);
-    // the resume searches from the start again (a position in the list moves when an earlier workflow is deleted) and
-    // reads only the workflow the store does not hold yet
+    // the first invocation reads only the page it needs; the resume reads the page from the last workflow read (it holds
+    // that workflow, so the list did not move) and goes on from there: it does not search from the start again
     expect(jira.calls.filter((c) => c.startsWith(V2_PATH))).toEqual([
-      `${V2_PATH}&startAt=0&maxResults=50`, `${V2_PATH}&startAt=1&maxResults=50`,
+      `${V2_PATH}&startAt=0&maxResults=50`,
       `${V2_PATH}&startAt=0&maxResults=50`, `${V2_PATH}&startAt=1&maxResults=50`,
     ]);
   });

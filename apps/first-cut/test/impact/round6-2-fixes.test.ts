@@ -112,14 +112,14 @@ describe('removeFromFieldScheme, a board located in R that also shows projects k
     expect(board.summary).toBe("The board's estimates of issues from PAPI may stop");
     expect(board.consequence).toContain('the field stays in APPS, whose issues the board can also show');
     expect(board.consequence).toContain('what Jira does with a board whose location lacks the field was not tested');
-    expect(board.summary).not.toMatch(/estimates stop/);
+    expect(board.summary).not.toMatch(/estimates stop|can no longer be entered/);
   });
 
   it('board 40 (shows only PAPI) stays BREAKS F-13', () => {
     const r = impactOf(shapedLike43(), QF.storyPoints, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme });
     const board = items(r, 'boards').find((i) => i.objectId === QBOARD.papi)!;
     expect(board.effect).toBe('BREAKS');
-    expect(board.summary).toBe("The board's estimates stop: PAPI no longer has the field");
+    expect(board.summary).toBe("Estimates can no longer be entered or seen on the board's issues: PAPI loses the field");
   });
 
   it('when no project the board shows keeps the field, board 43 stays BREAKS', () => {
@@ -136,7 +136,7 @@ describe('removeFromFieldScheme, a board located in R that also shows projects k
     const board = items(r, 'boards').find((i) => i.objectId === QBOARD.platform && i.rule === 'F-13');
     if (!board) return;
     expect(board.effect).toBe('MAY_CHANGE');
-    expect(board.summary).not.toMatch(/estimates stop/);
+    expect(board.summary).not.toMatch(/estimates stop|can no longer be entered/);
   });
 
   it('the README Verdict table has the row', () => {

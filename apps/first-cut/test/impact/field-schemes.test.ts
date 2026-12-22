@@ -293,7 +293,7 @@ describe('removeFromFieldScheme', () => {
     // off every work type it has there, the boards break
     const both = impactOf(fs(), QF.storyPoints, { kind: 'removeFromFieldScheme', schemeId: QS.defaultScheme, workTypeIds: [WT.story, WT.epic] });
     expect(items(both, 'boards').map(label)).toEqual([`BREAKS F-13 ${QBOARD.papi} PAPI`, `BREAKS F-13 ${QBOARD.platform} PAPI`]);
-    expect(items(both, 'boards')[0]?.consequence).toBe('Board "PAPI board" estimates with a field PAPI no longer has');
+    expect(items(both, 'boards')[0]?.consequence).toBe('"Story Points" leaves PAPI, so no project whose issues the board shows has the field afterwards: estimates can no longer be entered or seen on its issues (issue views, edit and create drop the field there), and its estimation statistic, sprint commitment and velocity figures are expected to stop; the values stay stored and JQL still matches them, but what a board\'s estimates do with such hidden values was not tested');
   });
 
   it('portal: a request type with the field on its form breaks (F-12) when its work type is affected; the no-portal wording', () => {

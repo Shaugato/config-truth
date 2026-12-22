@@ -212,7 +212,7 @@ describe('a crawl event Forge delivers again after it stopped the invocation', (
       ...status.stages.contexts,
       status: 'running',
       startedAt: new Date(t0).toISOString(),
-      warnings: [other, waitedWarning('contexts', 1, true), waitingWarning('contexts', wait, wait.until, new Date(t0))],
+      warnings: [other, waitedWarning('contexts', 1, { share: 0, quota: 1, asked: 0 }), waitingWarning('contexts', wait, wait.until, new Date(t0))],
     };
     await store.setCurrent(status);
     const out = await handleRetriedCrawlEvent({ runId: 'r-killed', stage: 'contexts', cursor: '3' }, { retryCount: 1, retryReason: 'FUNCTION_TIME_OUT' }, store, new Date(t0 + 1000), () => undefined);

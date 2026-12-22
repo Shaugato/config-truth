@@ -110,14 +110,14 @@ describe('the waited line', () => {
     await runAll({ store, fetch: s.fetch, runners: RUNNERS, enqueue: q.enqueue, now: () => new Date(clock.t), checkpointPoints: 2 }, q);
     const st = await store.getCurrent();
     expect(st?.state).toBe('done');
-    expect(st?.stages.contexts.warnings.filter((w) => DIFFERENT_TIMES.test(w))).toEqual([waitedWarning('contexts', 1, true)]);
+    expect(st?.stages.contexts.warnings.filter((w) => DIFFERENT_TIMES.test(w))).toEqual([waitedWarning('contexts', 1, { share: 0, quota: 1, asked: 0 })]);
   });
 
   it('showWaited with no wait at a checkpoint drops the waiting line and adds nothing', () => {
     const meta: StageMeta = { ...emptySnapshot('r', '').stages.projects, warnings: ['projects: waiting: Jira’s hourly limit ...', 'projects: 2 projects could not be read'] };
-    showWaited(meta, 0, true);
+    showWaited(meta, 0, { share: 0, quota: 1, asked: 0 });
     expect(meta.warnings).toEqual(['projects: 2 projects could not be read']);
-    showWaited(meta, 2, false);
+    showWaited(meta, 2, { share: 0, quota: 0, asked: 2 });
     expect(meta.warnings).toEqual(['projects: 2 projects could not be read', 'projects: read across 2 waits for Jira, which asked the app to wait, so what it read before and after a wait is from different times']);
   });
 

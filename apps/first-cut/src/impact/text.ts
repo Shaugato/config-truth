@@ -168,7 +168,7 @@ export const FULL_TEXT_INCLUDED_LINE =
 export const FULL_TEXT_AUTOMATION_LINE =
   'Full-text searches (text ~) in automation rule JQL (JQL conditions, scheduled triggers, lookups): not read, so rules that find issues through this field\'s values are not listed';
 export const CREATE_ACTIONS_LINE =
-  'Automation Create issue actions that do not mention the field (they fail once it is required): not read';
+  'Automation Create issue actions that do not set the field: not read (such an action is expected to fail once the field is required: Jira refused a REST create without a required field, and an automation rule was not run)';
 export const CONFIG_WORK_TYPES_LINE =
   "Which work type uses which field configuration (a field configuration scheme's work type mapping): read, but not kept; field configurations are followed to projects, not to work types";
 export const TRANSITION_SCREENS_LINE =

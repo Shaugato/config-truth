@@ -282,7 +282,7 @@ describe('removeFromFieldScheme, a board located in R that also shows a project 
     expect(board.effect).toBe('MAY_CHANGE');
     expect(board.consequence).toMatch(/^"Effort points" leaves APPS, so the board's estimates of issues from /);
     expect(board.consequence).toContain('ITS may use another field scheme that holds the field, and then keeps it');
-    expect(board.summary).not.toMatch(/estimates stop/);
+    expect(board.summary).not.toMatch(/estimates stop|can no longer be entered/);
     expect(summaryFits(board.summary)).toBe(true);
   });
 

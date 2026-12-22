@@ -82,13 +82,16 @@ export function useAnswer<M extends MethodName>(
   payload: PayloadOf<M>,
   key: string = JSON.stringify(payload),
   enabled = true,
-): { load: Load<AnswerOf<M>>; reload: () => void; valueKey: string | null; loadKey: string | null } {
+): { load: Load<AnswerOf<M>>; reload: () => number; valueKey: string | null; loadKey: string | null; valueTick: number } {
   // `valueKey` is the key of the call whose answer `load.value` is: after the key changes, `load.value` still holds the
   // previous key's answer until the new one arrives, and a caller that must not show it as the new key's answer checks this.
   // `loadKey` is the key of the call `load.state` is about: in the render right after the key changes (before the new
   // call starts) it is still the old key, so an error there is the old key's error, not the new one's
-  const [st, setSt] = useState<{ load: Load<AnswerOf<M>>; valueKey: string | null; loadKey: string | null }>({ load: { state: 'loading', value: null }, valueKey: null, loadKey: null });
+  // `valueTick` is the reload count (what `reload` returned) of the call whose answer `load.value` is, -1 before any
+  // answer: a caller that must know an answer was read after some moment compares it with the reload it made then
+  const [st, setSt] = useState<{ load: Load<AnswerOf<M>>; valueKey: string | null; loadKey: string | null; valueTick: number }>({ load: { state: 'loading', value: null }, valueKey: null, loadKey: null, valueTick: -1 });
   const [tick, setTick] = useState(0);
+  const tickRef = useRef(0);
   const latest = useRef(0);
   const payloadRef = useRef(payload);
   payloadRef.current = payload;
@@ -96,16 +99,22 @@ export function useAnswer<M extends MethodName>(
   useEffect(() => {
     if (!enabled) return;
     const id = ++latest.current;
-    setSt((prev) => ({ load: { state: 'loading', value: prev.load.value }, valueKey: prev.valueKey, loadKey: key }));
+    const callTick = tick;
+    setSt((prev) => ({ load: { state: 'loading', value: prev.load.value }, valueKey: prev.valueKey, loadKey: key, valueTick: prev.valueTick }));
     void invokeWhole(transport, method, payloadRef.current).then((a: Answer<AnswerOf<M>>) => {
       if (id !== latest.current) return;
-      if (a.ok) setSt({ load: { state: 'ok', value: pageValue(method, a.value) }, valueKey: key, loadKey: key });
-      else setSt((prev) => ({ load: { state: 'error', error: a.error, value: prev.load.value }, valueKey: prev.valueKey, loadKey: key }));
+      if (a.ok) setSt({ load: { state: 'ok', value: pageValue(method, a.value) }, valueKey: key, loadKey: key, valueTick: callTick });
+      else setSt((prev) => ({ load: { state: 'error', error: a.error, value: prev.load.value }, valueKey: prev.valueKey, loadKey: key, valueTick: prev.valueTick }));
     });
   }, [transport, method, key, tick, enabled]);
 
-  const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { load: st.load, reload, valueKey: st.valueKey, loadKey: st.loadKey };
+  /** Reads again; answers the reload count of that read (valueTick once its answer is in). */
+  const reload = useCallback(() => {
+    tickRef.current += 1;
+    setTick(tickRef.current);
+    return tickRef.current;
+  }, []);
+  return { load: st.load, reload, valueKey: st.valueKey, loadKey: st.loadKey, valueTick: st.valueTick };
 }
 
 /**

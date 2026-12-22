@@ -35,7 +35,8 @@
 import type { JiraLongWait } from '../jira/fetch';
 import { longWaitCause, longWaitTime } from '../jira/fetch';
 import type { CrawlStatus, Stage, StageMeta } from '../model/types';
-import type { CrawlWait, SnapshotStore } from '../store/snapshot-store';
+import type { CrawlWait, SnapshotStore, WaitKinds } from '../store/snapshot-store';
+import { placeWarning } from './shared';
 
 /** Forge's longest delay for one queued event, in seconds (see the header). */
 export const MAX_EVENT_DELAY_S = 900;
@@ -160,9 +161,10 @@ export function shareWaitingWarning(stage: Stage, share: number, resumeAt: Date,
  * it starts at 0), but it is one of the stage's waits, and one at a checkpoint when `cursor` is not null (the stage's
  * waited line counts it).
  */
-export function nextShareWait(prior: CrawlWait | null, runId: string, stage: Stage, cursor: string | null, until: Date): CrawlWait {
+export function nextShareWait(prior: CrawlWait | null, runId: string, stage: Stage, cursor: string | null, until: Date, relistBoundWaits?: number): CrawlWait {
   const same = prior !== null && prior.runId === runId;
   const sameStage = same && prior.stage === stage;
+  const relisted = relistBoundWaits ?? (sameStage ? (prior.relistBoundWaits ?? 0) : 0);
   return {
     runId,
     stage,
@@ -174,32 +176,92 @@ export function nextShareWait(prior: CrawlWait | null, runId: string, stage: Sta
     sameCursorWaits: sameStage && prior.cursor === cursor ? prior.sameCursorWaits : 0,
     stageWaits: (sameStage ? prior.stageWaits : 0) + 1,
     checkpointWaits: (sameStage ? checkpointWaitsOf(prior) : 0) + (cursor !== null ? 1 : 0),
+    checkpointWaitKinds: addKind(sameStage ? checkpointKindsOf(prior) : null, cursor !== null ? 'share' : null),
     share: true,
+    ...(relisted > 0 ? { relistBoundWaits: relisted } : {}),
   };
+}
+
+// ---------- a stage held back by listing its input again ----------
+//
+// A stage that lists its whole input again on every invocation (StageContext.startPointsCount marks where that list
+// ends) pays for the list in every hour's share. When the list alone costs about the share, the stage reads one item an
+// hour and the run never ends: share waits do not count toward MAX_WAITS, and each comes at a new checkpoint. So a stage
+// that waits for the share MAX_RELIST_BOUND_SHARE_WAITS times in a row after such an invocation fails (relistBoundError).
+// The stages that list their input again keep it at their first checkpoint (boards, fieldConfigs) or go on from a list
+// position (workflows), so this only stops a stage whose list cannot be kept.
+
+/** A stage fails after this many share waits in a row, each after an invocation that relistBound says was held back. */
+export const MAX_RELIST_BOUND_SHARE_WAITS = 2;
+
+/**
+ * True when an invocation of a stage that ended at a checkpoint for the share was held back by its list: it spent at
+ * least half the share listing its input again (`relistPoints`, the points before startPointsCount) and under a tenth of
+ * the share past that list (`stagePoints` is all it spent).
+ */
+export function relistBound(relistPoints: number, stagePoints: number, share: number): boolean {
+  return relistPoints >= share / 2 && stagePoints - relistPoints < share / 10;
+}
+
+/** The share waits in a row that relistBound said were held back, of `runId` at `stage` (0 for another run or stage). */
+export function relistBoundWaitsOf(prior: CrawlWait | null, runId: string, stage: Stage): number {
+  return prior !== null && prior.runId === runId && prior.stage === stage ? (prior.relistBoundWaits ?? 0) : 0;
+}
+
+/** The error of a stage stopped because listing its input again took about all of each hour's share. */
+export function relistBoundError(relistPoints: number, share: number, waits: number): string {
+  return `the stage lists all of its input again each time it goes on, and in ${waits} hours in a row that list alone cost about ${thousands(relistPoints)} of the ${thousands(share)} points this site's crawl spends an hour, so it read almost nothing past the list; it was stopped rather than left waiting without end`;
 }
 
 const waitingRe = (stage: Stage) => new RegExp(`^${stage}: waiting: `);
 const waitedRe = (stage: Stage) => new RegExp(`^${stage}: read across `);
 
-/** The line a stage keeps once it went on after `n` waits that came at a checkpoint (n >= 1). */
-export function waitedWarning(stage: Stage, n: number, quota: boolean): string {
-  const what = quota ? 'Jira’s hourly limit on this app’s calls' : 'Jira, which asked the app to wait';
-  return `${stage}: read across ${n === 1 ? 'a wait' : `${n} waits`} for ${what}, so what it read before and after ${n === 1 ? 'the wait' : 'a wait'} is from different times`;
+/** What a stage waited for, as its waited line names it. */
+const WAIT_KIND_TEXT: Record<keyof WaitKinds, string> = {
+  share: 'this site’s share of Jira’s hourly limit on this app’s calls',
+  quota: 'Jira’s hourly limit on this app’s calls',
+  asked: 'Jira, which asked the app to wait',
+};
+const WAIT_KIND_ORDER: readonly (keyof WaitKinds)[] = ['share', 'quota', 'asked'];
+
+/**
+ * The line a stage keeps once it went on after `n` waits that came at a checkpoint (n >= 1). `kinds` counts those waits
+ * by what they were for (checkpointKindsOf); when it is not known (null, or its counts do not add up to n) the line
+ * names no cause rather than guess one.
+ */
+export function waitedWarning(stage: Stage, n: number, kinds: WaitKinds | null): string {
+  const waits = n === 1 ? 'a wait' : `${n} waits`;
+  const tail = `so what it read before and after ${n === 1 ? 'the wait' : 'a wait'} is from different times`;
+  const parts = kinds === null ? [] : WAIT_KIND_ORDER.filter((k) => kinds[k] > 0).map((k) => ({ count: kinds[k], what: WAIT_KIND_TEXT[k] }));
+  const known = parts.reduce((sum, p) => sum + p.count, 0) === n;
+  if (!known || parts.length === 0) return `${stage}: read across ${waits}, ${tail}`;
+  const [only] = parts;
+  if (parts.length === 1 && only) return `${stage}: read across ${waits} for ${only.what}, ${tail}`;
+  const each = parts.map((p) => `${p.count} for ${p.what}`);
+  const listed = `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}`;
+  return `${stage}: read across ${waits} (${listed}), ${tail}`;
 }
 
-/** Puts the stage's waiting line in place of any earlier waiting line. */
+/**
+ * Puts the stage's waiting line in place of any earlier waiting line, where a kept warning goes (src/crawl/shared.ts
+ * placeWarning): never after the stage's counting line, which readers look for as its last line.
+ */
 export function showWaiting(meta: StageMeta, line: string): void {
-  meta.warnings = [...meta.warnings.filter((w) => !waitingRe(meta.stage).test(w)), line];
+  const rest = meta.warnings.filter((w) => !waitingRe(meta.stage).test(w));
+  placeWarning(rest, line);
+  meta.warnings = rest;
 }
 
 /**
  * Replaces the stage's waiting line (and any earlier waited line) by the waited line for `n` waits at a checkpoint
- * (checkpointWaitsOf). With n = 0 every wait of the stage came before its first checkpoint: the stage started over
- * after it, so all it keeps was read after the wait, and only the waiting line goes.
+ * (checkpointWaitsOf), counted by kind (checkpointKindsOf; null: not known). With n = 0 every wait of the stage came
+ * before its first checkpoint: the stage started over after it, so all it keeps was read after the wait, and only the
+ * waiting line goes. The waited line goes where a kept warning goes (placeWarning), never after the counting line.
  */
-export function showWaited(meta: StageMeta, n: number, quota: boolean): void {
+export function showWaited(meta: StageMeta, n: number, kinds: WaitKinds | null): void {
   const rest = meta.warnings.filter((w) => !waitingRe(meta.stage).test(w) && !waitedRe(meta.stage).test(w));
-  meta.warnings = n > 0 ? [...rest, waitedWarning(meta.stage, n, quota)] : rest;
+  if (n > 0) placeWarning(rest, waitedWarning(meta.stage, n, kinds));
+  meta.warnings = rest;
 }
 
 /**
@@ -217,6 +279,30 @@ export function dropWaitLines(meta: StageMeta): void {
  */
 export function checkpointWaitsOf(w: CrawlWait): number {
   return w.checkpointWaits ?? (w.cursor !== null ? w.stageWaits : 0);
+}
+
+/** The kind of one wait: the app's own hourly share, Jira's hourly quota, or a Retry-After over a minute. */
+function kindOf(w: Pick<CrawlWait, 'quota' | 'share'>): keyof WaitKinds {
+  return w.share === true ? 'share' : w.quota ? 'quota' : 'asked';
+}
+
+/**
+ * The stage's waits at a checkpoint (checkpointWaitsOf), counted by kind. A record an earlier version wrote has no
+ * counts: then all of them are counted as the kind of its last wait (the only one it records).
+ */
+export function checkpointKindsOf(w: CrawlWait): WaitKinds {
+  const k = w.checkpointWaitKinds;
+  if (k && [k.share, k.quota, k.asked].every((x) => Number.isSafeInteger(x) && x >= 0)) return { share: k.share, quota: k.quota, asked: k.asked };
+  const out: WaitKinds = { share: 0, quota: 0, asked: 0 };
+  out[kindOf(w)] = checkpointWaitsOf(w);
+  return out;
+}
+
+/** `prior` (none: all 0) with one more wait of `kind` (null: the wait was not at a checkpoint, so nothing is added). */
+function addKind(prior: WaitKinds | null, kind: keyof WaitKinds | null): WaitKinds {
+  const out: WaitKinds = prior ? { ...prior } : { share: 0, quota: 0, asked: 0 };
+  if (kind !== null) out[kind] += 1;
+  return out;
 }
 
 /**
@@ -246,6 +332,7 @@ export function nextCrawlWait(prior: CrawlWait | null, runId: string, stage: Sta
     sameCursorWaits: same && prior.stage === stage && prior.cursor === cursor ? prior.sameCursorWaits + 1 : 1,
     stageWaits: same && prior.stage === stage ? prior.stageWaits + 1 : 1,
     checkpointWaits: (same && prior.stage === stage ? checkpointWaitsOf(prior) : 0) + (cursor !== null ? 1 : 0),
+    checkpointWaitKinds: addKind(same && prior.stage === stage ? checkpointKindsOf(prior) : null, cursor !== null ? kindOf({ quota: wait.quota }) : null),
   };
 }
 

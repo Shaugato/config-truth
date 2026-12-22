@@ -54,14 +54,14 @@ describe('the row keeps the notes on the projects it reaches (its own sentence n
 });
 
 describe('the row names only the projects where an issue can match through the field', () => {
-  it('an unscoped search names APPS and ITS, where "Affected service" is available, and says why, with the hidden-values clause', () => {
+  it('an unscoped search names APPS and ITS, where "Affected service" is available, and says why, with the hidden-values clause; the board\'s location PAPI is named too, with its note', () => {
     const r = deleteOf(withSearch('10096', 'text ~ "Accounts" ORDER BY created DESC'));
     const f = row(r, 'filter', '10096')!;
-    expect(f.projectKeys).toEqual(['APPS', 'ITS']);
-    expect(f.what).toBe(`Filter "Accounts mentions" searches with text ~, which also searches "Affected service"; its JQL can return issues from every project, but only issues in APPS, ITS, where "Affected service" is available, can match through the field ${HIDDEN}`);
+    expect(f.projectKeys).toEqual(['APPS', 'ITS', 'PAPI']);
+    expect(f.what).toBe(`Filter "Accounts mentions" searches with text ~, which also searches "Affected service"; its JQL can return issues from every project, but only issues in APPS, ITS, where "Affected service" is available, can match through the field ${HIDDEN}; a board built on it is located in PAPI, so the row names it too`);
     const b = row(r, 'board', '95')!;
-    expect(b).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-06', projectKeys: ['APPS', 'ITS'] });
-    expect(b.what).toBe(`Board "Accounts board" is built on filter "Accounts mentions", which searches with text ~; the board can show issues from every project, but only issues in APPS, ITS, where "Affected service" is available, can match through the field ${HIDDEN}`);
+    expect(b).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-06', projectKeys: ['APPS', 'ITS', 'PAPI'] });
+    expect(b.what).toBe(`Board "Accounts board" is built on filter "Accounts mentions", which searches with text ~; the board can show issues from every project, but only issues in APPS, ITS, where "Affected service" is available, can match through the field ${HIDDEN}; the board is located in PAPI, so the row names PAPI too`);
     for (const i of all(r)) expect(summaryFits(i.summary), i.summary).toBe(true);
   });
 
@@ -85,12 +85,14 @@ describe('the row names only the projects where an issue can match through the f
     s.projects = s.projects.filter((p) => p.id !== QP.APPS);
     s.stages.fieldSchemes.warnings = [unseenProjectWarning({ id: QS.apps, name: 'Quillbrook Apps field scheme' }, QP.APPS, 'APPS')];
     const f = row(deleteOf(s), 'filter', '10096')!;
-    expect(f.projectKeys).toEqual(['APPS', 'ITS']);
-    expect(f.what).toBe(`Filter "Accounts mentions" searches with text ~, which also searches "Affected service"; its JQL can return issues from every project, but only issues in ITS, where "Affected service" is available, can match through the field ${HIDDEN}; APPS is a project the app cannot see (see Not covered)`);
+    expect(f.projectKeys).toEqual(['APPS', 'ITS', 'PAPI']);
+    expect(f.what).toBe(`Filter "Accounts mentions" searches with text ~, which also searches "Affected service"; its JQL can return issues from every project, but only issues in ITS, where "Affected service" is available, can match through the field ${HIDDEN}; a board built on it is located in PAPI, so the row names it too; APPS is a project the app cannot see (see Not covered)`);
   });
 
   it('a search limited to PAPI and ITS names ITS only', () => {
-    const f = row(deleteOf(withSearch('10096', 'project in (PAPI, ITS) AND text ~ "Accounts"')), 'filter', '10096')!;
+    const s = withSearch('10096', 'project in (PAPI, ITS) AND text ~ "Accounts"');
+    s.boards = s.boards.filter((b) => b.id !== '95');
+    const f = row(deleteOf(s), 'filter', '10096')!;
     expect(f.projectKeys).toEqual(['ITS']);
     expect(f.what).toContain(`its JQL can return issues from ITS, PAPI, but only issues in ITS, where "Affected service" is available, can match through the field ${HIDDEN}`);
   });

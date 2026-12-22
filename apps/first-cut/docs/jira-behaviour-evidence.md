@@ -395,6 +395,61 @@ Bare keys that look like JQL words (strict parses of `project in (APPS, <key>)`,
 quotes the stop words Atlassian's search page lists, which parse bare as values above, since a quoted key means the same (`jqlProjectKey` in `src/resolver-deps.ts`; `pageImpactOf` uses it). An ordinary key stays bare, which
 keeps a long issue-search address short; the page does not offer Open for an address over 8,000 characters.
 
+## P5. Workflow search order (read-only probes, 22 Dec 2026)
+
+No writes: `GET /rest/api/3/workflows/search` only. The site has 22 workflows.
+
+| Request | Answer |
+|---|---|
+| `?startAt=N&maxResults=5` (no `orderBy`), every page | 200 each; the workflows come sorted by name |
+| `?startAt=N&maxResults=5&orderBy=created`, every page | 200 each; a different order from the default, starting with the system workflow `jira` |
+| the same, read twice | the same 22 ids in the same order |
+| `?maxResults=50&orderBy=created` (one page) | the same ids in the same order as the five pages of 5 |
+
+Each workflow carries a `created` time; two older ones (`jira` among them) both answer `1970-01-01 00:00:00.0`, and
+their order was the same on every read.
+
+**Conclusion (OBSERVED):** `orderBy=created` gives one order that stays the same across pages and reads; the default
+order is by name, so a rename can move a workflow to another page. The workflows stage reads the search in creation
+order (`src/crawl/workflows-v2.ts`). That a workflow created later is listed after every older one, and that a deletion
+only moves later ones up, is what the order means; it was not tested with a write.
+
+## P6. Negated full-text clauses and project lists with an unknown key (read-only probes, 22 Dec 2026)
+
+No writes: `POST /rest/api/3/search/approximate-count`, `POST /rest/api/3/search/jql` and `POST /rest/api/3/jql/parse`
+only. `zzqqx` is a word no issue holds. APPS has 12 issues, all with a Severity value; PAPI has 2.
+
+| JQL | Issues |
+|---|---|
+| `project = APPS AND text ~ "\"Accounts\""` | 2 |
+| `project = APPS AND text ~ "\"Accounts\"" AND NOT text ~ "zzqqx"` | 0 |
+| `project = APPS AND NOT text ~ "zzqqx"` | 0 |
+| `project = APPS AND Severity is not EMPTY` | 12 |
+| `project = APPS AND Severity is not EMPTY AND NOT text ~ "zzqqx"` | 0 |
+| `project = PAPI` | 2 |
+| `(project = APPS AND NOT text ~ "zzqqx") OR project = PAPI` | 0 |
+| `project = APPS AND (summary ~ "zzqqx" OR NOT text ~ "zzqqx")` | 0 |
+| `project = APPS AND NOT (NOT text ~ "zzqqx")` | 0 |
+| `project = APPS AND textFields ~ "\"Accounts\"" AND NOT textFields ~ "zzqqx"` | 0 |
+| `project = APPS AND NOT summary ~ "zzqqx"` | 12 |
+| `project = APPS AND text ~ "\"Accounts\"" AND NOT summary ~ "zzqqx"` | 2 |
+| `project = APPS AND (text ~ "\"Accounts\"" OR NOT summary ~ "zzqqx")` | 12 |
+| `project = APPS AND text ~ "\"Accounts\"" AND text !~ "zzqqx"` | refused: "The operator '!~' is not supported by the 'text' field." |
+| `project in (GONEZZ, PAPI)` (no project GONEZZ) | 2 (PAPI-1, PAPI-2) |
+| `project in (GONEZZ, APPS) AND Severity is not EMPTY` | 12 (APPS-1 to APPS-12) |
+| `project = GONEZZ` | 0 |
+
+Every query above parsed without error except the `!~` one.
+
+**Conclusion (OBSERVED):** a `text ~` or `textFields ~` clause under NOT, anywhere in the where clause (inside an OR,
+or with other clauses beside it), makes Jira's search return no issues for the whole query; a negated clause on a
+single text field (`NOT summary ~`) does not. The engine therefore gives a filter, quick filter or board whose JQL holds
+one no full-text row and turns its BREAKS and MAY_CHANGE rows into NONE (`fullTextClause` and `negatedFullText` in
+`src/impact/full-text-clauses.ts`, `onNegatedFullText` in `src/impact/dead-projects.ts`). A project list with a value no
+project answers to still returns the issues of the projects it does name, so the engine keeps those projects and notes
+the others (`clauseScope` in `src/impact/jql-scope.ts`, `unresolvedProjectsNote` in `src/impact/dependents.ts`). Why
+Jira treats the negated full-text clause so was not found; it is recorded as seen on this site.
+
 ## 9. Teardown and verification
 
 Order: boards 45, 44; filters 10058-10061, 10057; projects 10040 and 10041 with `DELETE /rest/api/3/project/{id}?enableUndo=false`

@@ -333,6 +333,49 @@ export function keptPastCap(w: string): boolean {
 }
 
 
+/** Where the stage's counting line (`… and N more warnings not kept`) is, wherever it is; -1 when there is none. */
+function countingLineIndex(warnings: readonly string[]): number {
+  for (let i = warnings.length - 1; i >= 0; i--) {
+    const w = warnings[i];
+    // the counting line is short; a regex over a long folded line would read all of it
+    if (w !== undefined && w.length <= 80 && OVERFLOW_RE.test(w)) return i;
+  }
+  return -1;
+}
+
+/**
+ * How many warnings the stage did not keep past the cap (its counting line, wherever it is in the list); 0 when it
+ * kept them all.
+ */
+export function droppedWarningCount(warnings: readonly string[]): number {
+  const i = countingLineIndex(warnings);
+  return i < 0 ? 0 : Number(OVERFLOW_RE.exec(warnings[i] ?? '')?.[1] ?? 0);
+}
+
+/**
+ * Moves the counting line to the end of the list when another line came after it (a list an earlier version stored put
+ * a stage's waited line there), so every reader that looks for it as the last line finds it. Changes the array in place.
+ */
+export function keepCountingLineLast(warnings: string[]): void {
+  const i = countingLineIndex(warnings);
+  if (i < 0 || i === warnings.length - 1) return;
+  const [line] = warnings.splice(i, 1);
+  if (line !== undefined) warnings.push(line);
+}
+
+/**
+ * Puts a line where addWarning puts a kept warning (before the folded lines, else before the counting line), whatever
+ * the cap: for the lines the crawl itself writes about a stage (src/crawl/long-wait.ts showWaiting, showWaited), which
+ * must never be dropped and must never come after the counting line, which every reader looks for as the last line.
+ */
+export function placeWarning(warnings: string[], line: string): void {
+  if (warnings.includes(line)) return;
+  keepCountingLineLast(warnings);
+  const firstFolded = warnings.findIndex((w) => foldedKindOf(warnings, w) !== null);
+  const counting = countingLineIndex(warnings);
+  warnings.splice(firstFolded >= 0 ? firstFolded : counting >= 0 ? counting : warnings.length, 0, line);
+}
+
 /**
  * What addWarning knows of a folded line it built, so adding a field costs the same at 10 fields as at 10,000 (no
  * rescan of the line): valid only while the array still holds exactly that line.
@@ -379,6 +422,7 @@ function remember(warnings: string[], kind: FoldedKind, state: FoldState): void 
  */
 export function addWarning(warnings: string[], message: string): void {
   if (warnings.includes(message)) return;
+  keepCountingLineLast(warnings);
   const last = warnings[warnings.length - 1];
   // the counting line is short; the last line is often a long folded one, which a regex would read whole every call
   const overflow = last === undefined || last.length > 80 ? null : OVERFLOW_RE.exec(last);

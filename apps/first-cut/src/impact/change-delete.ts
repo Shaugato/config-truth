@@ -1,5 +1,5 @@
 // Verdicts for deleting a custom field (rules F-06 to F-13).
-import { numericFieldId, type FieldConfigItem, type FieldRec, type FieldSchemeRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
+import { numericFieldId, type AutomationRef, type FieldConfigItem, type FieldRec, type FieldSchemeRec, type JqlFieldRef, type WorkflowRuleRef } from '../model/types';
 import { linkFor } from './links';
 import { ruleTypeLabel } from './rule-words';
 import { hasLiveProject, isAvailable, requiredForWorkType, type SnapshotIndex } from './index';
@@ -18,7 +18,7 @@ import { unknownWhy } from './change-screen';
 import { fullTextDeleteItems } from './full-text';
 import { UNSETTLED_IF_UNUSED, UNSETTLED_SUMMARY, unsettledJqlRow } from './unsettled-jql';
 import {
-  CONFIG_WORK_TYPES_NOT_KEPT, BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, DELETE_VALIDATOR_BESIDE_UNTESTED, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_DATA_VERDICT, IDLE_UNSEEN_DOUBT, IDLE_UNSEEN_SUMMARY, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, trashedRuleNote, jqlUnknownFieldError,
+  CONFIG_WORK_TYPES_NOT_KEPT, BY_NAME_NOT_GROUP, BY_NAME_OR_KEPT, DELETE_VALIDATOR_BESIDE_UNTESTED, BY_NAME_OR_KEPT_BY_ID, DELETE_BOARD_VERDICTS, DELETE_IDLE_AUTOMATION, DELETE_IDLE_DATA_VERDICT, DELETE_UNSETTLED_AUTOMATION, IDLE_UNSEEN_DOUBT, IDLE_UNSEEN_SUMMARY, DELETE_IDLE_JQL_VERDICT, DELETE_JQL_ALSO_SORTS, DELETE_JQL_VERDICTS, DELETE_RULE_OUTSIDE_VERDICTS, DELETE_RULE_UNREAD_SUMMARIES, DELETE_RULE_VERDICTS, DELETE_VALIDATOR_BESIDE_STOP, RULE_NOT_RUN, TRASHED_BY_ID_AT_FIRST, TRASHED_BY_ID_LATER, trashedRuleNote, jqlUnknownFieldError,
   jqlUnknownSortError, ruleCaseOf, UNTESTED_RULE_CASES, type RuleCase, sharedNameNote, sharedNameWords, type DeleteJqlCase, type JqlFormCase,
 } from './verdicts';
 
@@ -643,6 +643,17 @@ export function ruleSummaryWhenGone(ref: WorkflowRuleRef, fieldName: string): st
   return DELETE_RULE_VERDICTS[ruleCaseOf(ref)].summary(ref.transitionName, fieldName);
 }
 
+/**
+ * The parts of DELETE_IDLE_AUTOMATION's sentence: what a trigger watching the field and the rule's other parts using it
+ * may already do while no field scheme a live project uses holds the field.
+ */
+function idleRuleParts(triggers: readonly AutomationRef[], others: readonly AutomationRef[]): string {
+  const parts: string[] = [];
+  if (triggers.length > 0) parts.push(`${andList(triggers.map(componentWords))} ${triggers.length === 1 ? 'watches' : 'watch'} it, so the rule may already not run`);
+  if (others.length > 0) parts.push(`${andList(others.map((r) => `${componentWords(r)} at ${r.path}`))} ${others.length === 1 ? 'refers' : 'refer'} to it, so ${others.length === 1 ? 'that part' : 'those parts'} may already fail or behave differently`);
+  return parts.join('; ');
+}
+
 export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
   const items: ImpactItem[] = [];
   const name = field.name;
@@ -824,11 +835,20 @@ export function deleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
     const summary = triggers.length > 0
       ? fit(...named(name, (f) => `The rule stops running: its trigger watches ${f}, which is deleted`), 'The rule stops running: its trigger watches a deleted field')
       : 'An action fails or the rule behaves differently: it uses a deleted field';
-    const row = verdict('automation', 'BREAKS', triggers.length > 0 ? 'F-07' : 'F-08', withNote(automationRuleSubject(ix, rule, field), TRASHED_FIELD_NOTE),
-      `${text.charAt(0).toUpperCase()}${text.slice(1)}`, summary);
+    const subject = withNote(automationRuleSubject(ix, rule, field), TRASHED_FIELD_NOTE);
+    const ordinary = verdict('automation', 'BREAKS', triggers.length > 0 ? 'F-07' : 'F-08', subject, `${text.charAt(0).toUpperCase()}${text.slice(1)}`, summary);
+    // a field no field scheme a live project uses holds: Jira already refuses to set it and JQL already does not know it
+    // [E3], so the rule's trigger may already not fire; what the delete changes was not tested (DELETE_IDLE_AUTOMATION).
+    // Whether JQL knows the field is not known (unsettled): both cases, as the JQL rows say them
+    const row = idle
+      ? verdict('automation', DELETE_IDLE_AUTOMATION.effect, triggers.length > 0 ? 'F-07' : 'F-08', subject,
+        doubted(DELETE_IDLE_AUTOMATION.consequence(idleRuleParts(triggers, others))), DELETE_IDLE_AUTOMATION.summary(triggers.length > 0))
+      : unsettled
+        ? unsettledJqlRow(ordinary, DELETE_UNSETTLED_AUTOMATION.ifUnused(triggers.length > 0), DELETE_UNSETTLED_AUTOMATION.summary(name, triggers.length > 0))
+        : ordinary;
     // scoped only to projects the app cannot see that may be live: said as holding if one is
     const unseen = automationScopeUnseen(ix, rule.projectIds);
-    items.push(unseen === null ? row : ifScopeLive(row, unseen, triggers.length > 0
+    items.push(unseen === null ? row : ifScopeLive(row, unseen, row !== ordinary ? [] : triggers.length > 0
       ? ['the rule stops running: its trigger watches a deleted field', 'the rule stops running']
       : ['an action fails or the rule behaves differently', 'the rule may fail or behave differently']));
   }

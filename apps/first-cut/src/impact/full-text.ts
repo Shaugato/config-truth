@@ -9,9 +9,9 @@
 // are not expected to change it (no name is involved, and values stay searchable after a field leaves a scheme [E2]),
 // so only delete gets these rows. Read from the stored JQL here, as the record of references is a fixed contract.
 import { FILTER_CLAUSES, tokeniseJql, type JqlToken } from '../crawl/jql-refs';
-import type { BoardRec, FieldRec, JqlFieldRef, Snapshot } from '../model/types';
+import type { BoardRec, FieldRec, FilterRec, JqlFieldRef, Snapshot } from '../model/types';
 import {
-  boardLocationOut, boardReachIds, boardShownIds, boardSubject, filterProjectIds, jqlSourceSubject, listKeys, q, reachKeys, verdict, type JqlSource, type Subject,
+  boardLocationOut, boardReachIds, boardShownIds, boardSubject, filterBeyondIds, filterBeyondNotes, filterProjectIds, jqlSourceSubject, listKeys, otherProjectsValuesNote, q, reachKeys, unresolvedProjectsNote, unrecordedProject, verdict, type JqlSource, type Subject,
 } from './dependents';
 import { onDeadProjects } from './dead-projects';
 import { isAvailable, type SnapshotIndex } from './index';
@@ -28,73 +28,21 @@ export function isFreeTextField(field: FieldRec): boolean {
   return field.searcherKey === FREE_TEXT_SEARCHER;
 }
 
-const FULL_TEXT_CLAUSES = new Set(['text', 'textfields']);
-const JOINERS = new Set(['and', 'or', 'not']);
-
-const isNot = (t: JqlToken | undefined): boolean => t !== undefined && ((t.kind === 'word' && t.lower === 'not') || (t.kind === 'op' && t.raw === '!'));
-
-/**
- * Whether the clause at `i` (`text ~ value`) is negated: an odd run of NOT (or `!`) right before it, or before a group
- * that holds it alone (`NOT (text ~ x)`). A read-only probe on the test site, 22 Dec 2026: `project = APPS AND NOT text ~
- * "\"Accounts\""` returned none of APPS's 12 issues, though only 2 match the search itself (and `NOT "Affected service"
- * ~ ...` returned 10), so a negated full-text clause matches no issue and a delete cannot drop any from it.
- */
-function negated(tokens: readonly JqlToken[], i: number): boolean {
-  let k = i - 1;
-  let open = 0;
-  while (tokens[k]?.kind === 'lparen') {
-    open += 1;
-    k -= 1;
-  }
-  let nots = 0;
-  while (isNot(tokens[k])) {
-    nots += 1;
-    k -= 1;
-  }
-  if (nots % 2 === 0) return false;
-  // a group negated as a whole: only when it holds this clause alone (name, operator, value, then its closing brackets)
-  for (let j = 0; j < open; j += 1) if (tokens[i + 3 + j]?.kind !== 'rparen') return false;
-  return true;
-}
-
-/**
- * The full-text clause name as the JQL writes it (`text`, `textFields`) when its where clause searches with one
- * (`text ~ "card"`, `(textFields ~ x OR ...)`); null otherwise, for a value that only reads "text" (`summary ~ text`)
- * or an ORDER BY, and for a negated clause (`NOT text ~ x`, `NOT (text ~ x)`), which matches no issue (negated). `text
- * !~` is refused by Jira's validation ("The operator '!~' is not supported by the 'text' field."), so no saved text has it.
- */
-export function fullTextClause(jql: string | null | undefined): string | null {
-  if (jql === null || jql === undefined || jql === '') return null;
-  let tokens: JqlToken[];
-  try {
-    tokens = tokeniseJql(jql);
-  } catch {
-    return null;
-  }
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i];
-    if (t === undefined) continue;
-    const next = tokens[i + 1];
-    if (t.kind === 'word' && t.lower === 'order' && next?.kind === 'word' && next.lower === 'by') return null;
-    const name = t.kind === 'word' ? t.lower : t.kind === 'string' ? t.value.toLowerCase() : null;
-    if (name === null || !FULL_TEXT_CLAUSES.has(name)) continue;
-    const prev = tokens[i - 1];
-    const opens = prev === undefined || prev.kind === 'lparen' || (prev.kind === 'word' && JOINERS.has(prev.lower)) || (prev.kind === 'op' && (prev.raw === '!' || prev.raw === '&&' || prev.raw === '||' || prev.raw === '&' || prev.raw === '|'));
-    if (opens && next?.kind === 'op' && next.raw === '~' && !negated(tokens, i)) return t.raw;
-  }
-  return null;
-}
+export { fullTextClause, negatedFullText } from './full-text-clauses';
+import { fullTextClause } from './full-text-clauses';
 
 /** Where the search sits: a filter, a board's quick filter or sub-filter, a board built on a filter, or both of a board's. */
 type Where = 'filter' | 'quick' | 'sub' | 'board' | 'both';
 
 /**
  * Whether issues can match the search through the field (narrowed): 'held' where it is, or may be, available; 'hidden'
- * when it is available in none of the projects the text can return issues from, so only values hidden there from an
- * earlier field scheme can match; 'idle' when no field scheme a live project uses holds the field (fieldsUnknownToJql),
+ * when, on a site that runs field schemes, it is available in none of the projects the text can return issues from, so
+ * only values hidden there from an earlier field scheme can match [E2]; 'outside' the same on any other site (field
+ * configurations, or a field model the crawl could not tell), where nothing was read or tested about values outside
+ * where the field is available; 'idle' when no field scheme a live project uses holds the field (fieldsUnknownToJql),
  * so every value it holds is hidden.
  */
-type Reach = 'held' | 'hidden' | 'idle';
+type Reach = 'held' | 'hidden' | 'outside' | 'idle';
 
 const WHOSE: Record<Where, string> = { filter: 'Its', quick: 'Its', sub: "Its sub-filter's", board: "Its filter's", both: "Its filter's and its sub-filter's" };
 const SUMMARY_WHOSE: Record<Where, string> = { filter: 'Its', quick: 'Its', sub: "Its sub-filter's", board: "Its filter's", both: 'Both its' };
@@ -116,6 +64,10 @@ function sentence(clauses: readonly string[], field: string, where: Where, reach
   if (reach === 'hidden') {
     const from = board ? 'the board can show issues from' : 'it can return issues from';
     return `${open}; the field is not available in any project ${from}, so issues there can match through it only by values hidden from an earlier field scheme (a clause by name still matched such values; text ~ on them was not tested); ${lose} while the field is in the trash (not tested)`;
+  }
+  if (reach === 'outside') {
+    const from = board ? 'the board can show issues from' : 'it can return issues from';
+    return `${open}; the field is not available in any project ${from}, and whether issues there still hold values in it, and whether text ~ matches such values, was not read or tested; ${lose} while the field is in the trash (not tested)`;
   }
   return `${open}; ${lose} while the field is in the trash (not tested: a clause by name on a field in the trash matched nothing)`;
 }
@@ -151,34 +103,70 @@ function mayHoldIn(ix: SnapshotIndex, field: FieldRec, cover: readonly string[])
   return { held, unsure: held.some((p) => avail(p) === 'unknown') };
 }
 
+/** Whose row it is: a filter's, or one on a board (the board itself, its quick filter or its sub-filter). */
+type Who = { kind: 'filter'; filter: FilterRec } | { kind: 'board'; board: BoardRec };
+
+/**
+ * The projects among `ids` the row names whether or not issues there can match through the field, and why, as every
+ * other JQL row names them: those a filter is shared with, and the location of a board built on it or the projects such
+ * a board's sub-filter names (filterBeyondIds, filterBeyondNotes); a board's own location. Only recorded projects
+ * outside `named` (those the row already names).
+ */
+function beyond(ix: SnapshotIndex, who: Who, ids: readonly string[], named: readonly string[]): { ids: string[]; notes: string[] } {
+  const keep = (p: string): boolean => !named.includes(p) && ix.projectsById.has(p);
+  if (who.kind === 'filter') {
+    const extra = filterBeyondIds(ix, who.filter, ids).filter(keep);
+    return { ids: extra, notes: filterBeyondNotes(ix, who.filter, extra) };
+  }
+  const loc = who.board.projectId;
+  if (loc === null || !ids.includes(loc) || !keep(loc)) return { ids: [], notes: [] };
+  const key = ix.projectKey(loc);
+  return { ids: [loc], notes: [`the board is located in ${key}, so the row names ${key} too`] };
+}
+
 /**
  * The row's subject, and how issues can match the search through the field (Reach). Narrowed to the projects where
  * issues can hold a visible value in the field (mayHoldIn) when that leaves some of `cover` (the projects the text or
- * board can return issues from) out: it then names those, and any project among `ids` (the projects the row would name)
- * the app did not record, which reachKeys notes. `subject` as it is, with every note on the projects it reaches, when
- * none is left out or the cover is not known, and for a field no field scheme a live project uses holds ('idle': its
- * values are hidden everywhere). When the field is available in none of the cover's projects, the row stays ('hidden'):
- * values stored there under an earlier field scheme are hidden, yet a clause by name still matched such values [E2], so
- * the search may still match issues through them; the row names the cover's projects.
+ * board can return issues from) out: it then names those, any project among `ids` (the projects the row would name)
+ * the app did not record, which reachKeys notes, and the projects it names for another reason, with the same notes as
+ * every other JQL row (beyond: shares, a board's location). `subject` as it is, with every note on the projects it
+ * reaches, when none is left out or the cover is not known, and for a field no field scheme a live project uses holds
+ * ('idle': its values are hidden everywhere). When the field is available in none of the cover's projects, the row
+ * stays and names the cover's projects (and any project the app did not record that it reaches and that may be live:
+ * one known not to be live, which reachKeys drops, never decides the row): on a site that runs field schemes ('hidden'), values stored there under an
+ * earlier field scheme are hidden, yet a clause by name still matched such values [E2], so the search may still match
+ * issues through them; on any other site ('outside'), nothing was read or tested about such values, and the row says so.
+ * When only some are left out, the note on the others is the same per site (otherProjectsValuesNote).
  */
-function narrowed(ix: SnapshotIndex, field: FieldRec, subject: Subject, own: string, ids: readonly string[], cover: readonly string[] | null, who: 'filter' | 'board'): { subject: Subject; reach: Reach } {
+function narrowed(ix: SnapshotIndex, field: FieldRec, subject: Subject, own: string, ids: readonly string[], cover: readonly string[] | null, who: Who): { subject: Subject; reach: Reach } {
   if (fieldsUnknownToJql(ix)?.has(field.id) === true) return { subject, reach: 'idle' };
   if (cover === null) return { subject, reach: 'held' };
   const { held, unsure } = mayHoldIn(ix, field, cover);
-  const unrecorded = ids.filter((p) => !cover.includes(p) && !ix.projectsById.has(p));
+  // a project the app did not record that the row reaches (a share, a board's location) and that may be live: reachKeys
+  // notes it; one known not to be live (unrecordedProject 'notLive') reachKeys drops, so it changes nothing here
+  const unrecorded = ids.filter((p) => !cover.includes(p) && !ix.projectsById.has(p) && unrecordedProject(ix, p) !== 'notLive');
   if (held.length === cover.length) return { subject, reach: 'held' };
   const everyProject = ix.snapshot.projects.every((p) => cover.includes(p.id));
   const from = everyProject ? 'every project' : keyList(ix.projectKeys(cover));
-  const lead = who === 'filter' ? `its JQL can return issues from ${from}` : `the board can show issues from ${from}`;
-  if (held.length === 0 && unrecorded.length === 0) {
-    const reach = reachKeys(ix, cover);
-    const note = `${lead}, but ${q(field.name)} is available in none of them (issues there may still hold values hidden from an earlier field scheme, which JQL still matches)`;
-    return { subject: { ...subject, projectKeys: reach.keys, what: reach.note === null ? `${own}; ${note}` : `${own}; ${note}; ${reach.note}` }, reach: 'hidden' };
+  const lead = who.kind === 'filter' ? `its JQL can return issues from ${from}` : `the board can show issues from ${from}`;
+  // whether issues can match through the field rests on the cover alone: a project the row reaches only through a share
+  // or a board's location returns no issue to the text, so it never turns a cover without the field into a 'held' one
+  const none = held.length === 0;
+  const named = none ? [...cover, ...unrecorded] : [...held, ...unrecorded];
+  const also = beyond(ix, who, ids, named);
+  const reach = reachKeys(ix, [...named, ...also.ids]);
+  let note: string;
+  if (none) {
+    const why = ix.schemesSite ? 'issues there may still hold values hidden from an earlier field scheme, which JQL still matches' : 'whether issues there still hold values in it was not read';
+    note = `${lead}, but ${q(field.name)} is available in none of them (${why})`;
+  } else {
+    const only = held.length === 0 ? `but ${q(field.name)} is available in none of them` : `but only issues in ${listKeys(ix.projectKeys(held))}, where ${q(field.name)} is ${unsure ? 'or may be ' : ''}available, can match through the field`;
+    note = `${lead}, ${only} ${otherProjectsValuesNote(ix.schemesSite)}`;
   }
-  const reach = reachKeys(ix, [...held, ...unrecorded]);
-  const only = held.length === 0 ? `but ${q(field.name)} is available in none of them` : `but only issues in ${listKeys(ix.projectKeys(held))}, where ${q(field.name)} is ${unsure ? 'or may be ' : ''}available, can match through the field`;
-  const note = `${lead}, ${only} (issues in other projects may still hold hidden values in it, which JQL still matches)`;
-  return { subject: { ...subject, projectKeys: reach.keys, what: reach.note === null ? `${own}; ${note}` : `${own}; ${note}; ${reach.note}` }, reach: 'held' };
+  // a filter whose project clause also names values no project the app can see answers to keeps that note
+  const unresolved = who.kind === 'filter' ? unresolvedProjectsNote(ix, who.filter.jql) : null;
+  const what = [own, note, ...(unresolved === null ? [] : [unresolved]), ...also.notes, ...(reach.note === null ? [] : [reach.note])].join('; ');
+  return { subject: { ...subject, projectKeys: reach.keys, what }, reach: !none ? 'held' : ix.schemesSite ? 'hidden' : 'outside' };
 }
 
 /** The projects a board shows issues from (boardShownIds), for a quick filter on it when one is given. */
@@ -197,7 +185,8 @@ function row(ix: SnapshotIndex, area: 'jql' | 'boards', at: { subject: Subject; 
  * delete x a free-text custom field: one MAY_CHANGE F-06 row per filter, quick filter and sub-filter whose own JQL
  * searches with `text ~` or `textFields ~` (not negated: fullTextClause), and per board built on such a filter (one row
  * when its sub-filter searches so too). Every such text gets a row: one that can return issues only from projects where
- * the field is not available says issues there match through it only by hidden values (narrowed 'hidden'). Empty for
+ * the field is not available says issues there match through it only by hidden values (narrowed 'hidden'), or, on a
+ * site that does not run field schemes, that whether they hold values in it was not read (narrowed 'outside'). Empty for
  * any other field. src/resolver-deps.ts pageFieldSummaries counts the same filters and boards for the field.
  */
 export function fullTextDeleteItems(ix: SnapshotIndex, field: FieldRec): ImpactItem[] {
@@ -212,7 +201,7 @@ export function fullTextDeleteItems(ix: SnapshotIndex, field: FieldRec): ImpactI
     const own = `Filter ${q(filter.name)} searches with ${clause} ~, which also searches ${q(name)}`;
     const base = jqlSourceSubject(ix, sourceOf('filter', filter.id, null, field, clause), field, own);
     if (base === null) continue;
-    items.push(row(ix, 'jql', narrowed(ix, field, base, own, filterProjectIds(ix, filter, field), jqlCoverIds(ix, filter.jql, field), 'filter'), [clause], field, 'filter'));
+    items.push(row(ix, 'jql', narrowed(ix, field, base, own, filterProjectIds(ix, filter, field), jqlCoverIds(ix, filter.jql, field), { kind: 'filter', filter }), [clause], field, 'filter'));
   }
   for (const board of ix.snapshot.boards) items.push(...boardRows(ix, board, field, searching));
   return items;
@@ -230,11 +219,11 @@ function boardRows(ix: SnapshotIndex, board: BoardRec, field: FieldRec, searchin
     const own = sub === null ? builtOn : `${builtOn}; its sub-filter searches with ${sub} ~, which also searches ${q(name)}`;
     const evidence = [filter?.jql ?? null, sub === null ? null : board.subFilterJql].filter((t): t is string => t !== null && t !== '').join('; ');
     const subject = boardSubject(ix, board, own, evidence === '' ? null : evidence, field);
-    out.push(row(ix, 'boards', narrowed(ix, field, subject, own, boardReachIds(ix, board, field), boardCover(ix, board, field), 'board'), sub === null ? [viaFilter] : [viaFilter, sub], field, sub === null ? 'board' : 'both'));
+    out.push(row(ix, 'boards', narrowed(ix, field, subject, own, boardReachIds(ix, board, field), boardCover(ix, board, field), { kind: 'board', board }), sub === null ? [viaFilter] : [viaFilter, sub], field, sub === null ? 'board' : 'both'));
   } else if (sub !== null) {
     const own = `The sub-filter of board ${q(board.name)} searches with ${sub} ~, which also searches ${q(name)}`;
     const base = jqlSourceSubject(ix, sourceOf('board_sub_filter', board.id, null, field, sub), field, own);
-    if (base !== null) out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field), boardCover(ix, board, field), 'board'), [sub], field, 'sub'));
+    if (base !== null) out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field), boardCover(ix, board, field), { kind: 'board', board }), [sub], field, 'sub'));
   }
   for (const quick of board.quickFilters) {
     const clause = fullTextClause(quick.jql);
@@ -242,7 +231,7 @@ function boardRows(ix: SnapshotIndex, board: BoardRec, field: FieldRec, searchin
     const own = `Quick filter ${q(quick.name)} on board ${q(board.name)} searches with ${clause} ~, which also searches ${q(name)}`;
     const base = jqlSourceSubject(ix, sourceOf('board_quick_filter', board.id, quick.id, field, clause), field, own);
     if (base === null) continue;
-    out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field, quick.id), boardCover(ix, board, field, quick.id), 'board'), [clause], field, 'quick'));
+    out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field, quick.id), boardCover(ix, board, field, quick.id), { kind: 'board', board }), [clause], field, 'quick'));
   }
   return out;
 }

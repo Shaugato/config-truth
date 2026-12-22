@@ -14,7 +14,7 @@ import { fakeJira } from './fake-jira';
 import type { Route } from './fake-jira';
 
 const LEGACY_PATH = '/rest/api/3/workflow/search?expand=transitions,transitions.rules,statuses,schemes,projects';
-const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions';
+const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions&orderBy=created';
 const WF1 = '/rest/api/3/workflow/3a1b2c3d-0000-4000-8000-000000000001';
 const WF2 = '/rest/api/3/workflow/3a1b2c3d-0000-4000-8000-000000000002';
 

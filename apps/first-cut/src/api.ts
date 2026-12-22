@@ -116,6 +116,11 @@ export interface Methods {
        */
       resumable?: boolean;
       /**
+       * True when the current run is stalled and whether Start crawl goes on with it could not be checked: a read of its
+       * wait records failed, so `resumable` is false without the records being known to be gone. Absent otherwise.
+       */
+      resumableUnread?: boolean;
+      /**
        * True when Start a new crawl (crawl.start `fresh`) replaces the current run although it is live: it only waits for
        * the next UTC hour because this site's crawl spent its hourly share of Jira's limit (src/resolver.ts
        * shareWaitReplaceable). Absent or false otherwise.
@@ -131,7 +136,9 @@ export interface Methods {
   };
   /**
    * Starts a crawl. Refused with CRAWL_RUNNING while one runs, except that `fresh` replaces a run that only waits for the
-   * next hour on this site's hourly share (crawl.status `replaceable`). A stalled waiting run (crawl.status `resumable`)
+   * next hour on this site's hourly share (crawl.status `replaceable`; not in the half minute before that run's next wait
+   * event is due, src/resolver.ts SHARE_HOP_GUARD_MS). Also CRAWL_RUNNING when, once the new run was queued, another run
+   * is the current one (written at the same moment): the new run then does not start. A stalled waiting run (crawl.status `resumable`)
    * goes on from its last checkpoint and keeps its run id, unless `fresh` is true: then a new run reads everything again.
    */
   'crawl.start': { payload: { fresh?: boolean }; answer: { runId: string } };

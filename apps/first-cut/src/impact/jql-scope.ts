@@ -147,10 +147,26 @@ export function fieldsAnswering(ix: SnapshotIndex, key: string): FieldRec[] {
  * 'any': the where clause does not limit the projects to a list (no AND-ed `project = X` / `project in (...)`, or every
  * such limit is OR-ed with an unlimited part); `excluded`, when present, the project ids an AND-ed negated project
  * clause rules out (`project not in (X)`, `project != X`, `NOT project = X`, values the snapshot resolves), so the
- * text returns no issue from them; 'set': it limits them to these project ids (an upper bound); 'unknown': it limits
- * them, but to values the snapshot cannot resolve (a function such as projectsLeadByUser(), an unknown key).
+ * text returns no issue from them; 'set': it limits them to these project ids (an upper bound), and `unresolved`, when
+ * present, the values as written its project clause also names that match no project the snapshot records
+ * (`project in (OLDPROJ, APPS)`: Jira returns APPS's issues and validation reports only OLDPROJ; read-only probe on the
+ * test site, 22 Dec 2026); 'unknown': it limits them, but to values the snapshot cannot resolve (a function such as
+ * projectsLeadByUser(), a clause none of whose values is a recorded project, or one naming a project the fieldSchemes
+ * stage warned the app cannot see).
  */
-export type JqlScope = { kind: 'any'; excluded?: string[] } | { kind: 'set'; ids: string[] } | { kind: 'unknown' };
+export type JqlScope = { kind: 'any'; excluded?: string[] } | { kind: 'set'; ids: string[]; unresolved?: string[] } | { kind: 'unknown' };
+
+/** A 'set' scope, with `unresolved` only when there are any (so a scope with none reads `{ kind: 'set', ids }`). */
+function setScope(ids: readonly string[], unresolved: readonly string[] = []): JqlScope {
+  const seen = new Set<string>();
+  const extra = unresolved.filter((v) => {
+    const k = v.trim().toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return extra.length === 0 ? { kind: 'set', ids: [...ids] } : { kind: 'set', ids: [...ids], unresolved: extra };
+}
 
 type Token = ReturnType<typeof tokeniseJql>[number];
 
@@ -256,15 +272,15 @@ function orScopes(parts: readonly JqlScope[]): JqlScope {
     return anyExcept(common.filter((id) => !named.has(id)));
   }
   if (parts.some((p) => p.kind === 'unknown')) return { kind: 'unknown' };
-  return { kind: 'set', ids: [...new Set(parts.flatMap((p) => (p.kind === 'set' ? p.ids : [])))] };
+  return setScope([...new Set(parts.flatMap((p) => (p.kind === 'set' ? p.ids : [])))], parts.flatMap((p) => (p.kind === 'set' ? p.unresolved ?? [] : [])));
 }
 
 /**
  * The project ids a project clause's literal values name (`= X`, `in (X, Y)`, `!= X`, `not in (X, Y)`: ids, keys or
- * names the snapshot records); null when a value is a function or the clause has none, and, with `strict`, when a
- * value names no recorded project.
+ * names the snapshot records), and the values as written that name no recorded project; null when a value is a
+ * function or the clause has none.
  */
-function projectValueIds(ix: SnapshotIndex, rest: readonly Token[], strict: boolean): string[] | null {
+function projectValues(ix: SnapshotIndex, rest: readonly Token[]): { ids: string[]; unresolved: string[] } | null {
   const values: string[] = [];
   for (let k = 0; k < rest.length; k++) {
     const t = rest[k]!;
@@ -275,13 +291,20 @@ function projectValueIds(ix: SnapshotIndex, rest: readonly Token[], strict: bool
   }
   if (values.length === 0) return null;
   const ids: string[] = [];
+  const unresolved: string[] = [];
   for (const v of values) {
     const want = v.trim().toLowerCase();
     const project = ix.snapshot.projects.find((p) => p.id === v.trim() || p.key.toLowerCase() === want || p.name.toLowerCase() === want);
     if (project) ids.push(project.id);
-    else if (strict) return null;
+    // `project in (EMPTY, APPS)`: EMPTY is the keyword (P4), which names no project and is no value to report
+    else if (!EMPTY_WORDS.has(want)) unresolved.push(v.trim());
   }
-  return [...new Set(ids)];
+  return { ids: [...new Set(ids)], unresolved };
+}
+
+/** The project ids a project clause's literal values name that the snapshot records (projectValues); null as there. */
+function projectValueIds(ix: SnapshotIndex, rest: readonly Token[]): string[] | null {
+  return projectValues(ix, rest)?.ids ?? null;
 }
 
 /** The filters a saved-filter clause value names: by id, or by name in any letter case (a shared name names each). */
@@ -355,10 +378,21 @@ function clauseScope(ix: SnapshotIndex, tokens: readonly Token[], projectClauses
     // names (an issue always has a project), so those it resolves are ruled out; IS, WAS ...: nothing kept
     const negated = (op?.kind === 'op' && op.raw === '!=') || (isWord(op, 'not') && isWord(rest[0], 'in'));
     if (!negated) return ANY;
-    return anyExcept(projectValueIds(ix, op?.kind === 'op' ? rest : rest.slice(1), false) ?? []);
+    return anyExcept(projectValueIds(ix, op?.kind === 'op' ? rest : rest.slice(1)) ?? []);
   }
-  const ids = projectValueIds(ix, rest, true);
-  return ids === null ? { kind: 'unknown' } : { kind: 'set', ids };
+  // a list with some values that name no recorded project (`project in (OLDPROJ, APPS)`): Jira returns the issues of
+  // the projects it knows (a read-only probe on the test site, 22 Dec 2026: `project in (GONEZZ, APPS) AND Severity is
+  // not EMPTY` returned APPS's 12 issues, strict validation reporting only "The value 'GONEZZ' does not exist for the
+  // field 'project'."), so the clause limits the text to those, and the others are kept to be named (filterReachNote).
+  // When no value resolves (deadProjectClause), or one names a project the fieldSchemes stage warned the app cannot see
+  // (a live project whose issues the text may return), the limit is not known
+  const values = projectValues(ix, rest);
+  if (values === null || values.ids.length === 0) return { kind: 'unknown' };
+  if (values.unresolved.length > 0) {
+    const unseen = unseenNames(ix);
+    if (values.unresolved.some((v) => unseen.has(v.toLowerCase()))) return { kind: 'unknown' };
+  }
+  return setScope(values.ids, values.unresolved);
 }
 
 /** `NOT project = X` / `NOT project in (X, Y)`: the project ids it rules out ([] for any other NOT). */
@@ -367,7 +401,7 @@ function notScope(ix: SnapshotIndex, part: Expr, projectClauses: ReadonlySet<str
   const [head, op, ...rest] = part.tokens;
   if (!headIs(ix, head, projectClauses)) return ANY;
   if (!((op?.kind === 'op' && op.raw === '=') || isWord(op, 'in'))) return ANY;
-  return anyExcept(projectValueIds(ix, rest, false) ?? []);
+  return anyExcept(projectValueIds(ix, rest) ?? []);
 }
 
 function scopeOfExpr(ix: SnapshotIndex, e: Expr, projectClauses: ReadonlySet<string>, seen: ReadonlySet<string>): JqlScope {
@@ -378,10 +412,13 @@ function scopeOfExpr(ix: SnapshotIndex, e: Expr, projectClauses: ReadonlySet<str
   if (e.kind === 'and') {
     // an AND-ed negated project clause rules its projects out of whatever the other parts allow
     const excluded = new Set(parts.flatMap(excludedOf));
-    const sets = parts.filter((p): p is { kind: 'set'; ids: string[] } => p.kind === 'set');
+    const sets = parts.filter((p): p is { kind: 'set'; ids: string[]; unresolved?: string[] } => p.kind === 'set');
     if (sets.length > 0) {
       const ids = sets.slice(1).reduce((acc, s) => acc.filter((id) => s.ids.includes(id)), sets[0]!.ids);
-      return { kind: 'set', ids: ids.filter((id) => !excluded.has(id)) };
+      // a value no recorded project matches stays named only when every AND-ed list names it
+      const lower = (s: { unresolved?: string[] }): string[] => (s.unresolved ?? []).map((v) => v.toLowerCase());
+      const unresolved = (sets[0]!.unresolved ?? []).filter((v) => sets.every((s) => lower(s).includes(v.toLowerCase())));
+      return setScope(ids.filter((id) => !excluded.has(id)), unresolved);
     }
     return parts.some((p) => p.kind === 'unknown') ? { kind: 'unknown' } : anyExcept(excluded);
   }

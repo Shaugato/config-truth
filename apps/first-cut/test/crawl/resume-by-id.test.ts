@@ -8,7 +8,7 @@ import { fieldConfigsStage } from '../../src/crawl/field-configs';
 import { filtersStage } from '../../src/crawl/filters';
 import { requestTypesStage } from '../../src/crawl/request-types';
 import { cursorParts, seqCursor, startAtOf } from '../../src/crawl/shared';
-import { workflowsStage } from '../../src/crawl/workflows';
+import { deletedWhileReadWarning, workflowsStage } from '../../src/crawl/workflows';
 import { impactOf } from '../../src/impact/engine';
 import type { FieldSchemeRec, FilterRec, ProjectRec, Snapshot } from '../../src/model/types';
 import { emptySnapshot } from '../../src/model/types';
@@ -223,22 +223,24 @@ describe('index cursors into a list re-read on every resume', () => {
     expect((await f2.ctx.read('requestTypes')).map((r) => r.serviceDeskId)).toEqual(['32', '33']);
   });
 
-  it('workflows: a workflow deleted between invocations does not make the resume skip the next one, and is dropped', async () => {
+  it('workflows: a workflow deleted between invocations does not make the resume skip the next one, and is reported', async () => {
     const wf = (n: number) => ({ id: `wf-${n}`, name: `Workflow ${n}`, transitions: [] });
     const routes = (list: unknown[]): Route[] => [
-      { path: '/rest/api/3/workflows/search?expand=values.transitions', paged: { items: list, style: 'offset', pageSize: 50, extra: () => ({ statuses: [] }) } },
+      { path: '/rest/api/3/workflows/search?expand=values.transitions&orderBy=created', paged: { items: list, style: 'offset', pageSize: 50, extra: () => ({ statuses: [] }) } },
       { path: /\/workflow\/wf-\d+\/projectUsages/, body: { projects: { values: [{ id: '10036' }] } } },
       { path: /\/workflow\/wf-\d+\/workflowSchemes/, body: { workflowSchemes: { values: [] } } },
     ];
     const f1 = fakeCtx(fakeJira(routes([wf(1), wf(2), wf(3), wf(4)])).fetch, { outOfTimeAfter: 1 });
     await seed(f1, 'fields', []);
-    expect(await workflowsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:wf-1', count: 1 });
+    expect(await workflowsStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:1:wf-1', count: 1 });
     const jira2 = fakeJira(routes([wf(2), wf(3), wf(4)]));
-    const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:wf-1' });
-    expect(await workflowsStage.run(f2.ctx)).toEqual({ done: true, count: 3 });
-    expect((await f2.ctx.read('workflows')).map((w) => w.id)).toEqual(['wf-2', 'wf-3', 'wf-4']);
-    // the resume searches from the start again
+    const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:1:wf-1' });
+    expect(await workflowsStage.run(f2.ctx)).toEqual({ done: true, count: 4 });
+    // wf-2 moved up to position 0, where the resume reads (the page from the last workflow read): it is not skipped
+    expect((await f2.ctx.read('workflows')).map((w) => w.id)).toEqual(['wf-1', 'wf-2', 'wf-3', 'wf-4']);
     expect(jira2.calls.filter((c) => c.startsWith('/rest/api/3/workflows/search'))[0]).toContain('startAt=0');
+    // wf-1, read before it was deleted, stays in the snapshot, and the stage says so
+    expect(f2.warnings).toEqual([deletedWhileReadWarning(4, 3)]);
   });
 
   it('fieldConfigs: a configuration deleted between invocations does not make the resume skip the next one', async () => {

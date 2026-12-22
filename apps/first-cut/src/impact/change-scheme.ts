@@ -890,9 +890,17 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
         ? verdict('boards', 'MAY_CHANGE', 'F-13', subject,
           `${q(field.name)} leaves ${leaves(hit)}${stays}, so the board's ${what} of ${onWords(hit).located ? 'those issues' : onFor(hit).replace(/^ on /, '')} may stop (which work types the board shows was not read)`,
           `The board's ${what} of the issues that lose the field may stop`)
+        // every project it shows loses the field or never had it there. E2: the values stay stored and JQL still matches
+        // them, but issue reads no longer return them, and edit, create and REST writes refuse the field, so estimates
+        // can no longer be entered or seen on the board's issues; what its estimation statistic (or ranking) does with
+        // the hidden values was not tested, so the row says only that it is expected to stop
         : verdict('boards', 'BREAKS', 'F-13', subject,
-          `Board ${q(board.name)} ${use === 'estimates with' ? 'estimates' : 'ranks issues'} with a field ${where} no longer has`,
-          fit(`The board's ${what} stop: ${where} no longer has the field`, `The board's ${what} stop: its projects no longer have the field`)));
+          use === 'estimates with'
+            ? `${q(field.name)} leaves ${leaves(hit)}, so no project whose issues the board shows has the field afterwards: estimates can no longer be entered or seen on its issues (issue views, edit and create drop the field there), and its estimation statistic, sprint commitment and velocity figures are expected to stop; the values stay stored and JQL still matches them, but what a board's estimates do with such hidden values was not tested`
+            : `${q(field.name)} leaves ${leaves(hit)}, so no project whose issues the board shows has the field afterwards: its values are no longer returned on those issues and an issue edit cannot set them, so the board's ranking is expected to stop; the values stay stored and JQL still matches them, but what a board's ranking does with such hidden values was not tested`,
+          use === 'estimates with'
+            ? fit(`Estimates can no longer be entered or seen on the board's issues: ${where} loses the field`, "Estimates can no longer be entered or seen on the board's issues")
+            : fit(`The board's ranking is expected to stop: ${where} loses the field`, "The board's ranking is expected to stop: its projects lose the field")));
     }
   }
 

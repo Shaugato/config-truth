@@ -11,7 +11,7 @@ import { fakeCtx, seed } from './fake-ctx';
 import { fakeJira } from './fake-jira';
 import type { Route } from './fake-jira';
 
-const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions';
+const V2_PATH = '/rest/api/3/workflows/search?expand=values.transitions&orderBy=created';
 const JIRA_ID = '5b6c7d8e-0000-4000-8000-000000000009';
 const JIRA_WF = `/rest/api/3/workflow/${JIRA_ID}`;
 
