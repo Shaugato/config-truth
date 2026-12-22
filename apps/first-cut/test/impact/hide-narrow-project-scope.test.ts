@@ -38,7 +38,7 @@ describe('narrowContext Severity, keeping APPS (ITS, PAPI dropped; PDASH is team
     const noneRows = all(r).filter((i) => i.effect === 'NONE' && (i.area === 'jql' || i.area === 'boards')).map((i) => i.objectId);
     expect(noneRows).toEqual([FILTER.highSeverityBugs, BOARD.appsBugs]);
     // the two NONE rows are not among the things that may change
-    expect(r.headline).toBe('Narrowing the context of "Severity" to APPS breaks 3 things across 1 project (any values stored in 2 projects); 8 things may change.');
+    expect(r.headline).toBe('Narrowing the context of "Severity" to APPS breaks 3 things across 1 project (any values stored in 2 projects); 8 things may change. Jira documents that it refuses to delete a global context or limit it to projects (CHANGE-3019), so it may refuse this change.');
   });
 });
 

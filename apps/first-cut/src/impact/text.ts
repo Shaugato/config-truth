@@ -6,6 +6,8 @@ import { outsideAvailability } from './outside-schemes';
 import type { ChangeSpec, Effect, ImpactItem } from './types';
 import { andList, q } from './dependents';
 import { transitionsOnScreens } from '../crawl/transition-screens';
+import { isKeptChangingWarning } from '../crawl/shared';
+import { GLOBAL_CONTEXT_REFUSAL, GLOBAL_CONTEXT_REFUSAL_MARK } from './verdicts';
 
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -45,7 +47,8 @@ export function changePhrase(change: ChangeSpec, fieldName: string, snapshot: Sn
     }
     case 'narrowContext': {
       const keys = change.keepProjectIds.map((id) => snapshot.projects.find((p) => p.id === id)?.key ?? id);
-      if (keys.length === 0) return `Narrowing the context of ${q(fieldName)} to no project`;
+      // Jira applies a context left with no project to every project: keeping none is deleting the field's contexts
+      if (keys.length === 0) return `Removing ${q(fieldName)} from every project (deleting its contexts)`;
       // The first HEADLINE_KEY_MAX keys, then "and N more projects", as the page's selector lines do.
       const listed = keys.length <= HEADLINE_KEY_MAX
         ? keys.join(', ')
@@ -76,6 +79,22 @@ export function changePhrase(change: ChangeSpec, fieldName: string, snapshot: Sn
  * sentence says that, and on a field no screen shows nothing asks).
  */
 export function headline(change: ChangeSpec, fieldName: string, snapshot: Snapshot, items: readonly ImpactItem[]): string {
+  const counted = countedHeadline(change, fieldName, snapshot, items);
+  const refusal = globalContextRefusalOf(change, items);
+  return refusal === null ? counted : `${counted} ${refusal.headline}`;
+}
+
+/**
+ * narrowContext that must delete or limit a global context (a context row carries GLOBAL_CONTEXT_REFUSAL_MARK): Jira's
+ * REST API documents that it refuses that from April 2026, so the headline and Not covered say Jira may refuse the
+ * change (change-context.ts). Null otherwise.
+ */
+function globalContextRefusalOf(change: ChangeSpec | undefined, items: readonly ImpactItem[] | undefined): ReturnType<typeof GLOBAL_CONTEXT_REFUSAL> | null {
+  if (change?.kind !== 'narrowContext' || items === undefined) return null;
+  return items.some((i) => i.area === 'contexts' && i.consequence.includes(GLOBAL_CONTEXT_REFUSAL_MARK)) ? GLOBAL_CONTEXT_REFUSAL(change.keepProjectIds.length === 0) : null;
+}
+
+function countedHeadline(change: ChangeSpec, fieldName: string, snapshot: Snapshot, items: readonly ImpactItem[]): string {
   const phrase = changePhrase(change, fieldName, snapshot);
   const breaking = items.filter((i) => i.effect === 'BREAKS');
   const dataRows = breaking.filter((i) => i.area === 'data');
@@ -185,7 +204,8 @@ export const PARTLY_READ_SHOWN = 3;
 /**
  * The warnings of a done stage that say something was not read: a refused or missing call ("<stage>: <status> on
  * <path>; ..."), something the app cannot see ("<stage>: no ... is visible to the app", such as a service-desk project
- * whose desk is hidden from it), or a project whose field scheme could not be told. Info lines (such as the count of
+ * whose desk is hidden from it), a project whose field scheme could not be told, or a list that kept changing while it
+ * was read until the pager gave up (src/crawl/shared.ts keptChangingWarning). Info lines (such as the count of
  * custom fields in no field scheme) say nothing was missed and are left out.
  */
 export function gapWarnings(meta: StageMeta): string[] {
@@ -195,6 +215,7 @@ export function gapWarnings(meta: StageMeta): string[] {
     (w) =>
       call.test(w) ||
       unseen.test(w) ||
+      isKeptChangingWarning(meta.stage, w) ||
       /^fieldSchemes: project \S+ (has no field scheme|is listed on schemes)/.test(w) ||
       OUTSIDE_SCHEME_UNASKED_RE.test(w) ||
       BOARD_FILTER_UNREAD_RE.test(w) ||
@@ -356,5 +377,7 @@ export function notCovered(snapshot: Snapshot, change?: ChangeSpec, items?: read
     // a snapshot whose workflow records list every transition that shows a screen covers them all
     if (transitionsOnScreens(snapshot.workflows) === null) lines.push(TRANSITION_SCREENS_LINE);
   }
+  const refusal = globalContextRefusalOf(change, items);
+  if (refusal !== null) lines.push(refusal.notCovered);
   return lines;
 }

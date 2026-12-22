@@ -1,4 +1,4 @@
-// The seeded Quillbrook state on the test site (https://example.atlassian.net), a FIELD-SCHEMES site, as a snapshot the
+// The seeded Quillbrook state on the test site (the test site), a FIELD-SCHEMES site, as a snapshot the
 // impact engine reads. Built from the seed report and ledger (scripts/out/demo-ledger.json), the live crawl
 // (scripts/out/live/snapshot.json) and read-only GETs of 20 Dec 2026: /rest/api/3/issuetype,
 // /issuetypescheme/project + /mapping, /config/fieldschemes, /config/fieldschemes/{1,35,36}/fields, /fieldschemes/projects.

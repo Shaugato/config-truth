@@ -22,7 +22,7 @@ import { FX_FIELD, FX_SCHEME, fixtureSnapshot } from '../../ui/src/fixture-snaps
 import type { Transport } from '../../ui/src/transport';
 import { createFixtureTransport } from '../../ui/src/transport-fixture';
 import type { FixtureBackend, FixtureOptions } from '../../ui/src/transport-fixture';
-import { FIELD_NOT_IN_SNAPSHOT } from '../../ui/src/pages/Field';
+import { FIELD_NOT_IN_SNAPSHOT, KEEP_NONE_NOTE } from '../../ui/src/pages/Field';
 import { JIRA_QUOTA_NOTE } from '../../ui/src/pages/Overview';
 
 
@@ -100,7 +100,7 @@ async function mountPage(
   let node: ReturnType<ReactMod['createElement']>;
   if (page === 'field') {
     const { FieldPage } = await import('../../ui/src/pages/Field');
-    node = React.createElement(FieldPage, { transport, fieldId: o.fieldId ?? FX_FIELD.severity, ...(o.fieldName ? { fieldName: o.fieldName } : {}), baseUrl: 'https://example.atlassian.net', onBack: () => {} });
+    node = React.createElement(FieldPage, { transport, fieldId: o.fieldId ?? FX_FIELD.severity, ...(o.fieldName ? { fieldName: o.fieldName } : {}), baseUrl: 'https://quillbrook.example.com', onBack: () => {} });
   } else if (page === 'fields') {
     const { FieldsPage } = await import('../../ui/src/pages/Fields');
     node = React.createElement(FieldsPage, { transport, onOpenField: () => {} });
@@ -139,6 +139,8 @@ async function waitFor(pred: () => boolean, what: string, ms = 8000): Promise<vo
 }
 const lede = (m: Mounted) => m.el.querySelector('.page-lede')?.textContent ?? '';
 const headline = (m: Mounted) => m.el.querySelector('.headline')?.textContent ?? '';
+/** The headline of a Restrict to projects that keeps no project: the engine words it as narrowing, or as removing the field from every project. */
+const KEEP_NONE_HEADLINE = /^(Narrowing|Removing)/;
 const chips = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('.radio-row button')];
 const chip = (el: HTMLElement, label: string) => {
   const c = chips(el).find((b) => b.textContent === label);
@@ -610,9 +612,9 @@ describe('pages', () => {
 
   it('the fixture header names the site and "Fixture data" only: no "vfixture", no FIXTURE badge', async () => {
     const m = await mountPage('app');
-    await waitFor(() => (m.el.querySelector('.header__site')?.textContent ?? '').includes('example'), 'the header');
+    await waitFor(() => (m.el.querySelector('.header__site')?.textContent ?? '').includes('quillbrook.example'), 'the header');
     const header = m.el.querySelector('.header__site')?.textContent ?? '';
-    expect(header).toBe('example.atlassian.netFixture data');
+    expect(header).toBe('quillbrook.example.comFixture data');
   });
 });
 
@@ -693,7 +695,7 @@ describe('pages', () => {
     win.document.body.appendChild(el);
     const root = client.createRoot(el);
     const { FieldPage } = await import('../../ui/src/pages/Field');
-    await act(() => root.render(React.createElement(FieldPage, { transport, fieldId: FX_FIELD.severity, baseUrl: 'https://example.atlassian.net', onBack: () => {} })));
+    await act(() => root.render(React.createElement(FieldPage, { transport, fieldId: FX_FIELD.severity, baseUrl: 'https://quillbrook.example.com', onBack: () => {} })));
     const m: Mounted = { el, calls: [], unmount: async () => { await act(() => root.unmount()); el.remove(); } };
     mounted.push(m);
     await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report');
@@ -703,7 +705,7 @@ describe('pages', () => {
     const open = [...(row?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => (b.textContent ?? '').startsWith('Open'));
     if (!open) throw new Error('no Open button on the data row');
     await act(() => open.click());
-    expect(opened).toEqual([`https://example.atlassian.net/issues/?jql=${encodeURIComponent('project in (ITS) AND cf[10114] is EMPTY')}`]);
+    expect(opened).toEqual([`https://quillbrook.example.com/issues/?jql=${encodeURIComponent('project in (ITS) AND cf[10114] is EMPTY')}`]);
   });
 
   it('a report row whose issue search is too long for one Jira address has a disabled Open button that says why, and its JQL under Details', async () => {
@@ -1082,7 +1084,7 @@ describe('impact rows', () => {
     win.document.body.appendChild(el);
     const root = client.createRoot(el);
     const { FieldPage } = await import('../../ui/src/pages/Field');
-    await act(() => root.render(React.createElement(FieldPage, { transport, fieldId, baseUrl: 'https://example.atlassian.net', onBack: () => {} })));
+    await act(() => root.render(React.createElement(FieldPage, { transport, fieldId, baseUrl: 'https://quillbrook.example.com', onBack: () => {} })));
     const m: Mounted = { el, calls, unmount: async () => { await act(() => root.unmount()); el.remove(); } };
     mounted.push(m);
     return m;
@@ -1661,7 +1663,7 @@ describe('the site URL, a running import and the field list survive what they di
     expect(tryAgainButtons(header(m))).toHaveLength(1);
     expect(siteCalls(m)).toBe(1);
     await act(() => nav(m, 'Overview').click());
-    await waitFor(() => (header(m)?.textContent ?? '').includes('example.atlassian.net'), 'the site URL after the nav click', 15000);
+    await waitFor(() => (header(m)?.textContent ?? '').includes('quillbrook.example.com'), 'the site URL after the nav click', 15000);
     expect(siteCalls(m)).toBe(2);
     expect(tryAgainButtons(header(m))).toHaveLength(0);
     // known now: later nav clicks do not ask again, and the report rows open on the site
@@ -1696,7 +1698,7 @@ describe('the site URL, a running import and the field list survive what they di
     expect(siteCalls(m)).toBe(3);
     failing = false;
     await act(() => tryAgainButtons(header(m))[0]!.click());
-    await waitFor(() => (header(m)?.textContent ?? '').includes('example.atlassian.net'), 'the site URL after Try again', 15000);
+    await waitFor(() => (header(m)?.textContent ?? '').includes('quillbrook.example.com'), 'the site URL after Try again', 15000);
     expect(siteCalls(m)).toBe(4);
     expect(reportOpen(m).filter((b) => b.title.includes('site URL'))).toHaveLength(0);
     expect(reportOpen(m).filter((b) => !b.disabled).length).toBe(offForSite);
@@ -1710,7 +1712,7 @@ describe('the site URL, a running import and the field list survive what they di
     expect(header(m)?.textContent).toContain('Site URL unknown: it could not be read from Jira.');
     expect(tryAgainButtons(header(m))).toHaveLength(1);
     await act(() => nav(m, 'Custom fields').click());
-    await waitFor(() => (header(m)?.textContent ?? '').includes('example.atlassian.net'), 'the site URL after the nav click', 15000);
+    await waitFor(() => (header(m)?.textContent ?? '').includes('quillbrook.example.com'), 'the site URL after the nav click', 15000);
     expect(siteCalls(m)).toBe(2);
   });
 
@@ -2102,8 +2104,8 @@ describe('Field page: direction chips with long work-type lists, schemes holding
     await act(() => chip(m.el, 'Make required in field scheme').click());
     await waitFor(() => dirs(m).length === 2, 'the direction chips');
     const [req, opt] = dirs(m);
-    // in the site's work type order, as the sentence under the selector lists them
-    expect(req?.textContent).toBe('Make required for Task, Sub-task, Submit a request or incident and 16 more work types');
+    // sorted by name, as the report and the sentence under the selector list them
+    expect(req?.textContent).toBe('Make required for Ask a question, Change, Emailed request and 16 more work types');
     expect(req?.title.split(', ')).toHaveLength(19);
     expect(req?.title).toContain('Raise a security concern');
     expect(req?.title).toContain('Task');
@@ -2223,8 +2225,8 @@ describe('Field page on a field-configuration site: Hide and Restrict to project
     const m = await mountPage('field', { fieldId: F.dueBy, backend: fieldConfigSite() });
     await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
     await act(() => chip(m.el, 'Restrict to projects').click());
-    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
-    expect(smalls(m)).toContain('Nothing selected: every project loses the field.');
+    await waitFor(() => KEEP_NONE_HEADLINE.test(headline(m)) && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    expect(smalls(m)).toContain(`Nothing selected: every project loses the field. ${KEEP_NONE_NOTE}`);
     await selectProjects(m, [P.ITS]);
     await settle(300);
     expect(smalls(m)).toContain('Every project the field reaches today is selected, so nothing changes. Leave out at least one project to see what it loses.');
@@ -2237,13 +2239,27 @@ describe('Field page on a field-configuration site: Hide and Restrict to project
     const sev = await mountPage('field', { fieldId: F.severity, backend: fieldConfigSite() });
     await waitFor(() => headline(sev).startsWith('Deleting'), 'the Severity Delete report', 15000);
     await act(() => chip(sev.el, 'Restrict to projects').click());
-    await waitFor(() => headline(sev).startsWith('Narrowing') && !sev.el.querySelector('.report--stale'), 'the Severity keep-none report');
+    await waitFor(() => KEEP_NONE_HEADLINE.test(headline(sev)) && !sev.el.querySelector('.report--stale'), 'the Severity keep-none report');
     // every project the global context reaches: PDASH is team-managed in this fixture, so it is not one of them
     const every = [P.ITS, P.APPS, P.PAPI];
     await selectProjects(sev, every);
     await waitFor(() => impactCalls(sev, 'narrowContext').length === 2 && !sev.el.querySelector('.report--stale') && headline(sev).startsWith('Narrowing'), 'the keep-all report');
     expect([...((impactCalls(sev, 'narrowContext')[1]?.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds)].sort()).toEqual([...every].sort());
     expect(sev.el.querySelector('.notice--error')).toBeNull();
+  });
+
+  it('Restrict to projects with nothing selected says Jira reaches that outcome only by deleting the contexts, and names the change so, never "Restrict to no project"', async () => {
+    // a context left with no project applies to every project (Jira's POST /field/{fieldId}/context/{contextId}/project/remove)
+    for (const fieldId of [F.customerImpact, F.severity]) {
+      const m = await mountPage('field', { fieldId, backend: fieldConfigSite() });
+      await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
+      await act(() => chip(m.el, 'Restrict to projects').click());
+      await waitFor(() => KEEP_NONE_HEADLINE.test(headline(m)) && !m.el.querySelector('.report--stale'), 'the keep-none report');
+      expect(smalls(m)).toContain("Nothing selected: every project loses the field. In Jira that means deleting the field's contexts: a context left with no project applies to every project.");
+      expect(evaluating(m)).toBe('Evaluating: Remove from every project (delete its contexts)');
+      expect(m.el.textContent).not.toContain('Restrict to no project');
+      expect(impactCalls(m, 'narrowContext').map((c) => (c.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds)).toEqual([[]]);
+    }
   });
 
   it('with no field configuration in the snapshot and no context reaching a project, Hide and Restrict are disabled with their reasons, and no line claims every project loses the field', async () => {
@@ -2343,8 +2359,8 @@ describe('Field page, Restrict to projects: unread contexts are never read as no
     });
     await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m), 'the Delete report and the options', 15000);
     await act(() => chip(m.el, 'Restrict to projects').click());
-    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
-    expect(smalls(m)).toContain('Nothing selected: every listed project loses the field.');
+    await waitFor(() => KEEP_NONE_HEADLINE.test(headline(m)) && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    expect(smalls(m)).toContain(`Nothing selected: every listed project loses the field. ${KEEP_NONE_NOTE}`);
     expect(smalls(m)).toContain(PARTLY);
     await selectProjects(m, [P.ITS]);
     await waitFor(() => impactCalls(m, 'narrowContext').length === 2 && headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-ITS report');
@@ -2368,7 +2384,7 @@ describe('Field page, Restrict to projects: unread contexts are never read as no
     });
     await waitFor(() => optionsSettled(m) && !chip(m.el, 'Restrict to projects').disabled, 'the options', 15000);
     await act(() => chip(m.el, 'Restrict to projects').click());
-    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    await waitFor(() => KEEP_NONE_HEADLINE.test(headline(m)) && !m.el.querySelector('.report--stale'), 'the keep-none report');
     const keep = extra.slice(0, 55).map((p) => p.id);
     await selectProjects(m, keep);
     await waitFor(() => impactCalls(m, 'narrowContext').length === 2 && !m.el.querySelector('.report--stale'), 'the keep-55 report');
@@ -2481,7 +2497,7 @@ describe('field-configuration sites: Hide only where the field is, unread reach 
     await waitFor(() => headline(m).startsWith('Deleting') && optionsSettled(m) && lede(m).includes('last used'), 'the Delete report, the options and the field', 15000);
     expect(lede(m)).toContain('3 projects (1 the app cannot see)');
     await act(() => chip(m.el, 'Restrict to projects').click());
-    await waitFor(() => headline(m).startsWith('Narrowing') && !m.el.querySelector('.report--stale'), 'the keep-none report');
+    await waitFor(() => KEEP_NONE_HEADLINE.test(headline(m)) && !m.el.querySelector('.report--stale'), 'the keep-none report');
     expect([...toolbarSelect(m).options].map((o) => o.value).sort()).toEqual([P.APPS, P.ITS].sort());
     expect(smalls(m)).toContain(unlistedProjectsNote(1));
     expect(unlistedProjectsNote(1)).toBe(
@@ -2554,7 +2570,7 @@ describe('Field page: a burst of picks sends one impact call; the description is
     const m = await mountPage('field', { fieldId: F.severity, backend: fieldConfigSite });
     await waitFor(() => headline(m).startsWith('Deleting'), 'the Delete report', 15000);
     await act(() => chip(m.el, 'Restrict to projects').click());
-    await waitFor(() => headline(m).startsWith('Narrowing') && !stale(m), 'the keep-none report');
+    await waitFor(() => KEEP_NONE_HEADLINE.test(headline(m)) && !stale(m), 'the keep-none report');
     const before = impactCalls(m, 'narrowContext').length;
     for (const ids of [[P.ITS], [P.APPS], [P.PAPI], [P.PDASH], [P.ITS, P.APPS], [P.APPS, P.PAPI]]) {
       await selectProjects(m, ids);

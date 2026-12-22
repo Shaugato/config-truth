@@ -85,7 +85,7 @@ describe('a text whose project clause names a value Jira already reports does no
 });
 
 describe('a project list that also names a value that may be a live project the app cannot see is not narrowed', () => {
-  it('field-configuration site: the limit is unknown, and narrowContext keeps the row MAY_CHANGE', () => {
+  it('field-configuration site: the limit is unknown, and narrowContext keeps the row MAY_CHANGE, on HIDN alone', () => {
     const s = quillbrookSnapshot();
     // the limit is unknown, but the project the list resolves is kept for the row to name (jqlProjectScope 'unknown' with ids)
     expect(jqlProjectScope(buildIndex(s), 'project in (HIDN, APPS)')).toEqual({ kind: 'unknown', ids: [P.APPS], unresolved: ['HIDN'] });
@@ -94,6 +94,10 @@ describe('a project list that also names a value that may be a live project the 
     const row = all(impactOf(s, F.severity, { kind: 'narrowContext', keepProjectIds: [P.APPS] })).find((i) => i.objectId === '60002')!;
     expect(row.effect).toBe('MAY_CHANGE');
     expect(row.summary).not.toMatch(/^Not affected/);
+    // HIDN may be a live project the narrowed context leaves out; ITS and PAPI, which the list cannot return
+    // issues from, are not named as reached
+    expect(row.summary).toBe('May change only if HIDN names a project the change reaches');
+    expect(row.consequence).toMatch(/^Its JQL covers only APPS, not ITS, PAPI, the projects that lose the field/);
   });
 
   it('field-schemes site whose fieldSchemes stage did not finish, or dropped warnings: unknown too', () => {

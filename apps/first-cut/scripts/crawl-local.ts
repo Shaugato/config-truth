@@ -351,7 +351,7 @@ export function plannedChanges(field: FieldRec, options: FieldOptions & { hasGlo
       for (const p of options.projects) out.push({ file: `narrowContext-keep-${safeName(p.key)}.json`, label: `narrow contexts to ${p.key} only`, change: { kind: 'narrowContext', keepProjectIds: [p.id] } });
     }
     if (!(local && options.projects.length === 0)) {
-      out.push({ file: 'narrowContext-keep-none.json', label: 'narrow contexts to no project', change: { kind: 'narrowContext', keepProjectIds: [] } });
+      out.push({ file: 'narrowContext-keep-none.json', label: 'remove from every project (delete its contexts)', change: { kind: 'narrowContext', keepProjectIds: [] } });
     }
   } else if (model === 'fieldSchemes') {
     for (const s of options.fieldSchemes ?? []) {

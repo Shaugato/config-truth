@@ -1,6 +1,6 @@
 # Jira behaviour evidence: controlled writes on the test site (field-schemes site)
 
-Run: 20 Dec 2026, 03:55 to 04:40 UTC, on `https://example.atlassian.net` (the test site), as the site admin. Every write went to throwaway objects made for this run and deleted at the end. No
+Run: 20 Dec 2026, 03:55 to 04:40 UTC, on the test site (the test site), as the site admin. Every write went to throwaway objects made for this run and deleted at the end. No
 Quillbrook object was written. Every claim below is **OBSERVED** unless it says otherwise. Responses are trimmed
 (`self`, `avatarUrls`, `expand` cut). Field-scheme calls carried `X-ExperimentalApi: opt-in`.
 
@@ -511,14 +511,34 @@ without error). `yyqqx` is a second word no issue holds.
 | `((NOT text ~ "zzqqx" AND NOT summary ~ "zzqqx") OR project = PAPI) AND project = PAPI` | 0 |
 | Board 42 with `jql=(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = APPS` | 0 |
 
-Not probed, and read by the engine as emptying (which only adds a "may" to a row): two Summary clauses beside the
-negated clause in one AND, and a Summary clause beside an OR inside that AND.
+**Further read-only probes, 22 Dec 2026: Summary clauses beside a negated full-text clause.** Same calls
+(`search/jql` and `approximate-count` agreed; every query parsed clean under strict validation). `wwqqx` is a third
+word no issue holds.
+
+| JQL | Issues |
+|---|---|
+| `(NOT text ~ "zzqqx" AND summary ~ "a" AND summary ~ "the") OR project = PAPI` | 2 (PAPI's) |
+| `(NOT text ~ "zzqqx" AND NOT summary ~ "zzqqx" AND NOT summary ~ "yyqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND summary ~ "incident" AND summary ~ "service") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND summary ~ "incident" AND NOT summary ~ "yyqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND summary !~ "yyqqx" AND summary !~ "wwqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx" AND summary ~ "a" AND summary ~ "the") OR project = PAPI` | 2 |
+| `NOT (text ~ "zzqqx" OR summary ~ "yyqqx" OR summary ~ "wwqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND summary ~ "zzqqx" AND summary ~ "yyqqx") OR project = PAPI` | 2 |
+| `("Summary" ~ "zzqqx" AND NOT text ~ "zzqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND summary ~ "incident" AND summary ~ "service") OR Severity = "S1 Critical"` | 3 |
+| `((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "incident") OR project = PAPI` | 0 |
+| `((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "a") OR project = PAPI` | 0 |
+| `(NOT text ~ "zzqqx" AND (summary ~ "a" OR summary ~ "the")) OR project = PAPI` | 0 |
+| `(NOT text ~ "zzqqx" AND summary is not EMPTY) OR project = PAPI` | 0 |
+| `(project = APPS AND (NOT text ~ "zzqqx" OR project = ITS)) OR project = PAPI` | 0 |
 
 **Conclusion (OBSERVED), replacing the first reading of the tables above:** a `text ~` or `textFields ~` clause under an
 odd number of NOTs empties the whole query when, once the NOTs are pushed down to the clauses, only ANDs stand between
 it and the root, whatever the other operands are (negative operators such as `!=`, `not in` and `is not EMPTY`
-included, and the clause on its own). Inside an operand of an OR, an AND joins it to every other operand except a
-Summary text clause (`summary ~` or `summary !~`, negated or not) and other negated full-text clauses:
+included, and the clause on its own). Inside an operand of an OR, an AND joins it to every other operand except single Summary text clauses (`summary ~` or
+`summary !~`, negated or not; one or more of them) and other negated full-text clauses; a group beside it (an OR of
+Summary clauses, or an OR inside the AND that holds the negated clause) joins it, and so does `summary is not EMPTY`:
 `(project = APPS AND NOT text ~ ...) OR project = PAPI` returned none of PAPI's issues, while
 `(NOT text ~ ... AND NOT summary ~ ...) OR project = PAPI` and `(NOT text ~ ... AND NOT text ~ ...) OR project = PAPI`
 returned PAPI's 2. An OR that is itself an operand of an AND is joined through it:

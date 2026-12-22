@@ -230,7 +230,7 @@ describe('no saved-filter owner (or any other account id, user name or email) is
   it('the filters stage does not ask for the owner, and a filter record has no owner fields even when Jira sends one', async () => {
     const raw = {
       ...FILTERS_RAW[0]!,
-      owner: { accountId: REAL_SHAPED_ID, displayName: 'Quillbrook Admin', emailAddress: 'owner@example.com' },
+      owner: { accountId: REAL_SHAPED_ID, displayName: 'Priya Raman', emailAddress: 'priya.raman@example.com' },
       sharePermissions: [{ id: 1, type: 'user', user: { accountId: '5b10a2844c20165700ede21f', displayName: 'Mia Okafor' } }, { id: 2, type: 'project', project: { id: '10000' } }],
       subscriptions: { size: 1, items: [{ id: 7, user: { accountId: '5b10a2844c20165700ede21f', displayName: 'Mia Okafor' } }] },
     };
@@ -252,7 +252,7 @@ describe('no saved-filter owner (or any other account id, user name or email) is
   it('after a whole crawl and an automation import, no stored KVS value holds an account id, a user name or an email', async () => {
     const runId = '20261221T000000Z-priv';
     const { store, kvs } = await setup(runId);
-    const withOwner = FILTERS_RAW.map((r, i) => ({ ...r, owner: { accountId: i === 0 ? REAL_SHAPED_ID : '5b10a2844c20165700ede21f', displayName: 'Quillbrook Admin', emailAddress: 'owner@example.com' } }));
+    const withOwner = FILTERS_RAW.map((r, i) => ({ ...r, owner: { accountId: i === 0 ? REAL_SHAPED_ID : '5b10a2844c20165700ede21f', displayName: 'Priya Raman', emailAddress: 'priya.raman@example.com' } }));
     const jira = fakeJira([
       { path: /\/rest\/api\/3\/project\/search/, paged: { items: PROJECTS_RAW, style: 'offset', pageSize: 100 } },
       { path: /\/rest\/api\/3\/field\/search/, paged: { items: FIELD_SEARCH_RAW, style: 'offset', pageSize: 50 } },
@@ -281,7 +281,7 @@ describe('no saved-filter owner (or any other account id, user name or email) is
     for (const [key, value] of kvsMap) {
       expect(value, key).not.toMatch(ACCOUNT_ID);
       expect(value, key).not.toMatch(/"(?:owner|ownerAccountId|ownerDisplayName|accountId|displayName|emailAddress|authorAccountId|actor)"/);
-      expect(value, key).not.toContain('Quillbrook Admin');
+      expect(value, key).not.toContain('Priya Raman');
       expect(value, key).not.toContain('Mia Okafor');
       expect(value, key).not.toContain('Tomas Lindqvist');
       expect(value, key).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);

@@ -444,13 +444,31 @@ export interface ChangeNames {
 }
 
 /**
+ * Work-type ids in the order the report names them (workTypeWords in src/impact/dependents.ts): by name, letter case
+ * ignored, then the ids with no name by number. Jira lists a field's work types in a field scheme in no fixed order, and
+ * an admin ticks them in any order, so the page sorts them the same way before it says them.
+ */
+export function sortWorkTypeIds(ids: readonly string[], names: ReadonlyMap<string, string> | undefined): string[] {
+  const nameOf = (id: string): string | undefined => names?.get(id);
+  const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const named = ids.filter((id) => nameOf(id) !== undefined)
+    .sort((a, b) => {
+      const na = nameOf(a) ?? '';
+      const nb = nameOf(b) ?? '';
+      return na.localeCompare(nb, 'en', { sensitivity: 'base' }) || byText(na, nb) || byText(a, b);
+    });
+  const unnamed = ids.filter((id) => nameOf(id) === undefined).sort((a, b) => Number(a) - Number(b) || byText(a, b));
+  return [...named, ...unnamed];
+}
+
+/**
  * " for “Bug” and “Task”": each work type quoted, as field, scheme and screen names are, and joined with "and". A work
  * type name can hold "or" or a comma (the service desk's "Submit a request or incident"), so unquoted names joined with
- * commas read as more work types than the change names.
+ * commas read as more work types than the change names. Sorted as the report sorts them (sortWorkTypeIds).
  */
 function workTypesPart(ids: readonly string[] | undefined, names: ChangeNames): string {
   if (!ids || ids.length === 0) return '';
-  return ` for ${andList(ids.map((id) => `\u201c${names.workTypes?.get(id) ?? id}\u201d`))}`;
+  return ` for ${andList(sortWorkTypeIds(ids, names.workTypes).map((id) => `\u201c${names.workTypes?.get(id) ?? id}\u201d`))}`;
 }
 
 /**
@@ -531,7 +549,8 @@ export function changeLabel(change: ChangeSpec, names: ChangeNames = {}): string
     case 'narrowContext': {
       // shortened as every other key list on the page; changeLabelFull gives every key, for a title
       const keys = change.keepProjectIds.map((id) => names.projects?.get(id) ?? id);
-      return keys.length === 0 ? 'Restrict to no project' : `Restrict to ${projectKeysText(keys).text}`;
+      // Jira cannot narrow a context to no project (a context with no project applies to every project): keeping none means deleting the contexts
+      return keys.length === 0 ? 'Remove from every project (delete its contexts)' : `Restrict to ${projectKeysText(keys).text}`;
     }
     case 'removeFromFieldScheme':
       return `Remove from field scheme \u201c${names.schemes?.get(change.schemeId) ?? change.schemeId}\u201d${workTypesPart(change.workTypeIds, names)}`;
@@ -602,7 +621,7 @@ export function requiredFor(s: Pick<SchemeOption, 'isRequired'>, flags: WorkType
 
 /** The requirement in words, from the same data the engine reads: the scheme-wide setting and the per-work-type flags. */
 function requirementWords(s: SchemeOption, workTypeNames: Map<string, string>, flags: WorkTypeFlags): { only: string; words: string; mixed: boolean } {
-  const list = (ids: readonly string[]) => ids.map((id) => workTypeNames.get(id) ?? id).join(', ');
+  const list = (ids: readonly string[]) => sortWorkTypeIds(ids, workTypeNames).map((id) => workTypeNames.get(id) ?? id).join(', ');
   if (s.workTypeIds.length > 0) {
     const req = s.workTypeIds.filter((id) => requiredFor(s, flags, id));
     const opt = s.workTypeIds.filter((id) => !requiredFor(s, flags, id));

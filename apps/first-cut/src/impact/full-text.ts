@@ -15,7 +15,7 @@ import {
 } from './dependents';
 import { onDeadProjects } from './dead-projects';
 import { isAvailable, type SnapshotIndex } from './index';
-import { fieldsUnknownToJql, idleUnseenDoubt, jqlCoverIds } from './jql-scope';
+import { fieldsUnknownToJql, idleUnseenDoubt, jqlCoverIds, maybeLiveProjectValues } from './jql-scope';
 import { fit, keyList, named } from './summary';
 import type { ImpactItem } from './types';
 import { IDLE_UNSEEN_DOUBT } from './verdicts';
@@ -137,8 +137,12 @@ function beyond(ix: SnapshotIndex, who: Who, ids: readonly string[], named: read
  * earlier field scheme are hidden, yet a clause by name still matched such values [E2], so the search may still match
  * issues through them; on any other site ('outside'), nothing was read or tested about such values, and the row says so.
  * When only some are left out, the note on the others is the same per site (otherProjectsValuesNote).
+ * `texts`: the JQL texts the cover comes from (AND-ed). When a project clause among them also names a value no project
+ * the app can see answers to that may be a live project the app cannot browse (`project in (OLDPROJ, APPS)`:
+ * jql-scope.ts maybeLiveProjectValues), the cover leaves that project out and the field may be available there, so a
+ * cover without the field never gives the 'hidden' or 'outside' row: the row stays 'held', as for an unknown cover.
  */
-function narrowed(ix: SnapshotIndex, field: FieldRec, subject: Subject, own: string, ids: readonly string[], cover: readonly string[] | null, who: Who): { subject: Subject; reach: Reach } {
+function narrowed(ix: SnapshotIndex, field: FieldRec, subject: Subject, own: string, ids: readonly string[], cover: readonly string[] | null, who: Who, texts: readonly (string | null | undefined)[]): { subject: Subject; reach: Reach } {
   if (fieldsUnknownToJql(ix)?.has(field.id) === true) return { subject, reach: 'idle' };
   if (cover === null) return { subject, reach: 'held' };
   const { held, unsure } = mayHoldIn(ix, field, cover);
@@ -152,6 +156,7 @@ function narrowed(ix: SnapshotIndex, field: FieldRec, subject: Subject, own: str
   // whether issues can match through the field rests on the cover alone: a project the row reaches only through a share
   // or a board's location returns no issue to the text, so it never turns a cover without the field into a 'held' one
   const none = held.length === 0;
+  if (none && maybeLiveProjectValues(ix, texts).length > 0) return { subject, reach: 'held' };
   const named = none ? [...cover, ...unrecorded] : [...held, ...unrecorded];
   const also = beyond(ix, who, ids, named);
   const reach = reachKeys(ix, [...named, ...also.ids]);
@@ -201,11 +206,14 @@ export function fullTextDeleteItems(ix: SnapshotIndex, field: FieldRec): ImpactI
     const own = `Filter ${q(filter.name)} searches with ${clause} ~, which also searches ${q(name)}`;
     const base = jqlSourceSubject(ix, sourceOf('filter', filter.id, null, field, clause), field, own);
     if (base === null) continue;
-    items.push(row(ix, 'jql', narrowed(ix, field, base, own, filterProjectIds(ix, filter, field), jqlCoverIds(ix, filter.jql, field), { kind: 'filter', filter }), [clause], field, 'filter'));
+    items.push(row(ix, 'jql', narrowed(ix, field, base, own, filterProjectIds(ix, filter, field), jqlCoverIds(ix, filter.jql, field), { kind: 'filter', filter }, [filter.jql]), [clause], field, 'filter'));
   }
   for (const board of ix.snapshot.boards) items.push(...boardRows(ix, board, field, searching));
   return items;
 }
+
+/** The saved filter a board is built on, when the snapshot holds it. */
+const boardFilterOf = (ix: SnapshotIndex, board: BoardRec): { jql: string } | undefined => (board.filterId === null ? undefined : ix.filtersById.get(board.filterId));
 
 function boardRows(ix: SnapshotIndex, board: BoardRec, field: FieldRec, searching: ReadonlyMap<string, string>): ImpactItem[] {
   const out: ImpactItem[] = [];
@@ -219,11 +227,11 @@ function boardRows(ix: SnapshotIndex, board: BoardRec, field: FieldRec, searchin
     const own = sub === null ? builtOn : `${builtOn}; its sub-filter searches with ${sub} ~, which also searches ${q(name)}`;
     const evidence = [filter?.jql ?? null, sub === null ? null : board.subFilterJql].filter((t): t is string => t !== null && t !== '').join('; ');
     const subject = boardSubject(ix, board, own, evidence === '' ? null : evidence, field);
-    out.push(row(ix, 'boards', narrowed(ix, field, subject, own, boardReachIds(ix, board, field), boardCover(ix, board, field), { kind: 'board', board }), sub === null ? [viaFilter] : [viaFilter, sub], field, sub === null ? 'board' : 'both'));
+    out.push(row(ix, 'boards', narrowed(ix, field, subject, own, boardReachIds(ix, board, field), boardCover(ix, board, field), { kind: 'board', board }, [filter?.jql, board.subFilterJql]), sub === null ? [viaFilter] : [viaFilter, sub], field, sub === null ? 'board' : 'both'));
   } else if (sub !== null) {
     const own = `The sub-filter of board ${q(board.name)} searches with ${sub} ~, which also searches ${q(name)}`;
     const base = jqlSourceSubject(ix, sourceOf('board_sub_filter', board.id, null, field, sub), field, own);
-    if (base !== null) out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field), boardCover(ix, board, field), { kind: 'board', board }), [sub], field, 'sub'));
+    if (base !== null) out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field), boardCover(ix, board, field), { kind: 'board', board }, [boardFilterOf(ix, board)?.jql, board.subFilterJql]), [sub], field, 'sub'));
   }
   for (const quick of board.quickFilters) {
     const clause = fullTextClause(quick.jql);
@@ -231,7 +239,7 @@ function boardRows(ix: SnapshotIndex, board: BoardRec, field: FieldRec, searchin
     const own = `Quick filter ${q(quick.name)} on board ${q(board.name)} searches with ${clause} ~, which also searches ${q(name)}`;
     const base = jqlSourceSubject(ix, sourceOf('board_quick_filter', board.id, quick.id, field, clause), field, own);
     if (base === null) continue;
-    out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field, quick.id), boardCover(ix, board, field, quick.id), { kind: 'board', board }), [clause], field, 'quick'));
+    out.push(row(ix, 'jql', narrowed(ix, field, base, own, boardReachIds(ix, board, field, quick.id), boardCover(ix, board, field, quick.id), { kind: 'board', board }, [boardFilterOf(ix, board)?.jql, board.subFilterJql, quick.jql]), [clause], field, 'quick'));
   }
   return out;
 }

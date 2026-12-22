@@ -5,7 +5,7 @@ design that followed from it. It is kept as a record. [The technical README](../
 does now; where the two differ, the README is right.
 
 Everything below was checked against Jira's OpenAPI spec, Atlassian's own pages, and
-read-only GETs on the test site (`https://example.atlassian.net`). The probes
+read-only GETs on the test site (the test site). The probes
 sent only GETs, plus POST to `search/jql` and `search/approximate-count`.
 
 How claims are marked:
@@ -353,8 +353,10 @@ The field-schemes model does not change these. The existing rows in the README v
   (text ~ "zzqqx" AND project = APPS) AND project = PAPI` none; `textFields` the same). As an operand of the top-level OR
   it only matches no issue itself (`NOT text ~ "zzqqx" OR project = PAPI` 2; `Severity = "S1 Critical" OR NOT text ~
   "zzqqx"` the 3 S1 issues; `NOT (text ~ "zzqqx" AND project = APPS) OR project = PAPI` the 11 issues outside APPS).
-  [U] Whether two Summary clauses, or a Summary clause beside an OR inside the AND that holds the negated clause, leave
-  the query alone was not tested: such a query is read as emptied, which only adds a "may" to its rows. A board ANDs its filter with more JQL (board 42 with `NOT text ~ "zzqqx" OR project = APPS`
+  Two or more Summary clauses beside it leave the query alone too (`(NOT text ~ "zzqqx" AND summary ~ "a" AND summary ~
+  "the") OR project = PAPI` 2, with negated and `!~` Summary clauses too), while a group beside it empties the query
+  (`(NOT text ~ "zzqqx" AND (summary ~ "a" OR summary ~ "the")) OR project = PAPI` none; `((NOT text ~ "zzqqx" OR
+  project = ITS) AND summary ~ "a") OR project = PAPI` none). A board ANDs its filter with more JQL (board 42 with `NOT text ~ "zzqqx" OR project = APPS`
   showed none of its 2 APPS issues). [U] No issue on that site holds a description, so a site whose issues hold one was
   not tested. So a positive `text ~` beside such a clause keeps its full-text row, and every change's rows for such a
   text say it may already return no issues: a filter or quick filter row that BREAKS on Jira's validation error stays
@@ -394,6 +396,13 @@ The field-schemes model does not change these. The existing rows in the README v
   kept its global-context option value, and `= Gold` still matched it. A context naming a project does not make F
   available there without the scheme. [U] whether a stored value outside the project context's options shows as
   invalid on edit (not tested).
+- [D] Jira's REST API reference says the same with no field-model qualifier: DELETE
+  `/rest/api/3/field/{fieldId}/context/{contextId}` "will not allow removing the global context from April 2026", and
+  PUT `.../context/{contextId}/project` "will not allow adding projects to the global context from April 2026"
+  (CHANGE-3019). [U] whether a field-configuration site refuses them too (not tested). So on a field-configuration
+  site, a `narrowContext` that must delete a global context or limit it to projects keeps its rows (what happens if
+  the change is made), and its context row, headline and Not covered say Jira may refuse it (`GLOBAL_CONTEXT_REFUSAL`
+  in `src/impact/verdicts.ts`).
 - On a field-configuration site, `SnapshotIndex.fieldProjectIds` (`src/impact/index.ts`) treats a field with a global
   context as available in every project. On a field-schemes site **every** field has one, so that rule would claim
   every field is available everywhere, which is false. On these sites availability comes from scheme membership
@@ -554,6 +563,10 @@ Add:
   not read field configurations here`, and return `{ done: true, count: 0 }`.
 - 404: read the field configurations as before.
 - 401/403: read them as before. The legacy call decides the outcome.
+- 5xx or 429 after its retries: the stage fails and makes no legacy call. That answer says nothing about the model, and
+  on a field-schemes site the legacy data would be data Jira does not apply.
+- No probe at all when the fieldSchemes stage stopped after Jira listed a field scheme (its warning starts
+  `fieldSchemes: this site runs Jira's field schemes`): the stage is skipped as above.
 
 The consumer's `wasSkipped` (`src/crawl/consumer.ts`) matched only `^<stage>: (401|403|404) on first
 call `. Extend it to also match `^<stage>: not used on this site`. Put a `SKIP_MODEL_MARKER = 'not used on this site'`
@@ -765,8 +778,8 @@ Cases checked on the test site, using what the demo seed script built:
    the appropriate screen, or unknown."). Until a write test on a field-schemes site settles it, removeFromScreen F-30
    rows say a REST edit "may" set such a field (`restEditNote` in `src/impact/change-screen.ts`). Settle it with a
    `PUT /issue` of an optional, screenless field in a test project, then the same with the field required.
-8. Whether a single text clause on Summary leaves an OR inside an AND alone beside a negated full-text clause
-   (`(summary ~ y AND (NOT text ~ x OR B)) OR C`), and whether two Summary clauses beside it do (`(NOT text ~ x AND
-   summary ~ y AND summary ~ z) OR C`). Only one Summary clause, with or without other negated full-text clauses, was
-   probed as a direct operand of the AND; until then such a query is read as emptied, which only adds a "may" to its
-   rows.
+8. Settled by read-only probes on the test site, 22 Dec 2026 (docs/jira-behaviour-evidence.md P6): a Summary clause
+   beside an OR inside the AND that holds a negated full-text clause empties the query (`((NOT text ~ "zzqqx" OR
+   project = ITS) AND summary ~ "a") OR project = PAPI` returned none where `project = PAPI` gave 2), and two or more
+   Summary clauses beside it leave it alone (`(NOT text ~ "zzqqx" AND summary ~ "a" AND summary ~ "the") OR project =
+   PAPI` returned PAPI's 2). The engine reads both so (`src/impact/full-text-clauses.ts`).

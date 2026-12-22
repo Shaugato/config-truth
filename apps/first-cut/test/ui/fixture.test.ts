@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { FIELD_SCHEMES_REFUSAL, fieldModelOf } from '../../src/impact/field-model';
 import { STAGES } from '../../src/model/types';
 import type { FieldOptionsAnswer } from '../../src/resolver-deps';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ValueCountPayload } from '../../src/resolver-deps';
 import { pageImpactOf } from '../../src/resolver-deps';
 import {
@@ -142,7 +143,7 @@ describe('fixture transport', () => {
     const tr = createFixtureTransport({ now: () => new Date((t += 1000)) });
     const site = await tr.invoke('site.info', {});
     // No made-up version or environment (the header read "FIXTURE vfixture FIXTURE DATA")
-    expect(site).toEqual({ ok: true, value: { baseUrl: 'https://example.atlassian.net', appVersion: null, environment: null } });
+    expect(site).toEqual({ ok: true, value: { baseUrl: 'https://quillbrook.example.com', appVersion: null, environment: null } });
 
     const before = await tr.invoke('crawl.status', {});
     expect(before.ok && before.value.current?.state).toBe('done');
@@ -257,10 +258,17 @@ describe('fixture transport', () => {
     expect(next - first).toBeLessThan(60_000);
   });
 
-  it('links point at the seeded dev site the ledger records, not another tenant', () => {
-    const ledger = JSON.parse(readFileSync(new URL('../../scripts/out/demo-ledger.json', import.meta.url), 'utf8')) as { siteBaseUrl: string };
-    expect(FIXTURE_BASE_URL).toBe(ledger.siteBaseUrl);
-    expect(FIXTURE_BASE_URL).not.toContain('quillbrook.atlassian.net');
+  it('the fixture site address is an invented reserved host, never a real tenant, and no UI source names the test site host', () => {
+    // the fixture ships in main.js to every site that installs the app, and in the public repo
+    expect(new URL(FIXTURE_BASE_URL).hostname.endsWith('.example.com')).toBe(true);
+    expect(FIXTURE_BASE_URL).not.toContain('atlassian.net');
+    const dir = new URL('../../ui/src/', import.meta.url);
+    const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && /\.(ts|tsx|css|html)$/.test(e.name));
+    expect(files.length).toBeGreaterThan(5);
+    for (const e of files) {
+      const text = readFileSync(join(e.parentPath, e.name), 'utf8');
+      expect({ file: e.name, host: /ct-dev-/i.test(text) }).toEqual({ file: e.name, host: false });
+    }
   });
 
   it('fields.list and field.impact answer an Answer whether or not the engine is built', async () => {

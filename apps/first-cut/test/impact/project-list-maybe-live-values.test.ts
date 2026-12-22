@@ -4,8 +4,10 @@
 // jql/parse): `project in (GONEZZ, APPS) AND Severity = "S1 Critical"` 2 and `(project = APPS OR project = GONEZZ) AND
 // Severity = "S1 Critical"` 2, both APPS issues, `project = GONEZZ OR project = APPS` 12, strict validation reporting only
 // "The value 'GONEZZ' does not exist for the field 'project'.". Jira returns the issues of the project it resolves
-// whatever the other value is, so the row names that project; the limit stays unknown, so the change rows keep their
-// hedge for the other projects. A value that only a saved filter the text runs names is said to be named there.
+// whatever the other value is, so the row names that project, and the change rows that bound a text by the projects it
+// can return issues from read it as covering only that project of those the app can see (no other recorded project
+// answers to the value); the row's note names the value. A value that only a saved filter the text runs names is said
+// to be named there.
 import { describe, expect, it } from 'vitest';
 import { impactOf } from '../../src/impact/engine';
 import { buildIndex } from '../../src/impact/index';
@@ -63,8 +65,8 @@ describe('field-configuration site: a list with a value that may be a live proje
   });
 });
 
-describe('field-schemes site whose fieldSchemes stage dropped warnings: the same, and removals keep their hedge', () => {
-  it('the delete row names APPS; removal from ITS\'s scheme says "as far as its project clause covers it"', () => {
+describe('field-schemes site whose fieldSchemes stage dropped warnings: the same, and removals read the resolved project', () => {
+  it('the delete row names APPS; removal from ITS\'s scheme says the JQL covers only APPS, not ITS', () => {
     const s = fs();
     s.stages.fieldSchemes.warnings = [...s.stages.fieldSchemes.warnings, '… and 3 more warnings not kept'];
     addFilter(s, '61010', 'project in (OLDPROJ, APPS) AND Severity = "S1 Critical"', QF.severity);
@@ -80,7 +82,8 @@ describe('field-schemes site whose fieldSchemes stage dropped warnings: the same
     for (const id of ['61010', '61011']) {
       const row = removal.find((i) => i.objectKind === 'filter' && i.objectId === id)!;
       expect(row.effect, id).toBe('NONE');
-      expect(row.consequence, id).toContain('as far as its project clause covers it');
+      expect(row.consequence, id).toContain('covers only APPS, not ITS, so what it returns does not change');
+      expect(row.consequence, id).not.toContain('as far as its project clause covers it');
       expect(row.projectKeys, id).toContain('APPS');
     }
   });

@@ -197,7 +197,7 @@ function openScope(ids: readonly string[], unresolved: readonly string[] = [], i
 }
 
 /** Whether a scope is 'unknown' with the projects its project clause names kept (openScope). */
-const isOpen = (s: JqlScope): s is { kind: 'unknown'; ids: string[]; unresolved?: string[]; included?: string[] } => s.kind === 'unknown' && s.ids !== undefined;
+export const isOpen = (s: JqlScope): s is { kind: 'unknown'; ids: string[]; unresolved?: string[]; included?: string[] } => s.kind === 'unknown' && s.ids !== undefined;
 
 /** The values a scope's project clauses name that no recorded project matches: named directly, and only through a saved filter. */
 const unresolvedOf = (s: JqlScope): string[] => (s.kind === 'any' ? [] : s.unresolved ?? []);
@@ -1068,11 +1068,15 @@ export function onlyNotEmptyClauses(ix: SnapshotIndex, jql: string, field: Field
  * match only issues that hold a value in the field (requiresFieldValue) and it is available in some project, else every
  * project: an `is EMPTY` clause, an
  * OR with another clause, or a field named only in ORDER BY can return issues from anywhere. Null when the clause
- * limits the projects to values the snapshot cannot resolve.
+ * limits the projects to values the snapshot cannot resolve. A list that names a project the app can see beside a value
+ * that may be a live project it cannot browse (`project in (OLDPROJ, ITS)`, an open scope) covers the projects it
+ * resolves: no other recorded project can answer to that value, so of the projects the app can see the text returns
+ * issues only from those (the row's note names the value: dependents.ts unresolvedProjectsNote).
  */
 export function jqlCoverIds(ix: SnapshotIndex, jql: string, field: FieldRec, andJql: readonly (string | null)[] = []): string[] | null {
   const scope = jqlProjectScope(ix, jql);
   if (scope.kind === 'set') return scope.ids;
+  if (isOpen(scope)) return scope.ids;
   if (scope.kind === 'unknown') return null;
   const narrows = [jql, ...andJql].some((text) => text !== null && text.trim() !== '' && requiresFieldValue(ix, text, field));
   // a negated project clause (`project not in (X)`) rules X out: the text returns no issue from there
@@ -1085,6 +1089,40 @@ export function jqlCoverIds(ix: SnapshotIndex, jql: string, field: FieldRec, and
   // does not name (outsideUncounted) narrows to where it is available and to where it may be (fieldMaybeProjectIds)
   const available = narrows && ix.availabilityUnplaced(field.id) === null ? [...ix.fieldProjectIds(field.id), ...ix.fieldMaybeProjectIds(field.id)] : [];
   return (available.length > 0 ? available : ix.snapshot.projects.map((p) => p.id)).filter((id) => !excluded.has(id));
+}
+
+/**
+ * The values, as written, that the project clauses of AND-ed JQL texts name beside the projects they resolve, where such
+ * a value may be a live project the app cannot browse (an open scope: unresolvedMayBeLive), and that every text with
+ * a project limit names: the projects outside those the app can see that the texts may return issues from. Empty when
+ * a text's limit is exact (a 'set' scope) or not known at all, or no text has one.
+ */
+export function maybeLiveProjectValues(ix: SnapshotIndex, texts: readonly (string | null | undefined)[]): string[] {
+  const parts = maybeLiveProjectParts(ix, texts);
+  return [...parts.direct, ...parts.included];
+}
+
+/**
+ * maybeLiveProjectValues split by where each value is named: `direct`, by a project clause of the texts themselves;
+ * `included`, only by a saved filter a text runs through a filter clause (`filter = 54001`). The words for each differ
+ * (dependents.ts unresolvedProjectsNote, verdicts.ts maybeLiveWords).
+ */
+export interface MaybeLiveValues {
+  direct: string[];
+  included: string[];
+}
+
+/** Whether maybeLiveProjectParts found any value. */
+export const anyMaybeLive = (parts: MaybeLiveValues): boolean => parts.direct.length + parts.included.length > 0;
+
+export function maybeLiveProjectParts(ix: SnapshotIndex, texts: readonly (string | null | undefined)[]): MaybeLiveValues {
+  const none: MaybeLiveValues = { direct: [], included: [] };
+  const scopes = texts.filter((t): t is string => t !== null && t !== undefined && t.trim() !== '').map((t) => jqlProjectScope(ix, t));
+  if (scopes.some((s) => s.kind === 'set' || (s.kind === 'unknown' && !isOpen(s)))) return none;
+  const open = scopes.filter(isOpen);
+  if (open.length === 0) return none;
+  const values = andValues(open);
+  return { direct: values.unresolved, included: values.included };
 }
 
 /** The intersection of several covers (each an upper bound; null = unknown, which bounds nothing). Null when all are unknown. */

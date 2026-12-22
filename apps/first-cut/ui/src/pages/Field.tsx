@@ -57,7 +57,7 @@ import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, N
 import {
   EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, companyManagedReachLabel, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
   idleSchemesPhrase, idleSchemeUseNote, keptLine, ownSchemeWords, unplacedFieldNote, UNPLACED_MORE_NOTE, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, schemesUnreadReachLabel, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
-  rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
+  rowKeysText, schemeChangeSentence, schemeCoversEveryProject, sortWorkTypeIds, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
 import type { SchemeKind, SchemeOption, WorkTypeFlags } from '../format';
 import { useAnswer, useDebounced, useSettledKey } from '../hooks';
@@ -94,6 +94,13 @@ const ALL_CONFIGS_HIDE_REASON = 'Every field configuration that a project uses a
 export const NO_REACHED_CONFIG_REASON = 'No project that uses a field configuration has this field (its contexts do not reach them), so hiding it changes nothing.';
 /** Why Hide is disabled when each listed configuration either hides the field already or is used only by projects without it. */
 export const NOTHING_TO_HIDE_REASON = 'Each field configuration that a project uses either hides the field already or is used only by projects the field does not reach, so hiding it changes nothing.';
+/**
+ * Said after "Nothing selected" under the Restrict to projects selector. Jira cannot narrow a context to no project: a
+ * context left with no project applies to every project (POST /field/{fieldId}/context/{contextId}/project/remove), so
+ * the outcome judged here is reached by deleting the field's contexts.
+ */
+export const KEEP_NONE_NOTE = "In Jira that means deleting the field's contexts: a context left with no project applies to every project.";
+
 /** The title of a configuration option that no project with the field uses. */
 export const CONFIG_UNREACHED_TITLE = 'No project that uses this configuration has the field, so hiding it here changes nothing.';
 /** Why Restrict to projects is disabled when no context of the field reaches a project. */
@@ -276,12 +283,12 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const lockedWhat = `Jira locks this field, so it cannot be deleted or renamed${offered.includes('narrowContext') ? ', and its contexts cannot be changed' : ''}.`;
   const flagsOf = (s: SchemeOption): WorkTypeFlags => opts?.workTypeRequiredByScheme[s.id] ?? [];
 
-  /** Work types a scheme holds the field for: its projects' work types (all of the site's when unknown), within the field's own restriction. */
+  /** Work types a scheme holds the field for: its projects' work types (all of the site's when unknown), within the field's own restriction, sorted by name as the report says them. */
   const offeredWorkTypes = (s: SchemeOption): { ids: string[]; known: boolean } => {
     const byScheme = opts?.workTypesByScheme?.[s.id];
     let ids = byScheme ?? workTypes.map((w) => w.id);
     if (s.workTypeIds.length > 0) ids = ids.filter((id) => s.workTypeIds.includes(id));
-    return { ids, known: byScheme !== undefined };
+    return { ids: sortWorkTypeIds(ids, names.workTypes), known: byScheme !== undefined };
   };
   /**
    * The work types whose requirement decides which way the change goes: those offered, or, when the scheme holds the
@@ -290,7 +297,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
    */
   const requirementTypes = (s: SchemeOption): readonly string[] => {
     const offered = offeredWorkTypes(s).ids;
-    return offered.length > 0 ? offered : s.workTypeIds;
+    return offered.length > 0 ? offered : sortWorkTypeIds(s.workTypeIds, names.workTypes);
   };
   // which way the requirement change goes, from the scheme-wide setting and the per-work-type flags (as the engine reads them)
   const split = requiredScheme ? requirementSplit(requiredScheme, flagsOf(requiredScheme), requirementTypes(requiredScheme)) : { required: [], optional: [] };
@@ -341,7 +348,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
     if (effectiveKind === 'setRequiredInFieldScheme' && mixed) return { ids: makeRequired ? split.optional : split.required, known: offered.known };
     return offered;
   })();
-  const pickedWorkTypes = workTypeIds.filter((id) => schemeWorkTypes.ids.includes(id));
+  // in the selector's (sorted) order, never the order they were ticked, so the change and its key are the same either way
+  const pickedWorkTypes = schemeWorkTypes.ids.filter((id) => workTypeIds.includes(id));
   /**
    * every work type the selector offers is ticked: the same change as none ticked (the legend says so), so it is sent
    * as that, and the report, the Evaluating line and the live count are the whole-scheme ones, never "some work types"
@@ -862,9 +870,7 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
               {narrowKeepsAll
                 ? 'Every project the field reaches today is selected, so nothing changes. Leave out at least one project to see what it loses.'
                 : keptIds.length === 0
-                  ? contextsUnread
-                    ? 'Nothing selected: every listed project loses the field.'
-                    : 'Nothing selected: every project loses the field.'
+                  ? `${contextsUnread ? 'Nothing selected: every listed project loses the field.' : 'Nothing selected: every project loses the field.'} ${KEEP_NONE_NOTE}`
                   : keptLine(keptIds.length, projects.length, keptKeys.text)}
             </span>
           ) : null}

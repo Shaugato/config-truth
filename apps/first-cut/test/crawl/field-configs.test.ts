@@ -103,17 +103,21 @@ describe('fieldConfigs stage', () => {
     expect(f.warnings).toEqual([]);
   });
 
-  it('a 5xx on the probe, after its retries, is logged and the legacy configurations are read', async () => {
+  it('a 5xx on the probe, after its retries, fails the stage: it says nothing about the model, so no legacy read is made', async () => {
     vi.useFakeTimers();
     try {
       const jira = fakeJira([{ path: FIELD_SCHEMES_PROBE_PATH, status: 503 }, ...routes]);
       const f = fakeCtx(jira.fetch);
       await seed(f, 'projects', PROJECTS);
-      const run = fieldConfigsStage.run(f.ctx);
+      const run = fieldConfigsStage.run(f.ctx).then(
+        () => null,
+        (e: unknown) => e,
+      );
       await vi.runAllTimersAsync();
-      expect(await run).toEqual({ done: true, count: 2 });
+      expect(await run).toMatchObject({ status: 503 });
       expect(jira.calls.filter((c) => c === FIELD_SCHEMES_PROBE_PATH)).toHaveLength(5);
-      expect(f.logs).toContain(`fieldConfigs: 503 on ${FIELD_SCHEMES_PROBE_PATH}; reading the legacy field configurations`);
+      expect(jira.calls.filter((c) => c !== FIELD_SCHEMES_PROBE_PATH)).toEqual([]);
+      expect(f.logs).not.toContain(`fieldConfigs: 503 on ${FIELD_SCHEMES_PROBE_PATH}; reading the legacy field configurations`);
     } finally {
       vi.useRealTimers();
     }

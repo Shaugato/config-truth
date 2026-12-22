@@ -728,7 +728,8 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       const w = onWords([...inR]);
       return { text: open.consequence(keys, w.on, w.located, use, sorts, `as far as its project clause covers ${reach.length === 1 ? 'it' : 'them'}`, reported), summary: open.summary(use, null, sorts, reported), hit: [] };
     }
-    const hit = reach.map((r) => r.projectId).filter((p) => cover.includes(p));
+    const coverSet = new Set(cover);
+    const hit = reach.map((r) => r.projectId).filter((p) => coverSet.has(p));
     if (hit.length === 0) return { text: REMOVE_FS_JQL_OUTSIDE(board, cover.length === 0 ? '' : keyList(ix.projectKeys(cover)), keys, reported), summary: REMOVE_FS_JQL_OUTSIDE_SUMMARY(board), hit };
     const w = onWords(hit);
     const hitKeys = keyList(ix.projectKeys(hit));

@@ -17,9 +17,10 @@ function fullTextName(c: Clause): string | null {
 
 /**
  * Whether a clause is a single text clause on Summary (`summary ~ x`, `summary !~ x`), whatever the NOTs over it.
- * Read-only probes on the test site, 22 Dec 2026: such a clause left the other operands of the top-level OR alone when
- * it was the only other operand of the AND that held a negated full-text clause (`(NOT text ~ "zzqqx" AND NOT summary ~
- * "zzqqx") OR project = PAPI`, `... AND summary !~ ...`, `... AND summary ~ "incident"` all returned PAPI's 2).
+ * Read-only probes on the test site, 22 Dec 2026: such clauses, one or more, left the other operands of the top-level
+ * OR alone beside a negated full-text clause in one AND (`(NOT text ~ "zzqqx" AND NOT summary ~ "zzqqx") OR project =
+ * PAPI`, `... AND summary !~ ...`, `... AND summary ~ "incident"`, `... AND summary ~ "a" AND summary ~ "the"` all
+ * returned PAPI's 2).
  */
 function summaryTextClause(c: Clause): boolean {
   const [head, op] = c.tokens;
@@ -97,11 +98,10 @@ function scan(e: JqlExpr, odd: boolean, joined: boolean, rootward: boolean, out:
   operands.forEach((o, i) => {
     const others = operands.filter((_, j) => j !== i);
     // inside an OR, a clause operand is left alone when every other operand is a Summary text clause or another negated
-    // full-text clause (leavesAlone), as probed with one Summary clause at most; two Summary clauses, and a group (an OR
-    // inside the AND) holding the negated clause, were not probed and are read as joined, which only adds a "may"
-    const alone = !rootward && o.e.kind === 'clause'
-      && others.every(leavesAlone)
-      && others.filter((x) => x.e.kind === 'clause' && summaryTextClause(x.e)).length <= 1;
+    // full-text clause (leavesAlone), however many Summary clauses there are (probed with one, two, and two beside a
+    // second negated clause); a group operand (an OR inside the AND, `(summary ~ a OR summary ~ b)`, or one holding the
+    // negated clause, `(NOT text ~ x OR project = ITS)`) joins, as probed: those queries returned no issue at all
+    const alone = !rootward && o.e.kind === 'clause' && others.every(leavesAlone);
     scan(o.e, o.odd, joined || (others.length > 0 && !alone), rootward, out);
   });
 }
@@ -133,14 +133,18 @@ function scan(e: JqlExpr, odd: boolean, joined: boolean, rootward: boolean, out:
  * As an operand of the top-level OR it only matched no issue itself: `NOT text ~ "zzqqx" OR project = PAPI` returned
  * PAPI's 2 (with `!text`, `NOT (text ~ ...)`, `textFields` and ORDER BY too), `Severity = "S1 Critical" OR NOT text ~
  * "zzqqx"` the 3 S1 issues, `NOT (text ~ "zzqqx" AND project = APPS) OR project = PAPI` the 11 issues outside APPS, and
- * an AND whose other operands are only a Summary text clause and other negated full-text clauses left the OR alone:
- * `NOT (text ~ "zzqqx" OR summary ~ "zzqqx") OR project = PAPI`, `(NOT text ~ "zzqqx" AND summary !~ "zzqqx") OR
- * project = PAPI`, `(NOT text ~ "zzqqx" AND summary ~ "incident") OR project = PAPI`, `(NOT text ~ "zzqqx" AND NOT text
- * ~ "yyqqx") OR project = PAPI`, `NOT (text ~ "zzqqx" OR text ~ "yyqqx") OR project = PAPI` and `(NOT text ~ "zzqqx" AND
- * NOT (summary ~ "yyqqx" OR text ~ "yyqqx")) OR project = PAPI` returned PAPI's 2, and `(NOT text ~ "zzqqx" AND NOT text
- * ~ "yyqqx") OR Severity = "S1 Critical"` the 3 S1 issues. Two Summary clauses beside it, and a Summary clause beside an
- * OR inside the AND that holds it (`((NOT text ~ x OR project = ITS) AND summary ~ y) OR ...`), were not tested: there
- * the query is read as emptied, which only adds a "may" to the rows. `(project = APPS AND
+ * an AND whose other operands are only single Summary text clauses (one or more) and other negated full-text clauses
+ * left the OR alone: `NOT (text ~ "zzqqx" OR summary ~ "zzqqx") OR project = PAPI`, `(NOT text ~ "zzqqx" AND summary !~
+ * "zzqqx") OR project = PAPI`, `(NOT text ~ "zzqqx" AND summary ~ "incident") OR project = PAPI`, `(NOT text ~ "zzqqx"
+ * AND summary ~ "a" AND summary ~ "the") OR project = PAPI`, `... AND NOT summary ~ "zzqqx" AND NOT summary ~ "yyqqx")`,
+ * `... AND summary !~ "yyqqx" AND summary !~ "wwqqx")`, `NOT (text ~ "zzqqx" OR summary ~ "yyqqx" OR summary ~ "wwqqx")
+ * OR project = PAPI`, `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = PAPI`, `NOT (text ~ "zzqqx" OR text ~
+ * "yyqqx") OR project = PAPI` and `(NOT text ~ "zzqqx" AND NOT (summary ~ "yyqqx" OR text ~ "yyqqx")) OR project = PAPI`
+ * returned PAPI's 2, and `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR Severity = "S1 Critical"` and `(NOT text ~
+ * "zzqqx" AND summary ~ "incident" AND summary ~ "service") OR Severity = "S1 Critical"` the 3 S1 issues. A group beside
+ * it joins it: `(NOT text ~ "zzqqx" AND (summary ~ "a" OR summary ~ "the")) OR project = PAPI` and a Summary clause
+ * beside an OR inside the AND that holds it, `((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "a") OR project =
+ * PAPI`, returned none. `(project = APPS AND
  * NOT description ~ "zzqqx") OR project = PAPI` returned PAPI's 2, so the emptying is not that of a negated clause on a
  * field no issue fills. No issue on that site has a description, so whether a site whose issues hold descriptions
  * behaves the same was not tested: dead-projects.ts onNegatedFullText says so on every row it touches. `text !~` is

@@ -70,7 +70,7 @@ describe('redactJqlUsers: user values in saved JQL become "(user)", field refere
       [`approval = approver(${UUID_ID}, "${HEX_ID}")`, 'approval = approver("(user)", "(user)")'],
       [`issuekey in updatedBy("${UUID_ID}", "-7d")`, 'issuekey in updatedBy("(user)", "-7d")'],
       [`watcher = ${QM_ID}`, 'watcher = "(user)"'],
-      ['"Request participants" = "Quillbrook Admin"', '"Request participants" = "(user)"'],
+      ['"Request participants" = "Priya Raman"', '"Request participants" = "(user)"'],
       // custom user pickers, by name, by cf[N] and by customfield_N
       ['"Incident owner" = "Mia Okafor" AND cf[10051] in ("Tomas Lindqvist") AND customfield_10050 is not EMPTY', '"Incident owner" = "(user)" AND cf[10051] in ("(user)") AND customfield_10050 is not EMPTY'],
       // an id or email outside a user clause: only the matching part of a quoted text
@@ -140,7 +140,7 @@ describe('filters stage: stored JQL holds no account id', () => {
 
 describe('boards stage: quick filters, sub-filters and user-located boards', () => {
   const routes = (configOf: Record<string, unknown>, quick: unknown[]) => [
-    { path: '/rest/agile/1.0/board?includePrivate=true', paged: { items: [BOARDS_RAW[0], { id: 8, name: 'Personal board', type: 'kanban', location: { userId: 10, userAccountId: UUID_ID, displayName: 'Quillbrook Admin', name: 'Quillbrook Admin' } }], style: 'offsetNoTotal' as const, pageSize: 50 } },
+    { path: '/rest/agile/1.0/board?includePrivate=true', paged: { items: [BOARDS_RAW[0], { id: 8, name: 'Priya board', type: 'kanban', location: { userId: 10, userAccountId: UUID_ID, displayName: 'Priya Raman', name: 'Priya Raman' } }], style: 'offsetNoTotal' as const, pageSize: 50 } },
     { path: '/rest/agile/1.0/board/1/configuration', body: { ...BOARD_1_CONFIG_RAW, subQuery: { query: `assignee != ${HEX_ID}` } } },
     { path: '/rest/agile/1.0/board/1/quickfilter', paged: { items: quick, style: 'offsetNoTotal' as const, pageSize: 50 } },
     { path: '/rest/agile/1.0/board/1/project', paged: { items: BOARD_1_PROJECTS_RAW, style: 'offsetNoTotal' as const, pageSize: 50 } },
@@ -154,7 +154,7 @@ describe('boards stage: quick filters, sub-filters and user-located boards', () 
       { id: 21, name: 'Mine', jql: `assignee = ${UUID_ID} AND Severity = Critical` },
       { id: 22, name: 'Unassigned', jql: 'assignee is EMPTY' },
     ];
-    const userConfig = { id: 8, name: 'Personal board', type: 'kanban', location: { type: 'user', key: UUID_ID, id: UUID_ID, name: 'Quillbrook Admin' } };
+    const userConfig = { id: 8, name: 'Priya board', type: 'kanban', location: { type: 'user', key: UUID_ID, id: UUID_ID, name: 'Priya Raman' } };
     const jira = fakeJira(routes(userConfig, quick));
     const f = fakeCtx(jira.fetch);
     await seed(f, 'projects', PROJECTS);
@@ -178,12 +178,12 @@ describe('boards stage: quick filters, sub-filters and user-located boards', () 
     expect(refs.map((r) => `${r.sourceKind} ${r.subId} ${r.fieldId}`)).toEqual(['board_quick_filter 21 customfield_10001']);
     for (const [key, value] of (f.kvs as ReturnType<typeof memoryKvs>).map) {
       expect(value, key).not.toMatch(ANY_ACCOUNT_ID);
-      expect(value, key).not.toContain('Quillbrook Admin');
+      expect(value, key).not.toContain('Priya Raman');
     }
   });
 
   it('a configuration location with no type (older answers) still gives the project', async () => {
-    const jira = fakeJira(routes({ id: 8, name: 'Personal board', type: 'kanban', location: { key: 'OPS', id: '10002' } }, []));
+    const jira = fakeJira(routes({ id: 8, name: 'Priya board', type: 'kanban', location: { key: 'OPS', id: '10002' } }, []));
     const f = fakeCtx(jira.fetch);
     await seed(f, 'projects', PROJECTS);
     await seed(f, 'fields', FIELDS);
@@ -198,9 +198,9 @@ describe('boards stage: quick filters, sub-filters and user-located boards', () 
 
 describe('store: personal data a 3.3.0 snapshot holds is never served and is removed from KVS', () => {
   const RUN = '20261220T000000Z-old';
-  const oldFilter = { id: '10052', name: 'Open S1 incidents', jql: `project in (APPS, ITS) AND Severity = "S1 Critical" AND assignee = ${UUID_ID}`, sharing: 'project', sharedProjectIds: ['10036'], favouritedCount: 0, subscriptionCount: 1, ownerAccountId: UUID_ID, ownerDisplayName: 'Quillbrook Admin' };
+  const oldFilter = { id: '10052', name: 'Open S1 incidents', jql: `project in (APPS, ITS) AND Severity = "S1 Critical" AND assignee = ${UUID_ID}`, sharing: 'project', sharedProjectIds: ['10036'], favouritedCount: 0, subscriptionCount: 1, ownerAccountId: UUID_ID, ownerDisplayName: 'Priya Raman' };
   const oldBoard: BoardRec = {
-    id: '8', name: 'Personal board', type: 'kanban', filterId: '10052', projectKey: UUID_ID, projectId: UUID_ID, projectIds: ['10036'], estimationFieldId: null, rankFieldId: null,
+    id: '8', name: 'Priya board', type: 'kanban', filterId: '10052', projectKey: UUID_ID, projectId: UUID_ID, projectIds: ['10036'], estimationFieldId: null, rankFieldId: null,
     quickFilters: [{ id: '21', name: 'Mine', jql: `assignee = ${HEX_ID}` }], subFilterJql: `reporter = ${HEX_ID}`,
   };
 
@@ -229,7 +229,7 @@ describe('store: personal data a 3.3.0 snapshot holds is never served and is rem
     expect(snap?.boards[0]).toEqual({ ...oldBoard, projectKey: null, projectId: null, quickFilters: [{ id: '21', name: 'Mine', jql: 'assignee = "(user)"' }], subFilterJql: 'reporter = "(user)"' });
     expect(snap?.projects).toEqual(PROJECTS);
     expect(JSON.stringify(snap)).not.toMatch(ANY_ACCOUNT_ID);
-    expect(JSON.stringify(snap)).not.toMatch(/ownerAccountId|ownerDisplayName|Quillbrook Admin/);
+    expect(JSON.stringify(snap)).not.toMatch(/ownerAccountId|ownerDisplayName|Priya Raman/);
     expect(kvs.map).toEqual(before);
     expect(await store.readSnapshot()).toEqual(snap);
   });
@@ -251,7 +251,7 @@ describe('store: personal data a 3.3.0 snapshot holds is never served and is rem
     expect(await store.scrubRun(RUN)).toEqual(['filters', 'boards']);
     for (const [key, value] of kvs.map) {
       expect(value, key).not.toMatch(ANY_ACCOUNT_ID);
-      expect(value, key).not.toMatch(/ownerAccountId|ownerDisplayName|Quillbrook Admin/);
+      expect(value, key).not.toMatch(/ownerAccountId|ownerDisplayName|Priya Raman/);
     }
     expect(await store.readSnapshot()).toEqual(snap);
   });
@@ -296,7 +296,7 @@ describe('store: personal data a 3.3.0 snapshot holds is never served and is rem
     // published, and no page has read the snapshot yet: KVS already holds no owner
     for (const [key, value] of kvs.map) {
       expect(value, key).not.toMatch(ANY_ACCOUNT_ID);
-      expect(value, key).not.toMatch(/ownerAccountId|ownerDisplayName|Quillbrook Admin/);
+      expect(value, key).not.toMatch(/ownerAccountId|ownerDisplayName|Priya Raman/);
     }
   });
 });

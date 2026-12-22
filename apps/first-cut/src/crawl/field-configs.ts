@@ -1,12 +1,16 @@
 // Stage `fieldConfigs`. First decides the field model (docs/field-schemes.md 4.4), from the fieldSchemes stage's outcome
 // where the consumer hands it over (ctx.stages, read with fieldModelOf): done means the site runs Jira's field schemes;
-// skipped on a 404 means it does not. Otherwise (that stage failed or was refused, or no outcome is at hand) it probes
-// GET /rest/api/3/config/fieldschemes?maxResults=1 (header X-ExperimentalApi: opt-in): a 200 that lists a scheme means
-// field schemes. The fieldSchemes stage's `fieldSchemes: not used on this site; ...` warning (the list answered with no
-// scheme), and a probe that answers 200 with no scheme, mean the legacy reads decide: a site on field schemes always
-// has its default scheme. Any other answer (401/403/404 as the spec says, and also 400, 405, 410 or a 5xx after retries from an experimental
-// endpoint) is logged and the legacy reads decide, so an odd answer from the probe never costs the field
-// configurations. On a field-schemes site the stage writes its arrays empty (the legacy reads do not describe what
+// skipped on a 404 means it does not. A fieldSchemes stage that did not finish but keeps the line
+// FIELD_SCHEMES_SEEN_WARNING_START (src/impact/schemes-site.ts: Jira listed at least one field scheme before it
+// stopped) also means field schemes, with no probe. Otherwise (that stage failed or was refused, or no outcome is at
+// hand) it probes GET /rest/api/3/config/fieldschemes?maxResults=1 (header X-ExperimentalApi: opt-in): a 200 that
+// lists a scheme means field schemes. The fieldSchemes stage's `fieldSchemes: not used on this site; ...` warning (the
+// list answered with no scheme), and a probe that answers 200 with no scheme, mean the legacy reads decide: a site on
+// field schemes always has its default scheme. A 4xx on the probe (401/403/404 as the spec says, and also 400, 405 or
+// 410 from an experimental endpoint) is logged and the legacy reads decide, so an odd answer from the probe never
+// costs the field configurations. A 5xx or 429 after its retries says nothing about the model, so the stage fails
+// rather than read the legacy configurations, which on a field-schemes site answer 200 with data Jira does not apply
+// there (docs/field-schemes.md 1.2). On a field-schemes site the stage writes its arrays empty (the legacy reads do not describe what
 // Jira applies there: docs/field-schemes.md 1.2), warns `fieldConfigs: not used on this site; ...` (SKIP_MODEL_MARKER,
 // shown as skipped) and reads nothing else. The warning says only what the app knows on every such site: field schemes
 // replace field configurations. It makes no claim about what the legacy reads would answer, since none is made.
@@ -32,6 +36,7 @@
 // naming the last configuration means only the scheme calls remain.
 import { JiraHttpError, JiraLongWaitError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import { fieldModelOf } from '../impact/field-model';
+import { FIELD_SCHEMES_SEEN_WARNING_START } from '../impact/schemes-site';
 import { FIELD_SCHEMES_UNUSED_PREFIX } from './field-schemes';
 import type { FieldConfigItem, FieldConfigRec, FieldConfigSchemeRec, Stage, StageMeta } from '../model/types';
 import type { StageContext, StageRunner } from './stage';
@@ -58,14 +63,22 @@ export const NOT_USED_WARNING =
   `fieldConfigs: ${SKIP_MODEL_MARKER}; it runs Jira's field schemes (read by fieldSchemes), which replace field configurations, so the app does not read field configurations here`;
 
 /**
- * True when the site runs field schemes: the fieldSchemes stage ended done, or (when its outcome does not tell) the
- * field-schemes list answers 200 with at least one scheme. False when that stage was skipped on a 404 or found no
- * scheme, or the probe got any HTTP error but a long wait or listed no scheme; the legacy reads then decide. A network
- * failure (no answer at all) and a long wait (JiraLongWaitError: Jira's hourly app quota) propagate.
+ * True when the site runs field schemes: the fieldSchemes stage ended done, or stopped after Jira listed a scheme (its
+ * FIELD_SCHEMES_SEEN_WARNING_START line), or (when its outcome does not tell) the field-schemes list answers 200 with at
+ * least one scheme. False when that stage was skipped on a 404 or found no scheme, or the probe got a 4xx or listed no
+ * scheme; the legacy reads then decide. A 5xx or 429 on the probe (after its retries), a network failure (no answer at
+ * all) and a long wait (JiraLongWaitError: Jira's hourly app quota) propagate: none of them tells the model.
  */
 async function usesFieldSchemes(ctx: StageContext): Promise<boolean> {
   const model = ctx.stages ? fieldModelOf({ stages: ctx.stages as Record<Stage, StageMeta> }) : 'unknown';
   if (model === 'fieldSchemes') return true;
+  // Jira already listed a field scheme to the fieldSchemes stage, which then stopped: the site runs field schemes, and
+  // the probe, on the same experimental API, would most likely get the error that stopped that stage
+  const own = ctx.stages?.fieldSchemes;
+  if (own !== undefined && own.status !== 'done' && own.warnings.some((w) => w.startsWith(FIELD_SCHEMES_SEEN_WARNING_START))) {
+    ctx.log('fieldConfigs: the fieldSchemes stage stopped after Jira listed field schemes; this site runs field schemes');
+    return true;
+  }
   // checked before the model: fieldModelOf also reads this warning as 'fieldConfigurations', and the log says why
   if (ctx.stages?.fieldSchemes?.warnings.some((w) => w.startsWith(FIELD_SCHEMES_UNUSED_PREFIX))) {
     ctx.log('fieldConfigs: the fieldSchemes stage found no field scheme; reading the legacy field configurations');
@@ -81,8 +94,10 @@ async function usesFieldSchemes(ctx: StageContext): Promise<boolean> {
     ctx.log(`fieldConfigs: ${FIELD_SCHEMES_PROBE_PATH} lists no field scheme; reading the legacy field configurations`);
     return false;
   } catch (e) {
-    // Jira's hourly app quota says nothing about the model, and every later call would get it too: it ends the run
-    if (e instanceof JiraHttpError && !(e instanceof JiraLongWaitError)) {
+    // Jira's hourly app quota says nothing about the model, and every later call would get it too: it ends the run. A
+    // 5xx or 429 after the retries says nothing about the model either: the stage fails, as reading the legacy
+    // configurations would store data Jira does not apply on a field-schemes site
+    if (e instanceof JiraHttpError && !(e instanceof JiraLongWaitError) && e.status !== 429 && e.status < 500) {
       ctx.log(`fieldConfigs: ${e.status} on ${FIELD_SCHEMES_PROBE_PATH}; reading the legacy field configurations`);
       return false;
     }

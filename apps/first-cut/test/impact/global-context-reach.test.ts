@@ -57,7 +57,7 @@ describe('a global context next to a project context (field-configuration site)'
 
   it('narrowContext: the context sentence says what the global context covers today', () => {
     const rows = contexts(impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: ['10000'] }));
-    expect(rows[0]?.consequence).toBe('Today the context covers every company-managed project except ITS, which has its own context; after the change the field is available only in ITS');
+    expect(rows[0]?.consequence).toBe("Today the context covers every company-managed project except ITS, which has its own context; after the change the field is available only in ITS; Jira's REST API documents that from April 2026 it refuses to delete a global context or limit it to projects (CHANGE-3019), and Jira refused this on a field-schemes site; on a field-configuration site it was not tested, so Jira may refuse this change (the other rows say what happens if it is made)");
   });
 
   it('a global context with no project context beside it still covers every project', () => {

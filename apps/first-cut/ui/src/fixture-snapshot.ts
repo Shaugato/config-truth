@@ -15,8 +15,11 @@ import type { AutomationRef, FieldRec, Snapshot, Stage, StageMeta } from '../../
 import { emptySnapshot } from '../../src/model/types';
 import type { WorkflowRecWithScreens } from '../../src/crawl/transition-screens';
 
-/** The seeded dev site (scripts/out/demo-ledger.json siteBaseUrl): every id here is its id there, so Open reaches the seeded object. */
-export const FIXTURE_BASE_URL = 'https://example.atlassian.net';
+/**
+ * An invented site address for the local preview (example.com is reserved, so no link here reaches a real Jira site). The
+ * ids are the seeded test site's ids, but this bundle ships to every site that installs the app, so it names no real host.
+ */
+export const FIXTURE_BASE_URL = 'https://quillbrook.example.com';
 export const FIXTURE_RUN_ID = '20261220T051200Z-q7b4';
 export const FIXTURE_AS_OF = '2026-12-20T05:12:31.000Z';
 

@@ -12,8 +12,11 @@
 //   "a")) OR project = PAPI` 0), a negated clause on another text field (`... AND NOT description ~ "yyqqx") OR ...` 0),
 //   a project clause beside two negated full-text clauses (`... AND project = APPS) OR project = PAPI` 0), and an AND at
 //   the root over the OR (`((NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = PAPI) AND priority != Highest` 0).
-// Shapes not probed are read as emptying, which only adds a "may" to the rows: two Summary clauses beside the negated
-// one, and a Summary clause beside an OR inside the AND that holds the negated one.
+// Further read-only probes, 22 Dec 2026: two or more Summary clauses beside the negated one leave the query alone
+// (`(NOT text ~ "zzqqx" AND summary ~ "a" AND summary ~ "the") OR project = PAPI` 2), and a Summary clause beside an OR
+// inside the AND that holds the negated one empties it (`((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "a") OR
+// project = PAPI` 0), as does an OR of Summary clauses beside it (`(NOT text ~ "zzqqx" AND (summary ~ "a" OR summary ~
+// "the")) OR project = PAPI` 0).
 import { describe, expect, it } from 'vitest';
 import { impactOf } from '../../src/impact/engine';
 import { fullTextClausesIn, negatedFullText } from '../../src/impact/full-text-clauses';
@@ -86,18 +89,30 @@ describe('negatedFullText: a second negated full-text clause does not join', () 
   });
 });
 
-describe('negatedFullText: the Summary exception covers only what was probed', () => {
-  it('a Summary clause beside an OR inside the AND that holds the negated clause is read as joined (not probed)', () => {
-    expect(negatedFullText('((NOT text ~ "x" OR project = ITS) AND summary ~ "y") OR project = PAPI')).toBe('text');
+describe('negatedFullText: the Summary exception, as probed', () => {
+  it('a Summary clause beside an OR inside the AND that holds the negated clause joins it (probed: 0 issues)', () => {
+    // site: `((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "incident") OR project = PAPI` 0, the same with
+    // `summary ~ "a"` 0, where `project = PAPI` alone gave 2
+    expect(negatedFullText('((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "incident") OR project = PAPI')).toBe('text');
+    expect(negatedFullText('((NOT text ~ "zzqqx" OR project = ITS) AND summary ~ "a") OR project = PAPI')).toBe('text');
     // the same with another operand in the Summary clause's place
     expect(negatedFullText('((NOT text ~ "x" OR project = ITS) AND priority = High) OR project = PAPI')).toBe('text');
   });
 
-  it('two Summary clauses beside the negated clause are read as joined (not probed); one is not', () => {
-    expect(negatedFullText('(NOT text ~ "x" AND summary ~ "y" AND summary ~ "z") OR project = PAPI')).toBe('text');
-    expect(negatedFullText('(NOT text ~ "x" AND NOT (summary ~ "y" OR summary ~ "z")) OR project = PAPI')).toBe('text');
+  it('an OR of Summary clauses beside the negated clause joins it (probed: 0 issues)', () => {
+    // site: `(NOT text ~ "zzqqx" AND (summary ~ "a" OR summary ~ "the")) OR project = PAPI` 0
+    expect(negatedFullText('(NOT text ~ "zzqqx" AND (summary ~ "a" OR summary ~ "the")) OR project = PAPI')).toBe('text');
+    expect(negatedFullText('(NOT text ~ "zzqqx" AND (summary ~ "zzqqx" OR summary ~ "yyqqx")) OR project = PAPI')).toBe('text');
+    // a NOT over an AND of Summary clauses pushes down to such an OR (not probed itself: read as that OR)
+    expect(negatedFullText('(NOT text ~ "x" AND NOT (summary ~ "y" AND summary ~ "z")) OR project = PAPI')).toBe('text');
+  });
+
+  it('one or more single Summary clauses beside it leave the query alone (probed: the other operand\'s issues)', () => {
     expect(negatedFullText('(NOT text ~ "x" AND summary ~ "y") OR project = PAPI')).toBeNull();
     expect(negatedFullText('(NOT text ~ "x" AND summary !~ "y") OR project = PAPI')).toBeNull();
     expect(negatedFullText('NOT (text ~ "x" OR summary ~ "y") OR project = PAPI')).toBeNull();
+    // a NOT over an OR of Summary clauses pushes down to an AND of single clauses (probed: `NOT (text ~ "zzqqx" OR
+    // summary ~ "yyqqx" OR summary ~ "wwqqx") OR project = PAPI` 2)
+    expect(negatedFullText('(NOT text ~ "x" AND NOT (summary ~ "y" OR summary ~ "z")) OR project = PAPI')).toBeNull();
   });
 });

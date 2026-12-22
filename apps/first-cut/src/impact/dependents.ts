@@ -7,7 +7,7 @@ import type {
 import type { Area, Effect, ImpactItem } from './types';
 import { linkFor } from './links';
 import { defaultSchemeItem, isAvailable, type ScreenChain, type SnapshotIndex } from './index';
-import { jqlCoverIds, jqlProjectScope } from './jql-scope';
+import { isOpen, jqlCoverIds, jqlProjectScope } from './jql-scope';
 import { ruleKindWord, ruleTypeLabel } from './rule-words';
 import { isInheritedRef, viaFilters } from '../crawl/filter-inclusions';
 import { transitionScreensOf, transitionsShowingScreen } from '../crawl/transition-screens';
@@ -1035,7 +1035,8 @@ export function boardProjectIds(board: BoardRec): string[] {
 }
 
 /**
- * The projects a board's sub-filter names in a positive project clause (`project = PAPI`, jqlProjectScope 'set'), or
+ * The projects a board's sub-filter names in a positive project clause (`project = PAPI`, jqlProjectScope 'set', or an
+ * open list such as `project in (OLDPROJ, PAPI)`, which names the projects it resolves), or
  * null when it has no sub-filter or its sub-filter does not name its projects. The board shows only what its filter and
  * sub-filter both match, so it shows no issue from any other project.
  */
@@ -1043,7 +1044,9 @@ function subFilterProjectIds(ix: SnapshotIndex, board: BoardRec): string[] | nul
   const sub = board.subFilterJql;
   if (sub === null || sub.trim() === '') return null;
   const scope = jqlProjectScope(ix, sub);
-  return scope.kind === 'set' ? scope.ids : null;
+  // a list that also names a value no project the app can see answers to (`project in (OLDPROJ, APPS)`, an open
+  // scope) names its projects as well: of the projects the app can see, it matches issues only from those it resolves
+  return scope.kind === 'set' || isOpen(scope) ? scope.ids : null;
 }
 
 /**
@@ -1091,7 +1094,7 @@ export function boardReachIds(ix: SnapshotIndex, board: BoardRec, field?: FieldR
     const scope = filter === undefined ? null : jqlProjectScope(ix, filter.jql);
     const stored = board.projectIds ?? [];
     const shown = scope?.kind === 'any' ? sub
-      : scope?.kind === 'set' ? sub.filter((p) => scope.ids.includes(p))
+      : scope !== null && (scope.kind === 'set' || isOpen(scope)) ? sub.filter((p) => scope.ids.includes(p))
         : stored.length > 0 ? sub.filter((p) => stored.includes(p)) : sub;
     ids = distinct([...location, ...shown]);
   } else {
@@ -1112,7 +1115,9 @@ export function boardLocationOut(ix: SnapshotIndex, board: BoardRec): string | n
   const key = ix.projectKey(loc);
   if (excludedIds(ix, [filter?.jql, board.subFilterJql]).has(loc)) return `its JQL rules out ${key}`;
   const scope = filter === undefined ? null : jqlProjectScope(ix, filter.jql);
-  const byFilter = scope?.kind === 'set' && !scope.ids.includes(loc);
+  // an open list (`project in (OLDPROJ, APPS)`) names its projects as a 'set' list does (boardSetLocatedNote): the
+  // location, a project the app can see, is none of the values it names
+  const byFilter = scope !== null && (scope.kind === 'set' || isOpen(scope)) && !scope.ids.includes(loc);
   const sub = subFilterProjectIds(ix, board);
   const bySub = sub !== null && !sub.includes(loc);
   if (byFilter && bySub) return `neither its filter nor its sub-filter names ${key}`;
@@ -1216,7 +1221,22 @@ export const boardOpenNarrowNote = (fieldName: string, keys: readonly string[], 
 
 /** Whether the field's availability is not known in some of these projects (availabilityIn 'unknown'): the note then says "is or may be available". */
 function someUnsure(ix: SnapshotIndex, field: FieldRec, ids: readonly string[]): boolean {
-  return ids.some((p) => ix.projectsById.has(p) && ix.availabilityIn(field.id, p) === 'unknown');
+  const unsure = unsureProjectIds(ix, field.id);
+  return unsure.size > 0 && ids.some((p) => unsure.has(p));
+}
+
+// the projects the app can see where the field's availability is not known, per index and field: someUnsure is asked
+// once per dependent row, with every project a row names
+const unsureByIndex = new WeakMap<SnapshotIndex, Map<string, Set<string>>>();
+function unsureProjectIds(ix: SnapshotIndex, fieldId: string): Set<string> {
+  let byField = unsureByIndex.get(ix);
+  if (byField === undefined) unsureByIndex.set(ix, byField = new Map());
+  let set = byField.get(fieldId);
+  if (set === undefined) {
+    set = new Set([...ix.projectsById.keys()].filter((p) => ix.availabilityIn(fieldId, p) === 'unknown'));
+    byField.set(fieldId, set);
+  }
+  return set;
 }
 
 /**
@@ -1254,7 +1274,8 @@ function boardOpenNote(ix: SnapshotIndex, board: BoardRec, field?: FieldRec): st
   const open = `${lead}, so the board can show issues from ${every}`;
   const cover = field === undefined ? null : openCoverIds(ix, board, field);
   if (cover === null) return open;
-  const all = ix.snapshot.projects.filter((p) => !ruledOut.has(p.id)).every((p) => cover.includes(p.id));
+  const coverSet = new Set(cover);
+  const all = ix.snapshot.projects.filter((p) => !ruledOut.has(p.id)).every((p) => coverSet.has(p.id));
   // a project the sub-filter rules out is never named as one the board can show issues from (jqlCoverIds leaves out
   // only those the filter's own JQL rules out)
   const shown = cover.filter((p) => !ruledOut.has(p));
@@ -1267,6 +1288,9 @@ const BOARD_LOCATED_LEAD = 'the board is located in ';
 /**
  * Said of a board whose filter or sub-filter names its projects (`project = APPS`) when the board is located in a
  * project outside them that the row names (boardReachIds keeps the location): why the row names it. Null otherwise.
+ * A filter whose project list also names a value no project the app can see answers to, which may be a live project
+ * the app cannot browse (`project in (OLDPROJ, ITS)`: an open scope), names its projects as well: the location, a
+ * project the app can see, is none of the values it names, so the note is said the same way.
  */
 function boardSetLocatedNote(ix: SnapshotIndex, board: BoardRec, ids: readonly string[]): string | null {
   const filter = board.filterId === null ? undefined : ix.filtersById.get(board.filterId);
@@ -1275,13 +1299,17 @@ function boardSetLocatedNote(ix: SnapshotIndex, board: BoardRec, ids: readonly s
   // a row that names only the location names no project "too"
   if (!ids.some((p) => p !== loc)) return null;
   const scope = filter === undefined ? null : jqlProjectScope(ix, filter.jql);
-  const byFilter = scope?.kind === 'set' ? scope.ids : null;
-  const bySub = subFilterProjectIds(ix, board);
+  const byFilter = scope === null ? null : scope.kind === 'set' || isOpen(scope) ? scope.ids : null;
+  // the values an open list names beside those it resolves count among the projects it names
+  const filterValues = scope !== null && isOpen(scope) ? [...(scope.unresolved ?? []), ...(scope.included ?? [])] : [];
+  const subScope = board.subFilterJql === null || board.subFilterJql.trim() === '' ? null : jqlProjectScope(ix, board.subFilterJql);
+  const bySub = subScope === null ? null : subScope.kind === 'set' || isOpen(subScope) ? subScope.ids : null;
+  const subValues = subScope !== null && isOpen(subScope) ? [...(subScope.unresolved ?? []), ...(subScope.included ?? [])] : [];
   const outsideFilter = byFilter !== null && !byFilter.includes(loc);
   const outsideSub = bySub !== null && !bySub.includes(loc);
   if (!outsideFilter && !outsideSub) return null;
   const key = ix.projectKey(loc);
-  const many = distinct([...(outsideFilter ? byFilter! : []), ...(outsideSub ? bySub! : [])]).length > 1;
+  const many = distinct([...(outsideFilter ? [...byFilter!, ...filterValues] : []), ...(outsideSub ? [...bySub!, ...subValues] : [])]).length > 1;
   const who = outsideFilter && outsideSub ? 'its filter and sub-filter name' : outsideFilter ? 'its filter names' : 'its sub-filter names';
   return `${BOARD_LOCATED_LEAD}${key}, outside the ${many ? 'projects' : 'project'} ${who}, so the row names ${key} too`;
 }
@@ -1477,13 +1505,15 @@ function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, 
     const ruledOut = scope.excluded ?? [];
     const lead = ruledOut.length === 0 ? 'its JQL does not limit the projects' : `its JQL does not limit the projects except to rule out ${keyList(ix.projectKeys(ruledOut))}`;
     cover = jqlCoverIds(ix, filter.jql, field) ?? [];
-    const all = ix.snapshot.projects.filter((p) => !ruledOut.includes(p.id)).every((p) => cover.includes(p.id));
+    const coverSet = new Set(cover);
+    const all = ix.snapshot.projects.filter((p) => !ruledOut.includes(p.id)).every((p) => coverSet.has(p.id));
     notes.push(all
       ? `${lead}, so it can return issues from ${ruledOut.length === 0 ? 'every' : 'every other'} project`
       : `${lead}, but it matches only issues with a value in ${q(field.name)}, so it can return issues from ${listKeys(ix.projectKeys(cover))}, where the field is ${someUnsure(ix, field, cover) ? 'or may be ' : ''}available ${otherProjectsValuesNote(ix.schemesSite)}`);
   }
   // the projects the row names beyond those: shared with, the location of a board built on it, or listed for such a board
-  const extra = ids.filter((p) => !cover.includes(p) && ix.projectsById.has(p));
+  const coverAll = new Set(cover);
+  const extra = ids.filter((p) => !coverAll.has(p) && ix.projectsById.has(p));
   const where = scope.kind !== 'any' ? `, outside the ${cover.length === 1 ? 'project' : 'projects'} its JQL names` : '';
   notes.push(...filterBeyondNotes(ix, filter, extra, where));
   return notes.length === 0 ? null : notes.join('; ');

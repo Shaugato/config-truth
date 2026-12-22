@@ -9,9 +9,10 @@ import {
   issuesSubject, q, requestTypeSubject, ruleRefSubject, verdict, ifWorkflowUsed, ruleHitOf,
 } from './dependents';
 import { jqlTextItems } from './change-screen';
+import { anyMaybeLive } from './jql-scope';
 import { requiresField } from './rule-words';
 import type { ImpactItem } from './types';
-import { FORM_LOSES_FIELD_VERDICT, formHoldOf, JQL_OUTSIDE_CHANGE, NARROW_JQL_KEEP_NONE_VERDICT, NARROW_JQL_VERDICT, NARROW_VALIDATOR_VERDICTS, RULE_NOT_RUN } from './verdicts';
+import { FORM_LOSES_FIELD_VERDICT, GLOBAL_CONTEXT_REFUSAL, formHoldOf, JQL_OUTSIDE_CHANGE, JQL_OUTSIDE_MAYBE_LIVE, NARROW_JQL_KEEP_NONE_VERDICT, NARROW_JQL_VERDICT, NARROW_VALIDATOR_VERDICTS, RULE_NOT_RUN } from './verdicts';
 
 /**
  * Short forms of a rule row's outcome, for ifWorkflowUsed when the row's own summary does not fit with its condition
@@ -63,11 +64,21 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
   const lostKeys = ix.projectKeys(lost);
 
   for (const ctx of ix.contextsOf(field.id)) {
-    const scope = contextReach(ix, ctx, field).scope;
+    const reach = contextReach(ix, ctx, field);
+    const scope = reach.scope;
+    const deletes = keepProjectIds.length === 0;
+    // a global context the change must delete (none kept) or limit to projects (it covers a dropped project): Jira's
+    // REST API documents that it refuses both from April 2026, on any site; seen refused on a field-schemes site [E6]
+    const refusal = ctx.isGlobalContext && (deletes || reach.ids.some((p) => lostSet.has(p))) ? GLOBAL_CONTEXT_REFUSAL(deletes) : null;
+    const after = deletes
+      // Jira applies a context left with no project to every project: keeping none is deleting the field's contexts
+      ? `Today the context covers ${scope}; the change deletes it, so after the change the field is available in no project`
+      : `Today the context covers ${scope}; after the change the field is available only in ${keyList(ix.projectKeys(keepProjectIds))}`;
     items.push(verdict('contexts', 'COSMETIC', 'F-10', contextSubject(ix, ctx, field),
-      `Today the context covers ${scope}; after the change the field is available only in ${keyList(ix.projectKeys(keepProjectIds)) || 'no project'}`,
-      keepProjectIds.length === 0 ? 'The field is then available in no project'
-        : fit(`The field is then available only in ${keyList(ix.projectKeys(keepProjectIds))}`, 'The field is then available only in the projects kept')));
+      refusal === null ? after : `${after}; ${refusal.clause}`,
+      refusal !== null ? refusal.summary
+        : deletes ? 'The field is then available in no project'
+          : fit(`The field is then available only in ${keyList(ix.projectKeys(keepProjectIds))}`, 'The field is then available only in the projects kept')));
   }
 
   for (const projectId of lost) {
@@ -158,7 +169,7 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
   // return issues from (jqlCoverIds); one that covers none of them returns what it did while some project keeps the
   // field (with none kept, whether JQL still knows the field was not tested, so the row stays MAY_CHANGE)
   if (lost.length > 0) {
-    items.push(...jqlTextItems(ix, field, lost, (hit, cover, board, use) => {
+    items.push(...jqlTextItems(ix, field, lost, (hit, cover, board, use, maybeLive) => {
       const keys = keyList(hit === null || hit.length === 0 ? lostKeys : ix.projectKeys(hit));
       if (keep.size === 0) {
         const open = NARROW_JQL_KEEP_NONE_VERDICT;
@@ -166,7 +177,14 @@ export function narrowContextItems(ix: SnapshotIndex, field: FieldRec, keepProje
         return { effect: open.effect, rule: open.rule, consequence: open.consequence(keys, field.name, outside, use), summary: open.summary(keys, outside, use) };
       }
       if (hit !== null && hit.length === 0 && cover !== null) {
-        const outside = JQL_OUTSIDE_CHANGE(board, ix.projectKeys(cover), lostKeys, `, ${lost.length === 1 ? 'the project that loses' : 'the projects that lose'} the field`);
+        const after = `, ${lost.length === 1 ? 'the project that loses' : 'the projects that lose'} the field`;
+        // a value its project clause names that may be a live project the app cannot browse: that project may lose the
+        // field too (a context narrowed to some projects leaves every other project out, unseen ones included)
+        if (anyMaybeLive(maybeLive)) {
+          const maybe = JQL_OUTSIDE_MAYBE_LIVE(board, ix.projectKeys(cover), lostKeys, after, maybeLive);
+          return { effect: maybe.effect, rule: NARROW_JQL_VERDICT.rule, consequence: maybe.consequence, summary: maybe.summary };
+        }
+        const outside = JQL_OUTSIDE_CHANGE(board, ix.projectKeys(cover), lostKeys, after);
         return { effect: 'NONE', rule: NARROW_JQL_VERDICT.rule, consequence: outside.consequence, summary: outside.summary };
       }
       const open = NARROW_JQL_VERDICT;

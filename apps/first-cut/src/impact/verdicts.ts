@@ -10,6 +10,7 @@
 import type { WorkflowRuleRef } from '../model/types';
 import { isRequiredFieldValidator } from '../crawl/rule-scan';
 import { isBuiltInRule, ruleTypeLabel, trashTestedRule } from './rule-words';
+import type { MaybeLiveValues } from './jql-scope';
 import type { Effect } from './types';
 import { SENTENCE_KEY_MAX, fit, keyList, lowerLead, named } from './summary';
 
@@ -751,17 +752,74 @@ export const JQL_OUTSIDE_CHANGE = (board: boolean, coverKeys: readonly string[],
 };
 
 /**
+ * The words that name the values a text's project clauses give beside the projects they resolve, where such a value may
+ * be a live project the app cannot browse (jql-scope.ts maybeLiveProjectParts): a value the text's own project clause
+ * names is said to be named there, one that only a saved filter it runs names is said to be named by that filter (as
+ * dependents.ts unresolvedProjectsNote says it). `naming` ends with why none is a project the app can see; `values`, all
+ * of them, as written; `which` and `former` are for the condition that follows.
+ */
+function maybeLiveWords(parts: MaybeLiveValues): { naming: string; values: string[]; which: string; former: string } {
+  const values = [...parts.direct, ...parts.included];
+  const one = values.length === 1;
+  const and = (list: readonly string[]): string => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+  const leads = [
+    ...(parts.direct.length > 0 ? [`its project clause also names ${and(parts.direct)}`] : []),
+    ...(parts.included.length > 0 ? [`a saved filter it runs through a filter clause names ${and(parts.included)}`] : []),
+  ];
+  const notKnown = one ? 'which is not the key, id or name of any project the app can see' : 'none of which is the key, id or name of a project the app can see';
+  return {
+    naming: `${leads.join(', and ')}, ${notKnown}`,
+    values,
+    which: one ? 'it is' : 'one is',
+    former: anyKeyShaped(values) ? ', or a former key of a project,' : '',
+  };
+}
+
+/**
+ * JQL_OUTSIDE_CHANGE for a text whose project clauses (its own, or a saved filter's it runs) also name values no project
+ * the app can see answers to, where such a value may be a live project the app cannot browse (a field-configuration
+ * site: jql-scope.ts maybeLiveProjectParts) or, for a key-shaped value, a former key of a project (Jira Server and Data
+ * Center keep accepting a project's old key in JQL; not tested on Cloud). Of the projects the app can see the text
+ * returns issues only from those its clauses resolve, none of which the change reaches; whether the change reaches what
+ * the other value names cannot be told, so MAY_CHANGE on that condition alone. `parts`: those values, as written, split
+ * by where they are named (maybeLiveWords).
+ */
+export const JQL_OUTSIDE_MAYBE_LIVE = (board: boolean, coverKeys: readonly string[], keys: readonly string[], after: string, parts: MaybeLiveValues): { effect: Effect; consequence: string; summary: string } => {
+  const them = keyList(keys);
+  const covers = coverKeys.length === 0 || coverKeys.length > SENTENCE_KEY_MAX ? `returns no issue from ${them}${after}` : `covers only ${coverKeys.join(', ')}, not ${them}${after}`;
+  const { naming, values, which, former } = maybeLiveWords(parts);
+  const or = values.length <= 1 ? (values[0] ?? '') : `${values.slice(0, -1).join(', ')} or ${values[values.length - 1]}`;
+  const what = board ? 'the board shows' : 'it returns';
+  return {
+    effect: 'MAY_CHANGE',
+    consequence: `Its JQL ${covers}, so what ${what} from the projects the app can see does not change; ${naming}: if ${which} a live project the app cannot browse${former} and this change reaches that project, what ${what} from there may change (not tested)`,
+    summary: fit(`May change only if ${or} names a project the change reaches`, 'May change only if its JQL names another project the change reaches'),
+  };
+};
+
+/**
  * hide x a filter, quick filter, sub-filter or board whose JQL can return issues from none of the projects using the
  * configuration, when the change leaves the field hidden in every project that has it (another configuration already
  * hides it elsewhere): the change touches none of the issues it returns, but whether Jira still accepts JQL on a field
  * hidden everywhere was not tested, so MAY_CHANGE (as NARROW_JQL_KEEP_NONE_VERDICT's `outside` case). Args: as
- * JQL_OUTSIDE_CHANGE.
+ * JQL_OUTSIDE_CHANGE, and `parts` as JQL_OUTSIDE_MAYBE_LIVE: when some value may be a live project the app cannot browse,
+ * the sentence says the change touches none of the issues it returns from the projects the app can see, and what it
+ * returns from such a project may change if the change reaches it.
  */
-export const HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE = (board: boolean, coverKeys: readonly string[], keys: readonly string[], after: string): { consequence: string; summary: string } => {
+export const HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE = (board: boolean, coverKeys: readonly string[], keys: readonly string[], after: string, parts: MaybeLiveValues = { direct: [], included: [] }): { consequence: string; summary: string } => {
   const them = keyList(keys);
   const covers = coverKeys.length === 0 || coverKeys.length > SENTENCE_KEY_MAX ? `returns no issue from ${them}${after}` : `covers only ${coverKeys.join(', ')}, not ${them}${after}`;
+  const what = board ? 'the board shows' : 'it returns';
+  const tail = 'whether Jira still accepts JQL on a field hidden everywhere was not tested';
+  if (parts.direct.length + parts.included.length === 0) {
+    return {
+      consequence: `Its JQL ${covers}, so the change touches none of the issues ${what}; but the change leaves the field hidden in every project that has it, and ${tail}`,
+      summary: board ? "The board's JQL may stop validating (not tested)" : 'The JQL may stop validating (not tested)',
+    };
+  }
+  const { naming, which, former } = maybeLiveWords(parts);
   return {
-    consequence: `Its JQL ${covers}, so the change touches none of the issues ${board ? 'the board shows' : 'it returns'}; but the change leaves the field hidden in every project that has it, and whether Jira still accepts JQL on a field hidden everywhere was not tested`,
+    consequence: `Its JQL ${covers}, so the change touches none of the issues ${what} from the projects the app can see; ${naming}: if ${which} a live project the app cannot browse${former} and this change reaches that project, what ${what} from there may change (not tested); and the change leaves the field hidden in every project the app can see that has it, and ${tail}`,
     summary: board ? "The board's JQL may stop validating (not tested)" : 'The JQL may stop validating (not tested)',
   };
 };
@@ -871,6 +929,52 @@ export const SCREEN_SCHEME_WORK_TYPES_NOT_KEPT = 'which work type uses which scr
  * decides a row.
  */
 export const CONFIG_WORK_TYPES_NOT_KEPT = 'which work type uses which field configuration is read by the crawl but not kept';
+
+/** Marks a narrowContext context row whose change Jira documents it refuses (GLOBAL_CONTEXT_REFUSAL). */
+export const GLOBAL_CONTEXT_REFUSAL_MARK = '(CHANGE-3019)';
+
+/**
+ * narrowContext x a global context the change must delete (no project kept: `deletes`), or delete or limit to projects
+ * (it covers a dropped project). Jira's REST API reference documents that from April 2026 it refuses both, with no
+ * field-model qualifier (DELETE
+ * /rest/api/3/field/{fieldId}/context/{contextId}: "will not allow removing the global context"; PUT
+ * .../context/{contextId}/project: "will not allow adding projects to the global context"; CHANGE-3019). Both were
+ * refused with 400 on a field-schemes site [E6]; on a field-configuration site neither was tested. The report's other
+ * rows say what happens if the change is made; this says it may not be.
+ */
+export const GLOBAL_CONTEXT_REFUSAL = (deletes: boolean): { clause: string; summary: string; headline: string; notCovered: string } => {
+  const act = deletes ? 'delete a global context' : 'delete a global context or limit it to projects';
+  return {
+    clause: `Jira's REST API documents that from April 2026 it refuses to ${act} ${GLOBAL_CONTEXT_REFUSAL_MARK}, and Jira refused this on a field-schemes site; on a field-configuration site it was not tested, so Jira may refuse this change (the other rows say what happens if it is made)`,
+    summary: deletes ? 'Jira may refuse: it documents that a global context cannot be deleted' : 'Jira may refuse: it documents that a global context cannot be deleted or limited',
+    headline: `Jira documents that it refuses to ${act} ${GLOBAL_CONTEXT_REFUSAL_MARK}, so it may refuse this change.`,
+    notCovered: `Whether Jira lets a global context be ${deletes ? 'deleted' : 'deleted or limited to projects'} on a field-configuration site: not tested; its REST API documents that it refuses this from April 2026 ${GLOBAL_CONTEXT_REFUSAL_MARK}`,
+  };
+};
+
+/**
+ * hide x a board that estimates or ranks with the field and shows issues from projects using the configuration
+ * (`keys`). A hidden field leaves every screen and issue view there, so an estimate can no longer be entered or seen on
+ * those issues; what the board's estimation statistic or ordering does with a hidden field was never tested, so the row
+ * is MAY_CHANGE. `workTypesOf`: the configuration's name when a project the row names maps it beside other
+ * configurations, so only the work types using it lose the field (CONFIG_WORK_TYPES_NOT_KEPT).
+ */
+export const HIDE_BOARD_VERDICT = (use: 'estimates' | 'ranks', keys: string, workTypesOf: string | null): { effect: Effect; rule: string; consequence: string; summary: string } => {
+  const where = workTypesOf === null ? keys : `${keys} on the work types that use ${workTypesOf} (${CONFIG_WORK_TYPES_NOT_KEPT})`;
+  return use === 'estimates'
+    ? {
+      effect: 'MAY_CHANGE',
+      rule: 'F-13',
+      consequence: `The field is hidden in ${where}, so its estimates can no longer be entered or seen on those issues (it leaves every screen and issue view there); what the board's estimation statistic does with a hidden field was not tested`,
+      summary: fit(`Estimates for issues in ${keys} may stop showing on the board (not tested)`, 'Estimates for those issues may stop showing on the board (not tested)'),
+    }
+    : {
+      effect: 'MAY_CHANGE',
+      rule: 'F-13',
+      consequence: `The field is hidden in ${where} (it leaves every screen and issue view there); whether the board can still order those issues by a hidden field was not tested`,
+      summary: fit(`The board may stop ordering issues in ${keys} (not tested)`, 'The board may stop ordering those issues (not tested)'),
+    };
+};
 
 /**
  * hide x a request type in a project using the configuration [D: a hidden field cannot be shown on a form]. When the

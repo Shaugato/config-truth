@@ -177,8 +177,9 @@ describe('impactOf: narrowContext', () => {
     expect(items(r, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual([`MAY_CHANGE F-20 ${BOARD.incidentTriage}`, `MAY_CHANGE F-20 ${BOARD.appsBugs}`]);
     expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-21', objectId: '103', projectKeys: ['APPS', 'PAPI'] });
     expect(items(r, 'automation')[0]?.consequence).toBe('The rule is global, so it also runs in APPS, PAPI, where the field is no longer available; its action "jira.issue.edit" can no longer set the field there (an automation rule was not run)');
-    expect(items(r, 'contexts')[0]?.consequence).toBe('Today the context covers every company-managed project except ITS, which has its own context; after the change the field is available only in ITS');
-    expect(r.headline).toBe('Narrowing the context of "Severity" to ITS breaks 2 things (any values stored in 2 projects); 7 things may change.');
+    // the global context covers APPS and PAPI, which are dropped: Jira documents that it refuses that change (CHANGE-3019)
+    expect(items(r, 'contexts')[0]?.consequence).toBe("Today the context covers every company-managed project except ITS, which has its own context; after the change the field is available only in ITS; Jira's REST API documents that from April 2026 it refuses to delete a global context or limit it to projects (CHANGE-3019), and Jira refused this on a field-schemes site; on a field-configuration site it was not tested, so Jira may refuse this change (the other rows say what happens if it is made)");
+    expect(r.headline).toBe('Narrowing the context of "Severity" to ITS breaks 2 things (any values stored in 2 projects); 7 things may change. Jira documents that it refuses to delete a global context or limit it to projects (CHANGE-3019), so it may refuse this change.');
   });
 
   it('dropping ITS: the request type breaks; the validator with ignoreContext off may block (documented, not tested), the unreadable one may block; ITS-scoped rule parts may change', () => {

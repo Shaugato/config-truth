@@ -3,7 +3,7 @@ import type { AutomationRef, FieldRec, WorkflowRuleRef } from '../model/types';
 import { FIELD_SCHEMES_REFUSAL } from './field-model';
 import { isAvailable, type Requirement, type ScreenChain, type SnapshotIndex } from './index';
 import {
-  automationRuleSubject, automationRules, boardSubject, chainText, configItemSubject, isEditOrCreateAction, jqlSources, jqlSourceSubject,
+  automationRuleSubject, automationRules, boardRowSubject, boardShownIds, boardSubject, chainText, configItemSubject, isEditOrCreateAction, jqlSources, jqlSourceSubject,
   orList, projectSubject, q, requestTypeSubject, ruleRefSubject, screenSubject, unsureSchemeWords, workTypeWords, issuesOfTypes, verdict, workflowProjectIds,
   ifWorkflowUsed, ruleHitOf, usageUnreadWords, workflowUsageUnreadWhy, hiddenLabels, ifHiddenLive, workflowHiddenProjects, transitionScreenEvidence, transitionObjectName, transitionTail,
 } from './dependents';
@@ -14,8 +14,9 @@ import type { Subject } from './dependents';
 import { isFieldChangedValidator, requiresField, ruleTypeLabel } from './rule-words';
 import type { ImpactItem } from './types';
 import { onDeadProjects } from './dead-projects';
-import { intersectCovers, jqlCoverIds, requiresFieldValue, whereNamesField } from './jql-scope';
-import { CONFIG_WORK_TYPES_NOT_KEPT, HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE, HIDE_JQL_VERDICT, HIDE_PORTAL_VERDICT, JQL_OUTSIDE_CHANGE, HIDE_VALIDATOR_VERDICT, REMOVE_FROM_SCREEN_UNKNOWN, RULE_NOT_RUN, SCREEN_SCHEME_WORK_TYPES_NOT_KEPT, UI_CREATE_EXPECTED_TO_FAIL, UI_CREATE_FAILS, createRefused } from './verdicts';
+import { anyMaybeLive, intersectCovers, jqlCoverIds, maybeLiveProjectParts, requiresFieldValue, whereNamesField } from './jql-scope';
+import type { MaybeLiveValues } from './jql-scope';
+import { CONFIG_WORK_TYPES_NOT_KEPT, HIDE_BOARD_VERDICT, HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE, HIDE_JQL_VERDICT, HIDE_PORTAL_VERDICT, JQL_OUTSIDE_CHANGE, JQL_OUTSIDE_MAYBE_LIVE, HIDE_VALIDATOR_VERDICT, REMOVE_FROM_SCREEN_UNKNOWN, RULE_NOT_RUN, SCREEN_SCHEME_WORK_TYPES_NOT_KEPT, UI_CREATE_EXPECTED_TO_FAIL, UI_CREATE_FAILS, createRefused } from './verdicts';
 import { FIELD_SCHEMES_REFUSAL_SUMMARY, fit, keyList, named } from './summary';
 
 const SCREEN_OPERATION_VERBS: readonly [string, string][] = [['create', 'creating'], ['edit', 'editing'], ['view', 'viewing']];
@@ -120,9 +121,11 @@ export function jqlFieldUse(ix: SnapshotIndex, field: FieldRec, texts: readonly 
 /**
  * The row a hide or narrowContext JQL text gets, from the projects of the change's reach its JQL can return issues from
  * (`hit`: null when its project clause cannot be resolved), those it can return issues from at all (`cover`), and how
- * it uses the field (`use`). `board`: the row is a board's (its words say what the board shows).
+ * it uses the field (`use`). `board`: the row is a board's (its words say what the board shows). `maybeLive`: the
+ * values its project clauses name beside the projects they resolve that may be live projects the app cannot browse
+ * (jql-scope.ts maybeLiveProjectParts, split by where they are named), which `cover` leaves out.
  */
-export type JqlTextRow = (hit: string[] | null, cover: string[] | null, board: boolean, use: JqlFieldUse) => { effect: ImpactItem['effect']; rule: string; consequence: string; summary: string };
+export type JqlTextRow = (hit: string[] | null, cover: string[] | null, board: boolean, use: JqlFieldUse, maybeLive: MaybeLiveValues) => { effect: ImpactItem['effect']; rule: string; consequence: string; summary: string };
 
 /**
  * One item per JQL text that names the field, and one per board built on a filter among them, for changes that leave
@@ -159,7 +162,7 @@ export function jqlTextItems(ix: SnapshotIndex, field: FieldRec, affected: reado
       : source.sourceKind === 'board_sub_filter' ? boardTexts(source.sourceId)
         : boardTexts(source.sourceId, ix.boardsById.get(source.sourceId)?.quickFilters.find((f) => f.id === source.subId)?.jql ?? null);
     const cover = andedCover(ix, field, texts);
-    const r = row(hitOf(cover), cover, source.sourceKind === 'board_sub_filter', jqlFieldUse(ix, field, texts));
+    const r = row(hitOf(cover), cover, source.sourceKind === 'board_sub_filter', jqlFieldUse(ix, field, texts), maybeLiveProjectParts(ix, texts));
     items.push(onDeadProjects(ix, verdict('jql', r.effect, r.rule, subject, r.consequence, r.summary)));
   }
   for (const board of ix.snapshot.boards) {
@@ -168,7 +171,7 @@ export function jqlTextItems(ix: SnapshotIndex, field: FieldRec, affected: reado
     const both = bothBoards.has(board.id);
     const evidence = both ? `${filter?.jql ?? ''}; sub-filter: ${board.subFilterJql ?? ''}` : filter?.jql ?? null;
     const cover = andedCover(ix, field, boardTexts(board.id));
-    const r = row(hitOf(cover), cover, true, jqlFieldUse(ix, field, boardTexts(board.id)));
+    const r = row(hitOf(cover), cover, true, jqlFieldUse(ix, field, boardTexts(board.id)), maybeLiveProjectParts(ix, boardTexts(board.id)));
     const lower = `${r.consequence.charAt(0).toLowerCase()}${r.consequence.slice(1)}`;
     items.push(onDeadProjects(ix, verdict('boards', r.effect, r.rule,
       boardSubject(ix, board, `Board ${q(board.name)} is built on filter ${q(filter?.name ?? board.filterId)}, which names ${q(field.name)}${both ? ', and its sub-filter names it too' : ''}`, evidence, field),
@@ -750,6 +753,25 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
       'Its Edit/Create action can no longer set the hidden field (documented, not run)'));
   }
 
+  // a board that estimates or ranks with the field, for the projects it shows issues from (its location and Jira's
+  // board list, less any its filter or sub-filter rules out, and less its location when they name other projects
+  // only: boardShownIds) that use the configuration and have the field: the field leaves their screens and issue views
+  for (const board of ix.snapshot.boards) {
+    if (board.estimationFieldId !== field.id && board.rankFieldId !== field.id) continue;
+    const hit = boardShownIds(ix, board).filter((p) => projectIds.has(p));
+    if (hit.length === 0) continue;
+    const keys = keyList(ix.projectKeys(hit));
+    const workTypesOf = hit.some(sharedWith) ? q(configName) : null;
+    for (const [use, id] of [['estimates', board.estimationFieldId], ['ranks', board.rankFieldId]] as const) {
+      if (id !== field.id) continue;
+      const open = HIDE_BOARD_VERDICT(use, keys, workTypesOf);
+      items.push(verdict('boards', open.effect, open.rule,
+        boardRowSubject(ix, board, `Board ${q(board.name)} ${use === 'estimates' ? 'estimates with' : 'ranks issues with'} ${q(field.name)} (shows issues from ${keys})`,
+          `${use === 'estimates' ? 'estimationFieldId' : 'rankFieldId'}=${field.id}`, hit),
+        open.consequence, open.summary));
+    }
+  }
+
   // one item per JQL text, and one per board built on such a filter. A text whose JQL can return issues from none of
   // the projects that hide the field returns what it did, as long as the field stays shown in some project after the
   // change (when it is then hidden everywhere it is, whether JQL still knows it was not tested, so the row stays
@@ -764,16 +786,23 @@ export function hideItems(ix: SnapshotIndex, field: FieldRec, configId: string):
   };
   const shownElsewhere = ix.fieldProjectIds(field.id).some(showsAfter);
   const open = HIDE_JQL_VERDICT;
-  items.push(...jqlTextItems(ix, field, affected, (hit, cover, board, use) => {
+  items.push(...jqlTextItems(ix, field, affected, (hit, cover, board, use, maybeLive) => {
     if (hit !== null && hit.length === 0 && cover !== null) {
       const after = `, the ${affected.length === 1 ? 'project' : 'projects'} using ${q(configName)}`;
       if (shownElsewhere) {
+        // a value its project clause names that may be a live project the app cannot browse: that project may use the
+        // configuration too
+        if (anyMaybeLive(maybeLive)) {
+          const maybe = JQL_OUTSIDE_MAYBE_LIVE(board, ix.projectKeys(cover), ix.projectKeys(affected), after, maybeLive);
+          return { effect: maybe.effect, rule: open.rule, consequence: maybe.consequence, summary: maybe.summary };
+        }
         const outside = JQL_OUTSIDE_CHANGE(board, ix.projectKeys(cover), ix.projectKeys(affected), after);
         return { effect: 'NONE', rule: open.rule, consequence: outside.consequence, summary: outside.summary };
       }
-      // hidden everywhere once the change is made: the issues it returns are untouched, only whether JQL still knows the
-      // field is open (not tested)
-      const outside = HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE(board, ix.projectKeys(cover), ix.projectKeys(affected), after);
+      // hidden everywhere once the change is made: the issues it returns from the projects the app can see are untouched,
+      // only whether JQL still knows the field is open (not tested); a value its project clauses name that may be a live
+      // project the app cannot browse may use the configuration too, and the sentence says so
+      const outside = HIDE_JQL_OUTSIDE_HIDDEN_EVERYWHERE(board, ix.projectKeys(cover), ix.projectKeys(affected), after, maybeLive);
       return { effect: open.effect, rule: open.rule, consequence: outside.consequence, summary: outside.summary };
     }
     // the projects of the change its JQL can return issues from; all of them when that is not known or none is left

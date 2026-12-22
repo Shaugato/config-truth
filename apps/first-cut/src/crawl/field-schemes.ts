@@ -1,6 +1,7 @@
 // Stage `fieldSchemes` (docs/field-schemes.md 4.2): the field schemes of a site that runs Jira's field-schemes model.
 // Calls, every /config/fieldschemes* one with header X-ExperimentalApi: opt-in and page size 100 (Jira's maximum):
-//   1. GET /rest/api/3/config/fieldschemes (paged). 401/403/404 on the first page skips the stage; a 404 means the
+//   1. GET /rest/api/3/config/fieldschemes (paged, each page overlapping the one before: pageOffsetOverlapping, which
+//      needs only a stable order; see listSchemes). 401/403/404 on the first page skips the stage; a 404 means the
 //      feature is off, so the site still uses field configurations (fieldModelOf in src/impact/field-model.ts reads
 //      the `fieldSchemes: 404 on first call ...` warning). A list that answers 200 with no scheme at all is not a
 //      field-schemes site either: such a site always has its default scheme (Jira refuses to delete it; the test site lists
@@ -45,7 +46,7 @@
 // as a stop line (StageContext.stopLine): if the stage then fails or the crawl stops for Jira's hourly limit, the failed
 // stage keeps it, so the engine knows the site runs field schemes that were not read (src/impact/schemes-site.ts); the
 // consumer removes it when the stage finishes.
-import { JiraHttpError, JiraLongWaitError, collect, fetchOffsetPage, jiraJson, pageOffset, query } from '../jira/fetch';
+import { JiraHttpError, JiraLongWaitError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
 import type { FieldRec, FieldSchemeItem, FieldSchemeRec, ProjectRec, ProjectWorkTypes, WorkTypeRec } from '../model/types';
 import { FIELD_SCHEMES_SEEN_WARNING_START } from '../impact/schemes-site';
 import type { StageContext, StageRunner } from './stage';
@@ -74,16 +75,22 @@ export const SCHEMES_SEEN_LINE = `${FIELD_SCHEMES_SEEN_WARNING_START}, but this 
 
 /**
  * The scheme list, or null (after the skip warning) when its first page answers 401/403/404. `listed` runs once a page
- * names a scheme, so a later page that fails still leaves SCHEMES_SEEN_LINE.
+ * names a scheme, so a later page that fails still leaves SCHEMES_SEEN_LINE. The list comes in a stable order: on the
+ * test site (a read-only probe, 22 Dec 2026) id order and name order are the same, so which of them Jira uses was not
+ * settled, and Jira's API reference names none. Each page overlaps the one before (pageOffsetOverlapping), which needs
+ * only that the order is stable: a scheme deleted while the list is read moves unread schemes up, which the overlap
+ * check catches, so the next scheme is not left on a page already read, where it would never be read and its projects
+ * would be warned as having no field scheme; a scheme added before the read position brings back one already read,
+ * which is yielded once.
  */
 async function listSchemes(ctx: StageContext, skipOnRefusal: boolean, listed: () => void): Promise<unknown[] | null> {
   const out: unknown[] = [];
-  let startAt = 0;
+  const pages = pageOffsetOverlapping<unknown>(ctx, 'fieldSchemes', LIST_PATH, SCHEME_PAGE, (raw) => idStr(asObj(raw)?.['id']), EXPERIMENTAL_API);
   let first = true;
   for (;;) {
-    let page: { values: unknown[]; next: number | null };
+    let step: IteratorResult<unknown[], void>;
     try {
-      page = await fetchOffsetPage<unknown>(ctx.fetch, LIST_PATH, startAt, SCHEME_PAGE, fetchOpts(ctx), EXPERIMENTAL_API);
+      step = await pages.next();
     } catch (e) {
       if (first && skipOnRefusal && isSkipStatus(e)) {
         ctx.warn(`fieldSchemes: ${e.status} ${SKIP_MARKER}${LIST_PATH}; ${e.status === 404 ? NOT_ENABLED_EXPLANATION : REFUSED_EXPLANATION}`);
@@ -92,10 +99,9 @@ async function listSchemes(ctx: StageContext, skipOnRefusal: boolean, listed: ()
       throw e;
     }
     first = false;
-    if (page.values.length > 0) listed();
-    out.push(...page.values);
-    if (page.next === null) return out;
-    startAt = page.next;
+    if (step.done) return out;
+    if (step.value.length > 0) listed();
+    out.push(...step.value);
   }
 }
 

@@ -36,9 +36,9 @@ describe('changePhrase: narrowContext', () => {
     expect(changePhrase({ kind: 'narrowContext', keepProjectIds: ids }, 'Severity', snap)).toMatch(/PRJ8 and 1 more project$/);
   });
 
-  it('no kept project, and one kept project, read as before', () => {
+  it('no kept project is said as deleting the contexts (Jira applies a context with no project to every project); one kept project reads as before', () => {
     const snap = quillbrookSnapshot();
-    expect(changePhrase({ kind: 'narrowContext', keepProjectIds: [] }, 'Severity', snap)).toBe('Narrowing the context of "Severity" to no project');
+    expect(changePhrase({ kind: 'narrowContext', keepProjectIds: [] }, 'Severity', snap)).toBe('Removing "Severity" from every project (deleting its contexts)');
     expect(changePhrase({ kind: 'narrowContext', keepProjectIds: [P.ITS] }, 'Severity', snap)).toBe('Narrowing the context of "Severity" to ITS');
   });
 });

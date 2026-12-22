@@ -233,6 +233,28 @@ export async function pageFromCursor<T>(
 /** How many times pageOffsetOverlapping reads a listing again from its start before it reads on without the check. */
 export const MAX_OVERLAP_RESTARTS = 3;
 
+/** What follows the path in pageOffsetOverlapping's give-up warning (keptChangingWarning). */
+const KEPT_CHANGING_TEXT = ' kept changing while it was read (read again from its start ';
+
+/**
+ * The warning pageOffsetOverlapping leaves when a listing still fails its overlap check after MAX_OVERLAP_RESTARTS reads
+ * from its start: an item of it may not have been read, so it marks a gap in the stage (isKeptChangingWarning).
+ */
+export function keptChangingWarning(stage: string, path: string, restarts: number): string {
+  return `${stage}: ${path.split('?')[0] ?? path}${KEPT_CHANGING_TEXT}${restarts} times), so an item in it may not have been read`;
+}
+
+/**
+ * Whether `w` is the give-up warning keptChangingWarning writes for `stage`. It marks a gap: src/impact/text.ts
+ * gapWarnings must match it, so a stage that ends done after it still gets a "partly read" line under Not covered.
+ */
+export function isKeptChangingWarning(stage: string, w: string): boolean {
+  const prefix = `${stage}: `;
+  if (!w.startsWith(prefix)) return false;
+  const at = w.indexOf(KEPT_CHANGING_TEXT, prefix.length);
+  return at > prefix.length && !w.slice(prefix.length, at).includes(' ') && w.endsWith(' times), so an item in it may not have been read');
+}
+
 /**
  * Pages an offset listing read in one go (no checkpoint inside it), yielding each item once (by `idOf`; an item with no
  * id is yielded as it comes). Each page after the first starts at the last position of the page before and is taken
@@ -272,7 +294,7 @@ export async function* pageOffsetOverlapping<T>(
         continue;
       }
       checking = false;
-      ctx.warn(`${what}: ${path.split('?')[0] ?? path} kept changing while it was read (read again from its start ${restarts} times), so an item in it may not have been read`);
+      ctx.warn(keptChangingWarning(what, path, restarts));
     }
     if (step > 1 && (startAt === 0 || overlaps)) {
       if (startAt === 0) restarts++;

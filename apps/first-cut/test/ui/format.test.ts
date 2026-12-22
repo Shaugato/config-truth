@@ -91,7 +91,7 @@ describe('labels', () => {
     expect(changeLabel({ kind: 'removeFromScreen', screenId: '9' }, names)).toBe('Remove from screen \u201c9\u201d');
     expect(changeLabel({ kind: 'hide', configId: '10201' }, names)).toBe('Hide in field configuration \u201cITS config\u201d');
     expect(changeLabel({ kind: 'narrowContext', keepProjectIds: ['10000', '77'] }, names)).toBe('Restrict to ITS, 77');
-    expect(changeLabel({ kind: 'narrowContext', keepProjectIds: [] }, names)).toBe('Restrict to no project');
+    expect(changeLabel({ kind: 'narrowContext', keepProjectIds: [] }, names)).toBe('Remove from every project (delete its contexts)');
   });
 
   it('Restrict to projects keeping many projects names the first KEY_LIST_MAX keys and "and N more projects"; changeLabelFull has every key, for a title', () => {
@@ -558,7 +558,7 @@ describe('Overview Not covered, link reasons, type words, header version', () =>
   });
 
   it('a row with no Jira address says so; only a row with an address and no site URL blames the site URL', () => {
-    expect(noLinkReason('https://example.atlassian.net', null)).toBe('No link: this app has no Jira address for this object.');
+    expect(noLinkReason('https://quillbrook.example.com', null)).toBe('No link: this app has no Jira address for this object.');
     expect(noLinkReason(null, null)).toBe('No link: this app has no Jira address for this object.');
   });
 
@@ -783,7 +783,7 @@ describe('project-key lists and the field scheme picker sentence', () => {
     expect(schemeChangeSentence('removeFromFieldScheme', true, ['10013'], names)).toBe('The change takes it out of the scheme for \u201cTask\u201d.');
     expect(schemeChangeSentence('setRequiredInFieldScheme', true, undefined, names)).toBe('The change makes it required there.');
     expect(schemeChangeSentence('setRequiredInFieldScheme', false, [], names)).toBe('The change makes it optional there.');
-    expect(schemeChangeSentence('setRequiredInFieldScheme', true, ['10013', '10049'], names)).toBe('The change makes it required there for \u201cTask\u201d and \u201cSubmit a request or incident\u201d.');
+    expect(schemeChangeSentence('setRequiredInFieldScheme', true, ['10013', '10049'], names)).toBe('The change makes it required there for \u201cSubmit a request or incident\u201d and \u201cTask\u201d.');
   });
 });
 

@@ -489,7 +489,17 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     return answers.every((a) => sig(a) === sig(answers[0] ?? [])) ? (answers[0] ?? []) : 'unknown';
   };
 
+  // asked once per project for each dependent row (thousands of times on a large site): computed once per field and
+  // project, a copy of a work-type list handed out each time
+  const availabilityCache = new Map<string, Map<string, Availability>>();
   const availabilityIn = (fieldId: string, projectId: string): Availability => {
+    let byProject = availabilityCache.get(fieldId);
+    if (byProject === undefined) availabilityCache.set(fieldId, byProject = new Map());
+    let hit = byProject.get(projectId);
+    if (hit === undefined) byProject.set(projectId, hit = availabilityInUncached(fieldId, projectId));
+    return Array.isArray(hit) ? [...hit] : hit;
+  };
+  const availabilityInUncached = (fieldId: string, projectId: string): Availability => {
     // field schemes not read on a field-schemes site: a company-managed project may have the field (the contexts do not
     // tell: every field has a global context there); a team-managed project has its own fields, as on a read snapshot
     if (schemesUnread) return projectsById.get(projectId)?.simplified === true ? [] : 'unknown';
@@ -513,7 +523,14 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   // the live project ids, and the company-managed ones on no recorded field scheme: the same for every field
   let liveProjectIds: Set<string> | null = null;
   let unschemedProjectIds: string[] | null = null;
+  // read many times per report (once per dependent row): computed once per field, a copy handed out each time
+  const fieldProjectIdsCache = new Map<string, string[]>();
   const fieldProjectIds = (fieldId: string): string[] => {
+    let hit = fieldProjectIdsCache.get(fieldId);
+    if (hit === undefined) fieldProjectIdsCache.set(fieldId, hit = fieldProjectIdsUncached(fieldId));
+    return [...hit];
+  };
+  const fieldProjectIdsUncached = (fieldId: string): string[] => {
     if (schemesUnread) return snapshot.projects.filter((p) => !p.simplified).map((p) => p.id);
     if (fieldModel !== 'fieldSchemes') return contextProjectIds(fieldId);
     // the projects of the schemes that hold it; a project offering none of the work types the field is restricted to has
