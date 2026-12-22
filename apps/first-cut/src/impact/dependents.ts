@@ -11,7 +11,7 @@ import { jqlCoverIds, jqlProjectScope } from './jql-scope';
 import { ruleKindWord, ruleTypeLabel } from './rule-words';
 import { isInheritedRef, viaFilters } from '../crawl/filter-inclusions';
 import { transitionScreensOf, transitionsShowingScreen } from '../crawl/transition-screens';
-import { TRASHED_EMPTY_BOARD_NONE } from './verdicts';
+import { RENAME_THEN, RENAME_THEN_SOME, TRASHED_EMPTY_BOARD_NONE, anyKeyShaped } from './verdicts';
 import { andKeys, fit, keyList } from './summary';
 
 /** An ImpactItem before its verdict. */
@@ -172,16 +172,21 @@ export function hasOptions(field: FieldRec): boolean {
 /**
  * Where a context applies. Jira lets a project sit in only one context of a field, so a global context covers only the
  * live projects that no project-specific context of the same field maps; `ids` are the projects it covers (every
- * recorded project for a global context, less those), `scope` says it in words ('every project', 'every project except
- * PDASH, which has its own context', 'APPS, ITS', 'no project').
+ * recorded company-managed project for a global context, less those: a team-managed project keeps its own fields),
+ * `scope` says it in words ('every project', 'every company-managed project' when the snapshot records a team-managed
+ * one, 'every project except PDASH, which has its own context', 'APPS, ITS', 'no project').
  */
 export function contextReach(ix: SnapshotIndex, ctx: ContextRec, field: FieldRec): { ids: string[]; scope: string } {
   if (!ctx.isGlobalContext) return { ids: distinct(ctx.projectIds), scope: listKeys(ix.projectKeys(ctx.projectIds)) };
   const own = new Set(ix.contextsOf(field.id).filter((c) => c.id !== ctx.id && !c.isGlobalContext).flatMap((c) => c.projectIds).filter((p) => ix.projectsById.has(p)));
-  const ids = ix.snapshot.projects.map((p) => p.id).filter((p) => !own.has(p));
-  if (own.size === 0) return { ids, scope: 'every project' };
-  const keys = ix.projectKeys(own);
-  return { ids, scope: `every project except ${keyList(keys)}, which ${keys.length === 1 ? 'has its own context' : 'have their own contexts'}` };
+  // a team-managed project keeps its own fields: a global context does not reach it (index.ts contextProjectIds)
+  const teamManaged = ix.snapshot.projects.some((p) => p.simplified);
+  const ids = ix.snapshot.projects.filter((p) => !p.simplified).map((p) => p.id).filter((p) => !own.has(p));
+  const every = teamManaged ? 'every company-managed project' : 'every project';
+  if (own.size === 0) return { ids, scope: every };
+  const keys = ix.projectKeys([...own].filter((p) => ix.projectsById.get(p)?.simplified !== true));
+  if (keys.length === 0) return { ids, scope: every };
+  return { ids, scope: `${every} except ${keyList(keys)}, which ${keys.length === 1 ? 'has its own context' : 'have their own contexts'}` };
 }
 
 export function contextSubject(ix: SnapshotIndex, ctx: ContextRec, field: FieldRec): Subject {
@@ -237,13 +242,18 @@ export function unsureSchemeWords(ix: SnapshotIndex, projectIds: readonly string
 
 /**
  * Work type ids in plain words: each name quoted (JSM's names hold "or": "Submit a request or incident"), joined with
- * "and" ('"Bug", "Task" and "Story"'), as the change applies to each of them. join 'or' only where one of them is meant
- * ('if the request type creates "Bug" or "Task" issues').
+ * "and" ('"Bug", "Story" and "Task"'), as the change applies to each of them. join 'or' only where one of them is meant
+ * ('if the request type creates "Bug" or "Task" issues'). The names are sorted (named work types by name, then the
+ * unnamed ones by id), not left in the order Jira lists them: two field schemes list the same field's work types in
+ * different orders, and the same field must read the same in every report.
  */
 export function workTypeWords(ix: SnapshotIndex, ids: readonly string[], join: 'and' | 'or' = 'and'): string {
   // a work type whose name the crawl did not record (on a field-configuration site the issue types' names are read
   // only when the crawl reads them; a type deleted since) is said by its id, never quoted as if the id were its name
-  const names = ids.map((id) => (workTypeNamed(ix, id) ? q(ix.workTypeName(id)) : `issue type ${id}`));
+  const named = ids.filter((id) => workTypeNamed(ix, id)).map((id) => ix.workTypeName(id))
+    .sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0));
+  const unnamed = ids.filter((id) => !workTypeNamed(ix, id)).sort((a, b) => Number(a) - Number(b) || (a < b ? -1 : a > b ? 1 : 0));
+  const names = [...named.map(q), ...unnamed.map((id) => `issue type ${id}`)];
   return join === 'or' ? orList(names) : andList(names);
 }
 
@@ -854,17 +864,38 @@ function pluralLead(rest: string): string | null {
 export const BOARD_SHOWS_NONE_CLAUSES: readonly string[] = ['search by that name returns no issues, so the board shows none', TRASHED_EMPTY_BOARD_NONE];
 
 /**
+ * The rename counterpart: a board text that ANDs the old name ("the board may keep showing its issues for a while
+ * (...), then it may show none", RENAME_THEN.board_sub_filter, which the board's filter row ends with too) and one that
+ * ORs it ("... then it may show fewer: ...", RENAME_THEN_SOME.board_sub_filter) stop matching the name at the same
+ * moment, and once the AND-ed one matches nothing the board shows nothing: "fewer" is never seen on the board.
+ */
+const RENAME_BOARD_NONE = RENAME_THEN.board_sub_filter;
+const RENAME_BOARD_FEWER_LEAD = ((): string => {
+  const text = RENAME_THEN_SOME.board_sub_filter('');
+  return text.slice(0, text.indexOf('then it may show fewer'));
+})();
+const renameFewer = (c: string): boolean => {
+  const k = lowerFirst(c);
+  return k.startsWith(RENAME_BOARD_FEWER_LEAD) && k.slice(RENAME_BOARD_FEWER_LEAD.length).startsWith('then it may show fewer');
+};
+
+/**
  * The consequence of one board item from the sentences of its rows (worst first): a clause said by several rows is said
  * once, after the rows' own clauses, and two openings that differ only in "the board's filter" and "the sub-filter's
  * JQL" become one ("The board's filter and its sub-filter name a field in the trash: ..."). When one row says the board
  * shows none, the other rows keep only their opening (what Jira's validation reports) and their restore clause: what
- * their own search would still return does not reach the board.
+ * their own search would still return does not reach the board. On a rename, when one row says the board may later show
+ * none, the other rows drop their "then it may show fewer" clause the same way, so the timing is said once.
  */
 export function mergeBoardConsequences(texts: readonly string[]): string {
   const parsed = distinct(texts).map(clausesOf);
   const empties = (row: readonly string[]): boolean => row.some((c) => BOARD_SHOWS_NONE_CLAUSES.includes(lowerFirst(c)));
   const anyEmpty = parsed.some(empties);
-  const rows = anyEmpty ? parsed.map((row) => (empties(row) ? row : row.filter((c, i) => i === 0 || /^restoring /i.test(c)))) : parsed;
+  const emptied = anyEmpty ? parsed.map((row) => (empties(row) ? row : row.filter((c, i) => i === 0 || /^restoring /i.test(c)))) : parsed;
+  // rename: once one text that ANDs the old name may leave the board empty, another's "then it may show fewer" is dropped
+  // (RENAME_BOARD_FEWER_LEAD); its opening (what Jira's validation reports) stays
+  const renameNone = parsed.some((row) => row.some((c) => lowerFirst(c) === RENAME_BOARD_NONE));
+  const rows = renameNone ? emptied.map((row) => row.filter((c, i) => i === 0 || !renameFewer(c))) : emptied;
   if (rows.length <= 1) return (rows[0] ?? []).join('; ');
   const key = (c: string): string => lowerFirst(c);
   const counts = new Map<string, number>();
@@ -1124,7 +1155,9 @@ function excludedIds(ix: SnapshotIndex, texts: readonly (string | null | undefin
 export function filterProjectIds(ix: SnapshotIndex, filter: FilterRec, field?: FieldRec): string[] {
   const boards = ix.boardsByFilterId.get(filter.id) ?? [];
   const scope = jqlProjectScope(ix, filter.jql);
-  const named = scope.kind === 'set' ? scope.ids : [];
+  // an unknown limit that keeps the projects its clause names (`project in (OLDPROJ, APPS)` where OLDPROJ may be a live
+  // project the app cannot browse): Jira returns APPS's issues all the same, so the row names APPS
+  const named = scope.kind === 'any' ? [] : scope.ids ?? [];
   const open = field !== undefined && scope.kind === 'any' ? (jqlCoverIds(ix, filter.jql, field) ?? []) : [];
   const excluded = excludedIds(ix, [filter.jql]);
   return distinct([...boards.flatMap((b) => boardReachIds(ix, b, field)), ...(filter.sharedProjectIds ?? []), ...named, ...open]).filter((p) => !excluded.has(p));
@@ -1378,15 +1411,46 @@ function placesText(ix: SnapshotIndex, source: JqlSource): string {
  * (`project in (OLDPROJ, APPS)`, jqlProjectScope 'set' with `unresolved`): Jira returns the issues of the projects it
  * knows, so the row names those, and this says what else the clause names. A key-shaped value may be a project's former
  * key (verdicts.ts DEAD_PROJECTS_LEAD), so it is said to be no project's key, id or name, never to match no project.
+ * Where such a value may also be a live project the app cannot browse (jqlProjectScope 'unknown' with `ids`: a
+ * field-configuration site, or a field-schemes site whose fieldSchemes stage did not finish or dropped warnings), it says
+ * so, in the words of the dead-project rows, and that the row may leave that project out. A value that only a saved
+ * filter it runs names (`filter = 54001`, scope `included`) is said to be named there, not by its own project clause.
  * Null when there are none.
  */
 export function unresolvedProjectsNote(ix: SnapshotIndex, jql: string | null | undefined): string | null {
   if (jql === null || jql === undefined || jql.trim() === '') return null;
   const scope = jqlProjectScope(ix, jql);
-  const values = scope.kind === 'set' ? scope.unresolved ?? [] : [];
+  if (scope.kind === 'any') return null;
+  const maybeLive = scope.kind === 'unknown';
+  const notes = [
+    unresolvedWords(scope.unresolved ?? [], 'its project clause also names', maybeLive),
+    unresolvedWords(scope.included ?? [], 'a saved filter it runs through a filter clause names', maybeLive),
+  ].filter((n): n is string => n !== null);
+  return notes.length === 0 ? null : notes.join('; ');
+}
+
+/** unresolvedProjectsNote's words for one list of values, after `lead`. Null for none. */
+function unresolvedWords(values: readonly string[], lead: string, maybeLive: boolean): string | null {
   if (values.length === 0) return null;
   const one = values.length === 1;
-  return `its project clause also names ${andList(values)}, ${one ? 'which is not the key, id or name of any project' : 'none of which is the key, id or name of a project'} the app can see, so the row does not name ${one ? 'it' : 'them'}`;
+  const keyShaped = anyKeyShaped(values);
+  const notKnown = one ? 'which is not the key, id or name of any project' : 'none of which is the key, id or name of a project';
+  if (maybeLive) {
+    // a key-shaped value may be a former key of a project the app can see (DEAD_PROJECTS_LEAD)
+    const cases = [
+      'deleted',
+      one ? 'a live project the app cannot browse' : 'live projects the app cannot browse',
+      ...(keyShaped ? [`${one ? 'a former key of a project' : 'former keys of projects'} the app can see (Jira Server and Data Center keep accepting a project's old key in JQL; not tested on Cloud)`] : []),
+    ];
+    const what = `${cases.slice(0, -1).join(', ')}${cases.length > 2 ? ',' : ''} or ${cases[cases.length - 1]}`;
+    return `${lead} ${andList(values)}, ${notKnown} the app can see: ${one ? 'it' : 'they'} may be ${what}, so the row may leave out ${one ? 'that project' : 'those projects'}`;
+  }
+  // a key-shaped value may be a former key of a project the app can see (DEAD_PROJECTS_LEAD), whose issues would then
+  // match too: said, as the dead-project rows say it
+  const former = keyShaped
+    ? ` (if ${one ? 'it is a former key' : 'one is a former key'} of a project the app can see, that project's issues match too: Jira Server and Data Center keep accepting a project's old key in JQL; not tested on Cloud)`
+    : '';
+  return `${lead} ${andList(values)}, ${notKnown} the app can see, so the row does not name ${one ? 'it' : 'them'}${former}`;
 }
 
 /**
@@ -1395,16 +1459,18 @@ export function unresolvedProjectsNote(ix: SnapshotIndex, jql: string | null | u
  * rules some out), or, when it matches only issues with a value in the field, from where the field is available. Then,
  * whatever its where clause, the projects the row names beyond those its JQL can return issues from: those it is shared
  * with, the locations of the boards built on it, those a sub-filter of such a board names, and those Jira lists for such
- * a board, each said once. Null when there
- * is nothing to say, or when its project clause cannot be resolved (`project in projectsLeadByUser()`).
+ * a board, each said once. Null when there is nothing to say, or when its project clause cannot be resolved (`project in
+ * projectsLeadByUser()`); a list that names a project the app can see beside a value that may be a live project it cannot
+ * browse (jqlProjectScope 'unknown' with `ids`) is read as naming the projects it resolves, with that value noted
+ * (unresolvedProjectsNote).
  */
 function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, ids: readonly string[]): string | null {
   const scope = jqlProjectScope(ix, filter.jql);
-  if (scope.kind === 'unknown') return null;
+  if (scope.kind === 'unknown' && scope.ids === undefined) return null;
   const notes: string[] = [];
   let cover: string[];
-  if (scope.kind === 'set') {
-    cover = scope.ids;
+  if (scope.kind !== 'any') {
+    cover = scope.ids ?? [];
     const unresolved = unresolvedProjectsNote(ix, filter.jql);
     if (unresolved !== null) notes.push(unresolved);
   } else {
@@ -1418,7 +1484,7 @@ function filterReachNote(ix: SnapshotIndex, filter: FilterRec, field: FieldRec, 
   }
   // the projects the row names beyond those: shared with, the location of a board built on it, or listed for such a board
   const extra = ids.filter((p) => !cover.includes(p) && ix.projectsById.has(p));
-  const where = scope.kind === 'set' ? `, outside the ${scope.ids.length === 1 ? 'project' : 'projects'} its JQL names` : '';
+  const where = scope.kind !== 'any' ? `, outside the ${cover.length === 1 ? 'project' : 'projects'} its JQL names` : '';
   notes.push(...filterBeyondNotes(ix, filter, extra, where));
   return notes.length === 0 ? null : notes.join('; ');
 }

@@ -31,7 +31,8 @@ describe('filters stage', () => {
       { id: '10012', name: 'Customer escalations', jql: FILTERS_RAW[2]!.jql, sharing: 'global', sharedProjectIds: [], favouritedCount: 1, subscriptionCount: 0 },
     ]);
     expect(await f.ctx.read('jqlFieldRefs')).toEqual(FILTER_REFS);
-    expect(jira.calls.map(decodeURIComponent)).toEqual([`${FILTER_PATH}&startAt=0&maxResults=100`, `${FILTER_PATH}&startAt=2&maxResults=100`]);
+    // the second page starts at the last filter of the first (one filter of overlap, read once)
+    expect(jira.calls.map(decodeURIComponent)).toEqual([`${FILTER_PATH}&startAt=0&maxResults=100`, `${FILTER_PATH}&startAt=1&maxResults=100`]);
   });
 
   it('keeps the projects a filter is shared with, from project and projectRole shares, deduplicated, ids as strings', () => {
@@ -77,11 +78,12 @@ describe('filters stage', () => {
     expect(await filtersStage.run(second.ctx)).toEqual({ done: true, count: 3 });
     expect((await second.ctx.read('filters')).map((f) => f.id)).toEqual(['10010', '10011', '10012']);
     expect(await second.ctx.read('jqlFieldRefs')).toEqual(FILTER_REFS);
-    // the resume reads from a little before its startAt (here 0): the filters re-read there replace their copies
+    // the resume reads from a little before its startAt (here 0): the filters re-read there replace their copies; its
+    // next page starts at the last filter of the page before
     expect(jira.calls.map(decodeURIComponent)).toEqual([
       `${FILTER_PATH}&startAt=0&maxResults=100`,
       `${FILTER_PATH}&startAt=0&maxResults=100`,
-      `${FILTER_PATH}&startAt=2&maxResults=100`,
+      `${FILTER_PATH}&startAt=1&maxResults=100`,
     ]);
   });
 

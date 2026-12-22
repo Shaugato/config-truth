@@ -212,7 +212,8 @@ Then CT back on the screen and `isRequired: false`.
 
 **Conclusion (OBSERVED):** with F required in the project's scheme and off the create screen, createmeta does not list F
 and every create without F is refused with "<F>: <F> is required."; REST create and edit can still set F although no
-screen holds it (screens do not gate REST writes for fields the project's scheme holds). Existing issues without a value
+screen holds it (screens did not gate REST writes of a field the project's scheme required; a field the scheme holds as
+optional was not tried). Existing issues without a value
 are not blocked by a REST edit of other fields or by a screenless transition.
 
 ## E6. Contexts on a field-schemes site
@@ -441,14 +442,119 @@ only. `zzqqx` is a word no issue holds. APPS has 12 issues, all with a Severity 
 
 Every query above parsed without error except the `!~` one.
 
-**Conclusion (OBSERVED):** a `text ~` or `textFields ~` clause under NOT, anywhere in the where clause (inside an OR,
-or with other clauses beside it), makes Jira's search return no issues for the whole query; a negated clause on a
-single text field (`NOT summary ~`) does not. The engine therefore gives a filter, quick filter or board whose JQL holds
-one no full-text row and turns its BREAKS and MAY_CHANGE rows into NONE (`fullTextClause` and `negatedFullText` in
-`src/impact/full-text-clauses.ts`, `onNegatedFullText` in `src/impact/dead-projects.ts`). A project list with a value no
-project answers to still returns the issues of the projects it does name, so the engine keeps those projects and notes
-the others (`clauseScope` in `src/impact/jql-scope.ts`, `unresolvedProjectsNote` in `src/impact/dependents.ts`). Why
-Jira treats the negated full-text clause so was not found; it is recorded as seen on this site.
+**Further read-only probes, 22 Dec 2026** (same calls, plus `GET /rest/agile/1.0/board/{id}/issue` with and without
+`jql`). No issue on the site has a description (`description is not EMPTY`: 0 in every project), so a negated clause
+on `description` matches no issue on its own.
+
+| JQL | Issues |
+|---|---|
+| `NOT text ~ "zzqqx"` (also with ORDER BY) | 0 |
+| `NOT text ~ "zzqqx" OR project = PAPI` | 2 (PAPI's) |
+| `(NOT text ~ "zzqqx" OR project = PAPI) OR project = APPS` | 14 |
+| `NOT (text ~ "zzqqx" AND project = APPS) OR project = PAPI` | 11 (every issue outside APPS) |
+| `NOT (text ~ "zzqqx" OR summary ~ "zzqqx") OR project = PAPI` | 2 |
+| `NOT (project = APPS OR NOT text ~ "zzqqx") OR project = PAPI` | 2 |
+| `NOT (text ~ "zzqqx" AND project = APPS) AND project = PAPI` | 0 |
+| `NOT (project != APPS OR text ~ "zzqqx") OR project = PAPI` | 0 |
+| `NOT NOT (project = APPS AND NOT text ~ "zzqqx") OR project = PAPI` | 0 |
+| `project = APPS AND Severity = "S1 Critical"` | 2 |
+| `project = APPS AND Severity = "S1 Critical" AND NOT text ~ "zzqqx"` | 0 |
+| `(project = APPS AND Severity = "S1 Critical") OR (project = PAPI AND NOT text ~ "zzqqx")` | 0 |
+| `project = APPS AND NOT description ~ "zzqqx"` | 0 |
+| `(project = APPS AND NOT description ~ "zzqqx") OR project = PAPI` | 2 |
+| `NOT description ~ "zzqqx" OR project = PAPI` | 2 |
+| `project = APPS AND (NOT description ~ "zzqqx" OR Severity = "S1 Critical")` | 2 |
+| `(project = APPS AND NOT "Root cause" ~ "zzqqx") OR project = PAPI` | 2 |
+| `(project = APPS AND NOT "Affected service" ~ "zzqqx") OR project = PAPI` | 14 |
+| Board 42 (filter 10052), no extra JQL | 3 |
+| Board 42 with `jql=project = APPS` | 2 |
+| Board 42 with `jql=NOT text ~ "zzqqx" OR project = APPS` (and with the operands swapped) | 0 |
+
+**Further read-only probes, 22 Dec 2026: what the negated clause is AND-ed with.** Same calls. `project = PAPI` and
+`project != APPS` alone return 2 and 11; `Severity is not EMPTY` alone 19; `project != PDASH AND Severity != "S1 Critical"`
+alone 16; `summary ~ "incident"` alone 0.
+
+| JQL | Issues |
+|---|---|
+| `(NOT text ~ "zzqqx" AND <x>) OR project = PAPI`, for `<x>` each of `priority != Highest`, `NOT priority = Highest`, `priority = Highest`, `project != APPS`, `NOT project = APPS`, `project not in (APPS)`, `Severity is not EMPTY`, `Severity is EMPTY`, `assignee is not EMPTY`, `status was not Done`, `NOT description ~ "zzqqx"`, `NOT environment ~ "zzqqx"`, `NOT comment ~ "zzqqx"`, `NOT "Root cause" ~ "zzqqx"`, `NOT "Affected service" ~ "zzqqx"`, `NOT summary ~ "zzqqx" AND priority != Highest` | 0 |
+| `(NOT text ~ "zzqqx" AND <x>) OR project = PAPI`, for `<x>` each of `NOT summary ~ "zzqqx"`, `summary !~ "zzqqx"`, `NOT summary ~ "incident"`, `summary !~ "incident"`, `summary ~ "zzqqx"`, `summary ~ "incident"`, `summary ~ "a"`, `summary ~ "the"` | 2 (PAPI's) |
+| `NOT text ~ "zzqqx" AND project != APPS` | 0 |
+| `NOT text ~ "zzqqx" AND NOT summary ~ "zzqqx"` | 0 |
+| `Severity is not EMPTY AND NOT text ~ "zzqqx"` | 0 |
+| `cf[10114] is not EMPTY AND NOT text ~ "zzqqx"` | 0 |
+| `project != PDASH AND Severity != "S1 Critical" AND NOT text ~ "zzqqx"` | 0 |
+
+**Further read-only probes, 22 Dec 2026: two negated full-text clauses in one AND.** Same calls (every query parsed
+without error). `yyqqx` is a second word no issue holds.
+
+| JQL | Issues |
+|---|---|
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = PAPI` | 2 (PAPI's) |
+| `(NOT text ~ "zzqqx" AND NOT textFields ~ "yyqqx") OR project = PAPI` | 2 |
+| `NOT (text ~ "zzqqx" OR text ~ "yyqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "zzqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx" AND NOT summary ~ "zzqqx") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx" AND summary ~ "a") OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT (summary ~ "yyqqx" OR text ~ "yyqqx")) OR project = PAPI` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR Severity = "S1 Critical"` | 3 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR Severity is not EMPTY` | 19 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR (Severity = "S1 Critical" AND project = APPS)` | 2 |
+| `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx" AND project = APPS) OR project = PAPI` | 0 |
+| `(NOT text ~ "zzqqx" AND text ~ "zzqqx") OR project = PAPI` | 0 |
+| `(NOT text ~ "zzqqx" AND NOT (text ~ "yyqqx" AND summary ~ "a")) OR project = PAPI` | 0 |
+| `(NOT text ~ "zzqqx" AND NOT description ~ "yyqqx") OR project = PAPI` | 0 |
+| `(NOT text ~ "zzqqx" AND NOT comment ~ "yyqqx") OR project = PAPI` | 0 |
+| `NOT text ~ "zzqqx" AND NOT text ~ "yyqqx"` | 0 |
+| `((NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = PAPI) AND priority != Highest` | 0 |
+| `((NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = PAPI) AND project != APPS` | 0 |
+| `((NOT text ~ "zzqqx" AND summary ~ "a") OR project = PAPI) AND project != APPS` | 0 |
+| `((NOT text ~ "zzqqx" AND NOT summary ~ "zzqqx") OR project = PAPI) AND project = PAPI` | 0 |
+| Board 42 with `jql=(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = APPS` | 0 |
+
+Not probed, and read by the engine as emptying (which only adds a "may" to a row): two Summary clauses beside the
+negated clause in one AND, and a Summary clause beside an OR inside that AND.
+
+**Conclusion (OBSERVED), replacing the first reading of the tables above:** a `text ~` or `textFields ~` clause under an
+odd number of NOTs empties the whole query when, once the NOTs are pushed down to the clauses, only ANDs stand between
+it and the root, whatever the other operands are (negative operators such as `!=`, `not in` and `is not EMPTY`
+included, and the clause on its own). Inside an operand of an OR, an AND joins it to every other operand except a
+Summary text clause (`summary ~` or `summary !~`, negated or not) and other negated full-text clauses:
+`(project = APPS AND NOT text ~ ...) OR project = PAPI` returned none of PAPI's issues, while
+`(NOT text ~ ... AND NOT summary ~ ...) OR project = PAPI` and `(NOT text ~ ... AND NOT text ~ ...) OR project = PAPI`
+returned PAPI's 2. An OR that is itself an operand of an AND is joined through it:
+`((NOT text ~ ... AND NOT text ~ ...) OR project = PAPI) AND project != APPS` returned none. As an
+operand of the top-level OR it only matches no issue itself: the other operands' issues come back. A negated clause on one text field
+(`NOT description ~`, `NOT "Root cause" ~`) only leaves out the issues where that field is empty; it never empties the
+other operands. A board ANDs its filter with the JQL it is given, so a negated full-text operand of a top-level OR in a
+board's sub-filter or quick filter is joined, and the board shows nothing. Because no issue on this site has a
+description, whether `NOT text ~` behaves the same on a site whose issues hold descriptions was not tested; the engine
+says so on every row it changes for it (`fullTextClause`, `negatedFullText` and `fullTextClausesIn` in
+`src/impact/full-text-clauses.ts`, `onNegatedFullText` in `src/impact/dead-projects.ts`).
+
+A project list with a value no project answers to still returns the issues of the projects it does name (`project in
+(GONEZZ, PAPI)`: PAPI's 2), so the engine keeps those projects and notes the others (`clauseScope` and
+`unmatchedProjectValues` in `src/impact/jql-scope.ts`, `unresolvedProjectsNote` in `src/impact/dependents.ts`). Such a
+value may also be a project the app cannot browse, or a project's former key, so the engine does not narrow by it where
+it cannot tell. Why Jira treats the negated full-text clause so was not found; it is recorded as seen on this site.
+
+## P7. Item order inside a page of the crawl's offset lists (read-only probes, 22 Dec 2026)
+
+No writes: `GET` only, each list read three times at several page sizes (`maxResults`).
+
+| List | Pages seen (`D`: a project Jira lists as deleted) | Same on every read |
+|---|---|---|
+| `GET /config/fieldschemes/1/projects`, size 1 | `10000D` / `10001D` / `10002D` / `10037` / `10038` | yes |
+| same, size 2 | `10000D, 10001D` / `10002D, 10037` / `10038` | yes |
+| same, size 3 | `10002D, 10000D, 10001D` / `10038, 10037` | yes |
+| same, size 4 | `10002D, 10037, 10000D, 10001D` / `10038` | yes |
+| same, size 100 | `10002D, 10038, 10037, 10000D, 10001D` | yes |
+
+Each page of a field scheme's project list is a slice of the id order, but the items inside a page come in another
+order. The scheme field lists, `project/search`, `/screens`, `/screenscheme`, `/fieldconfiguration`,
+`/fieldconfiguration/{id}/fields` and `/workflowscheme` kept one order at every page size tried (sizes between 2 and 30,
+and one big page). Read through the crawl's pager at sizes 2 to 30, every list above, the field scheme's project list
+included, gave the same set of ids as one big page and never stepped back. So the crawl's overlapping pager (`pageOffsetOverlapping` in `src/crawl/shared.ts`)
+counts a page as overlapping when it holds any item already read, not only when its first item was.
 
 ## 9. Teardown and verification
 
@@ -488,6 +594,6 @@ found nothing left.
 | Field in no scheme and JQL | E3: strict parse errors for name and `cf[N]` (texts above); `GET /field` and autocomplete drop it; search still returned the values; E2d: a scheme with no live project counts as no scheme after about 15 s | "Last scheme" must mean the last scheme **with a live project**. Then removeFromFieldScheme/jql becomes BREAKS (F-06 reused or F-29): "Jira's JQL validation then reports `<F>` as unknown, by name and by `cf[N]`". The fieldSchemes stage's "in no scheme" warning must count fields only in projectless schemes too. |
 | Lag after scheme changes | E2d: createmeta at once; `/field`, autocomplete, strict parse, `/projects/fields` within about 15 s; `isRequired` in `/projects/fields` lagged longer | A crawl or live check right after a scheme edit can read the old state; `/projects/fields` is not a safe live check of `isRequired`. |
 | Required in the scheme, not on the create screen | E5: createmeta omits the field; create without it -> 400 "Contract tier: Contract tier is required."; REST create/edit with it succeed though no screen holds it | setRequiredInFieldScheme/screens BREAKS F-26 confirmed for every create that does not send F (UI create form not tested: the field is not offered there per createmeta). REST integrations reading createmeta do not see F at all. Data row MAY_CHANGE: a REST edit of other fields and a screenless transition still pass on issues without a value. |
-| Screens do not gate REST writes | E5/E5b: PUT and POST set CT while it was on no SUPON screen (204/201); editmeta omitted it | removeFromScreen/automation F-31 MAY_CHANGE is cautious enough; REST writes as a user were not blocked by the screen. |
+| Screens do not gate REST writes | E5/E5b: PUT and POST set CT while it was on no SUPON screen (204/201); editmeta omitted it; CT was required in SUPON's scheme, and a field the scheme holds as optional was not tried | removeFromScreen/automation F-31 MAY_CHANGE is cautious enough; REST writes as a user were not blocked by the screen. The F-30 rows say a REST edit "can" set the field only where the project's field scheme requires it, and "may" elsewhere (not tested). |
 | Contexts on a field-schemes site | E6: project context create 201 and changes the project's options; global context rename 204; narrowing it 400 "The global context cannot be made non-global..."; deleting it 400 "The global context cannot be deleted..."; a context naming SUPON does not make the field available without the scheme | The resolver's refusal of narrowContext on fieldSchemes snapshots is right (Jira itself refuses). `fieldProjectIds` from scheme membership, ignoring contexts, is right. A project context still changes options per project: a future "add project context" change would be MAY_CHANGE on values, not availability. |
 | Trashed field in schemes and screens | E4: scheme row kept without `allowedOperations`; field leaves screen tab lists; both return on restore | delete/fieldSchemes COSMETIC F-10 ("stays listed while in the trash") confirmed (a scheme that requires the field in a live project is MAY_CHANGE F-10: whether creates there still require it while it is in the trash was not tested); screen placement disappears while trashed and returns on restore. |

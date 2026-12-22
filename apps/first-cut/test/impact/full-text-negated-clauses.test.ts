@@ -24,8 +24,9 @@ describe('fullTextClause and negation', () => {
 
   it('an even run of NOT, or a later positive clause, still counts', () => {
     expect(fullTextClause('NOT NOT text ~ card')).toBe('text');
-    // a negated full-text clause anywhere empties the whole query (read-only probe, 22 Dec 2026), so nothing searches
-    expect(fullTextClause('NOT text ~ card AND textFields ~ refund')).toBeNull();
+    // a negated full-text clause beside it does not stop the other from searching: whether the query returns any issue
+    // is said on the rows (dead-projects.ts onNegatedFullText), not by leaving the search out
+    expect(fullTextClause('NOT text ~ card AND textFields ~ refund')).toBe('textFields');
     expect(fullTextClause('priority = High AND NOT status = Done AND text ~ card')).toBe('text');
   });
 });

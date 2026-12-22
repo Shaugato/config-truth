@@ -151,9 +151,32 @@ export function noReachReasonOf(
 }
 
 /**
+ * The reach of a field with a global context on a field-configuration site that records team-managed projects, when the
+ * reach leaves one out (the fields.list and field.options answers' globalContextTeamManaged): a global context reaches
+ * every company-managed project, and a team-managed project only when a context of the field lists it
+ * (src/impact/index.ts contextProjectIds). `teamManaged`: how many team-managed projects the reach holds;
+ * `projectReach`: the whole reach (the field's projectReach). The reach is every company-managed project plus those
+ * team-managed ones, so when the two counts are equal the snapshot records no company-managed project, and the label
+ * says so instead of "All company-managed projects". `contexts`: the field's context count, for the Field page's lede
+ * ("through N contexts"), said right after the company-managed clause; left out when the reach is no project.
+ */
+export function companyManagedReachLabel(teamManaged: number, projectReach: number, contexts?: number | null): string {
+  const through = contexts !== undefined && contexts !== null ? ` through ${plural(contexts, 'context')}` : '';
+  if (projectReach <= teamManaged) {
+    // no company-managed project in the snapshot: the global context reaches none
+    const none = 'a global context reaches only company-managed projects, and the snapshot records none';
+    if (teamManaged === 0) return `No projects (${none})`;
+    return `${plural(teamManaged, 'team-managed project')} a context lists${through} (${none})`;
+  }
+  const label = `All company-managed projects (global context)${through}`;
+  return teamManaged > 0 ? `${label} and ${plural(teamManaged, 'team-managed project')} a context lists` : label;
+}
+
+/**
  * The Reach column of the fields list: the engine's FieldSummary.projectReach. On a field-schemes site the engine counts
  * the projects whose field scheme holds the field (for the work types those projects use) and gives -1 when that is
- * every project; elsewhere it counts the projects the field's contexts reach, -1 for a global context. `noReach` says
+ * every project; elsewhere it counts the projects the field's contexts reach, -1 for a global context (one whose reach
+ * leaves out a team-managed project is counted, and labelled by companyManagedReachLabel). `noReach` says
  * why a field-schemes field reaches no project (see NoReachReason). With the field model 'unknown' (the Field schemes
  * stage did not finish and nothing says the site runs field schemes) the count is still the contexts', but on a
  * field-schemes site contexts do not decide where a field is available, so the label says the model is not known.
@@ -330,6 +353,20 @@ export function readableDates(line: string): string {
 export function andList(items: readonly string[]): string {
   if (items.length <= 1) return items.join('');
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/**
+ * `iso` as "HH:MM UTC", with " on YYYY-MM-DD" when its UTC date is not that of `now`; rounded up to the minute when
+ * `up`, else down. The crawl's wait lines (src/crawl/long-wait.ts) and the resolver's refusals (src/resolver.ts
+ * utcMinute) write times so, and a note shown next to them must use the same clock. `iso` itself when it is not a time.
+ */
+export function utcMinute(iso: string, now: Date = new Date(), up = false): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  const m = up ? Math.ceil(t / 60_000) * 60_000 : Math.floor(t / 60_000) * 60_000;
+  const at = new Date(m).toISOString();
+  const hm = `${at.slice(11, 16)} UTC`;
+  return at.slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${hm} on ${at.slice(0, 10)}`;
 }
 
 export function formatTime(iso: string | null | undefined): string {

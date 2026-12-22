@@ -29,6 +29,6 @@ describe('a project with its own context of the field', () => {
     expect(create.summary).toBe('Creates of some work types in ITS are refused without Severity, now off the create screen');
     const narrow = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.ITS] });
     const global = narrow.groups.flatMap((g) => g.items).find((i) => i.area === 'contexts' && i.objectId === '10950')!;
-    expect(global.consequence).toContain('every project except ITS, which has its own context');
+    expect(global.consequence).toContain('every company-managed project except ITS, which has its own context');
   });
 });

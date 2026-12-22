@@ -1192,6 +1192,20 @@ export const INCLUSION_SUMMARY = {
 const placed = (on: string, located: boolean, place: string): string => (located ? on : `${on}${place}`);
 
 /**
+ * What a removeFromFieldScheme row says of the JQL's validation: "stays valid" [E2], or, for a text whose project clause
+ * names values no project the app can see answers to (jql-scope.ts unmatchedProjectValues), that its validation does
+ * not change: Jira's strict validation already reports such a value unless some project answers to it (read-only on
+ * the test site, 22 Dec 2026: "The value 'GONEZZ' does not exist for the field 'project'."), and the change leaves the
+ * project clause alone.
+ */
+const validWords = (reported: readonly string[]): string => {
+  if (reported.length === 0) return 'stays valid';
+  const one = reported.length === 1;
+  const list = one ? reported[0]! : `${reported.slice(0, -1).join(', ')} and ${reported[reported.length - 1]!}`;
+  return `validates as before (its project clause also names ${list}, ${one ? 'which is not the key, id or name of' : 'none of which is the key, id or name of'} a project the app can see; Jira's validation reports such a value unless some project answers to it, and this change does not touch that clause)`;
+};
+
+/**
  * What a removeFromFieldScheme NONE row says the JQL matches, by how it uses the field (change-screen.ts jqlFieldUse)
  * [E2]: a value clause still matches the values stored in the projects of R; any other clause on the field (`F is
  * EMPTY`, a clause OR-ed with others) matches the same issues as before (E2 counted a value clause and `cf[N] is EMPTY`
@@ -1200,23 +1214,24 @@ const placed = (on: string, located: boolean, place: string): string => (located
  * names the field and whose ORDER BY sorts by it too (`sorts`) says the same of its order. `far`: when which projects
  * of R the project clause covers is not known, 'as far as its project clause covers it', said after the keys.
  */
-const removeFsKept = (keys: string, on: string, located: boolean, use: JqlUse, sorts = false, far = ''): string => {
+const removeFsKept = (keys: string, on: string, located: boolean, use: JqlUse, sorts = false, far = '', reported: readonly string[] = []): string => {
+  const valid = validWords(reported);
   if (use === 'sortOnly') {
-    return `stays valid and its where clause does not name the field, so the same issues come back; whether search still sorts them by the values hidden${placed(on, located, ` in ${keys}${far === '' ? '' : ` (${far})`}`)} was not tested`;
+    return `${valid} and its where clause does not name the field, so the same issues come back; whether search still sorts them by the values hidden${placed(on, located, ` in ${keys}${far === '' ? '' : ` (${far})`}`)} was not tested`;
   }
   const where = far === '' ? keys : `${keys}, ${far}`;
   // E2 counted the issues a search returned, never their order
   const sortTail = sorts ? '; its ORDER BY sorts by the field too, and whether search still sorts the issues by the values hidden there was not tested' : '';
   return use === 'other'
-    ? `stays valid, and its clauses on the field match the same issues as before in ${where}, although the field is hidden${placed(on, located, ' there')} (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)${sortTail}`
-    : `stays valid and still matches any values stored in ${where}, although the field is hidden${placed(on, located, ' there')}${sortTail}`;
+    ? `${valid}, and its clauses on the field match the same issues as before in ${where}, although the field is hidden${placed(on, located, ' there')} (after a field left a project's field scheme, a value clause and an is EMPTY clause on it counted the same issues as before)${sortTail}`
+    : `${valid} and still matches any values stored in ${where}, although the field is hidden${placed(on, located, ' there')}${sortTail}`;
 };
 
 /**
  * The summary of a removeFromFieldScheme NONE row, by how the JQL uses the field; `sortKeys`: the keys named, when
  * short; `sorts`: its ORDER BY sorts by the field too, and the order was not tested.
  */
-const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | null, sorts = false): string => {
+const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | null, sorts = false, reported: readonly string[] = []): string => {
   // the last resorts say "issue order", never "their order": after "stored values", "their" would read as the values.
   // A board's shorter form still names its JQL ("board JQL"): the board shows what its JQL returns, so the board itself
   // never "matches" anything
@@ -1231,8 +1246,10 @@ const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | nul
     return fit(...(sortKeys === null ? [] : leads.map((lead) => `${lead} (sorting in ${sortKeys} not tested)`)),
       ...leads.map((lead) => `${lead} (issue order not tested)`), 'Not affected: same matches, issue order not tested');
   }
-  if (use === 'other') return board ? "Not affected: the board's JQL stays valid and matches the same issues" : 'Not affected: the JQL stays valid and matches the same issues';
-  return board ? "Not affected: the board's JQL stays valid and still matches any stored values" : 'Not affected: the JQL stays valid and still matches any stored values';
+  // a text whose project clause names a value Jira already reports does not "stay valid" (validWords)
+  const valid = reported.length === 0 ? ' stays valid and' : '';
+  if (use === 'other') return board ? `Not affected: the board's JQL${valid} matches the same issues` : `Not affected: the JQL${valid} matches the same issues`;
+  return board ? `Not affected: the board's JQL${valid} still matches any stored values` : `Not affected: the JQL${valid} still matches any stored values`;
 };
 
 /**
@@ -1243,21 +1260,22 @@ const removeFsKeptSummary = (board: boolean, use: JqlUse, sortKeys: string | nul
  * known (removeFsKept). Summary args: how it uses the field, the keys to name for a text that sorts by the field, and
  * whether a text with a clause on the field sorts by it too.
  */
-export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse, sorts?: boolean, far?: string], [use?: JqlUse, sortKeys?: string | null, sorts?: boolean]> = {
+export const REMOVE_FS_JQL_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse, sorts?: boolean, far?: string, reported?: readonly string[]], [use?: JqlUse, sortKeys?: string | null, sorts?: boolean, reported?: readonly string[]]> = {
   effect: 'NONE',
   rule: 'F-29',
-  consequence: (keys, on = '', located = false, use = 'value', sorts = false, far = '') => `The JQL ${removeFsKept(keys, on, located, use, sorts, far)}`,
-  summary: (use = 'value', sortKeys = null, sorts = false) => removeFsKeptSummary(false, use, sortKeys, sorts),
+  consequence: (keys, on = '', located = false, use = 'value', sorts = false, far = '', reported = []) => `The JQL ${removeFsKept(keys, on, located, use, sorts, far, reported)}`,
+  summary: (use = 'value', sortKeys = null, sorts = false, reported = []) => removeFsKeptSummary(false, use, sortKeys, sorts, reported),
 };
 
 /**
  * removeFromFieldScheme x a JQL text (or a board on one) whose project clause covers none of the projects of R [E2]: it
  * stays valid, and the projects it returns issues from keep the field, so what it returns does not change. Args:
  * whether the row is a board's, the projects it covers ('' when it covers none: a negated project clause ruled out every
- * project left), and the keys of R.
+ * project left), the keys of R, and the project values its texts name that no project the app can see answers to
+ * (validWords: then it validates as before, not "stays valid").
  */
-export const REMOVE_FS_JQL_OUTSIDE = (board: boolean, coverKeys: string, keys: string): string =>
-  `${board ? 'The board shows what its JQL returns: the JQL' : 'The JQL'} stays valid and ${coverKeys === '' ? `does not cover ${keys}` : `covers only ${coverKeys}, not ${keys}`}, so what ${board ? 'the board shows' : 'it returns'} does not change`;
+export const REMOVE_FS_JQL_OUTSIDE = (board: boolean, coverKeys: string, keys: string, reported: readonly string[] = []): string =>
+  `${board ? 'The board shows what its JQL returns: the JQL' : 'The JQL'} ${validWords(reported)} and ${coverKeys === '' ? `does not cover ${keys}` : `covers only ${coverKeys}, not ${keys}`}, so what ${board ? 'the board shows' : 'it returns'} does not change`;
 
 /** The summary of REMOVE_FS_JQL_OUTSIDE. */
 export const REMOVE_FS_JQL_OUTSIDE_SUMMARY = (board: boolean): string =>
@@ -1315,11 +1333,11 @@ export const REMOVE_FS_JQL_LAST_ORDER_ONLY_VERDICT: OpenVerdict<[gone: string], 
  * field scheme with a live project holds the field [E2]: the board shows what its filter returns, and that JQL stays
  * valid and keeps matching. Args: as REMOVE_FS_JQL_VERDICT.
  */
-export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse, sorts?: boolean, far?: string], [use?: JqlUse, sortKeys?: string | null, sorts?: boolean]> = {
+export const REMOVE_FS_BOARD_VERDICT: OpenVerdict<[keys: string, on?: string, located?: boolean, use?: JqlUse, sorts?: boolean, far?: string, reported?: readonly string[]], [use?: JqlUse, sortKeys?: string | null, sorts?: boolean, reported?: readonly string[]]> = {
   effect: 'NONE',
   rule: 'F-29',
-  consequence: (keys, on = '', located = false, use = 'value', sorts = false, far = '') => `The board shows what its JQL returns: the JQL ${removeFsKept(keys, on, located, use, sorts, far)}`,
-  summary: (use = 'value', sortKeys = null, sorts = false) => removeFsKeptSummary(true, use, sortKeys, sorts),
+  consequence: (keys, on = '', located = false, use = 'value', sorts = false, far = '', reported = []) => `The board shows what its JQL returns: the JQL ${removeFsKept(keys, on, located, use, sorts, far, reported)}`,
+  summary: (use = 'value', sortKeys = null, sorts = false, reported = []) => removeFsKeptSummary(true, use, sortKeys, sorts, reported),
 };
 
 /**

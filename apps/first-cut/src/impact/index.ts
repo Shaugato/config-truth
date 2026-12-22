@@ -390,10 +390,14 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
   };
   const projectWorkTypes = (projectId: string): string[] | null => projectWorkTypesById.get(projectId) ?? null;
 
+  // a global context covers the company-managed projects only: a team-managed project keeps its own fields and does not
+  // use the site's custom fields (Atlassian's documentation on team-managed projects; the field-schemes branch leaves
+  // team-managed projects out the same way). A context that lists a project applies there, whatever its kind
   const contextProjectIds = (fieldId: string): string[] => {
     const contexts = contextsByField.get(fieldId) ?? [];
-    if (contexts.some((c) => c.isGlobalContext)) return snapshot.projects.map((p) => p.id);
-    return distinct(contexts.flatMap((c) => c.projectIds));
+    const listed = contexts.flatMap((c) => c.projectIds);
+    if (contexts.some((c) => c.isGlobalContext)) return distinct([...snapshot.projects.filter((p) => !p.simplified).map((p) => p.id), ...listed.filter((id) => projectsById.has(id))]);
+    return distinct(listed);
   };
 
   /** The work types a scheme gives the field in the project ('all', some, or [] when it does not hold the field). */
@@ -451,7 +455,8 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
     // reads it the same way)
     const all = contextsByField.get(fieldId) ?? [];
     const own = all.filter((c) => !c.isGlobalContext && c.projectIds.includes(projectId));
-    const contexts = own.length > 0 ? own : all.filter((c) => c.isGlobalContext);
+    // a team-managed project does not use the site's custom fields: a global context does not reach it (contextProjectIds)
+    const contexts = own.length > 0 ? own : projectsById.get(projectId)?.simplified === true ? [] : all.filter((c) => c.isGlobalContext);
     if (contexts.length === 0) return [];
     if (contexts.some((c) => c.isAnyIssueType)) return 'all';
     return distinct(contexts.flatMap((c) => c.issueTypeIds));
@@ -499,7 +504,10 @@ export function buildIndex(snapshot: Snapshot): SnapshotIndex {
       return outsideMaybe ? 'unknown' : a;
     }
     const types = fieldWorkTypesIn(fieldId, projectId);
-    return types !== 'all' && types.length === 0 && !contextsReadFor(fieldId) ? 'unknown' : types;
+    // a team-managed project has a company-managed field only through a context that lists it: none of the site's
+    // fields reach it otherwise, read or not; a field GET /field alone lists may be its own, whose contexts were not read
+    const teamManaged = projectsById.get(projectId)?.simplified === true && !(listOnly ??= listOnlyFieldIdsOf(snapshot)).has(fieldId);
+    return types !== 'all' && types.length === 0 && !contextsReadFor(fieldId) && !teamManaged ? 'unknown' : types;
   };
 
   // the live project ids, and the company-managed ones on no recorded field scheme: the same for every field

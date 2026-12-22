@@ -50,19 +50,19 @@ describe('a global context next to a project context (field-schemes site)', () =
 describe('a global context next to a project context (field-configuration site)', () => {
   it('delete: the global row covers APPS, PAPI and PDASH, not ITS, which has "Severity for ITS incidents"', () => {
     const rows = contexts(impactOf(quillbrookSnapshot(), F.severity, { kind: 'delete' }));
-    expect(rows[0]?.projectKeys).toEqual(['APPS', 'PAPI', 'PDASH']);
-    expect(rows[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every project except ITS, which has its own context, all issue types');
+    expect(rows[0]?.projectKeys).toEqual(['APPS', 'PAPI']);
+    expect(rows[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every company-managed project except ITS, which has its own context, all issue types');
     expect(rows[1]?.projectKeys).toEqual(['ITS']);
   });
 
   it('narrowContext: the context sentence says what the global context covers today', () => {
     const rows = contexts(impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: ['10000'] }));
-    expect(rows[0]?.consequence).toBe('Today the context covers every project except ITS, which has its own context; after the change the field is available only in ITS');
+    expect(rows[0]?.consequence).toBe('Today the context covers every company-managed project except ITS, which has its own context; after the change the field is available only in ITS');
   });
 
   it('a global context with no project context beside it still covers every project', () => {
     const rows = contexts(impactOf(quillbrookSnapshot(), F.storyPoints, { kind: 'delete' }));
-    expect(rows[0]?.what).toContain('to every project, all issue types');
-    expect(rows[0]?.projectKeys).toEqual(['APPS', 'ITS', 'PAPI', 'PDASH']);
+    expect(rows[0]?.what).toContain('to every company-managed project, all issue types');
+    expect(rows[0]?.projectKeys).toEqual(['APPS', 'ITS', 'PAPI']);
   });
 });

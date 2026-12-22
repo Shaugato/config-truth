@@ -18,7 +18,7 @@ describe('removeFromScreen x a validator in a workflow whose projects were not r
     s.stages.workflows.warnings = [`workflows: 500 on /rest/api/3/workflow/${WORKFLOW}/projectUsages; the projects using workflow Quillbrook incident workflow could not be read`];
     const row = all(impactOf(s, QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident })).find((i) => i.objectId === `${WORKFLOW}/21`)!;
     expect(row).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-30' });
-    expect(row.consequence).toContain("and on Jira's screens it can still be filled first only where another edit screen of that project holds it (where the field is not available, the validator skips it); a REST edit can still set it first");
+    expect(row.consequence).toContain("and on Jira's screens it can still be filled first only where another edit screen of that project holds it (where the field is not available, the validator skips it); a REST edit may still set it first");
     expect(row.consequence).not.toContain('and it can still be filled first only where');
   });
 });

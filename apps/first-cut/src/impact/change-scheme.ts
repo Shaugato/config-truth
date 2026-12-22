@@ -14,7 +14,7 @@ import {
 } from './dependents';
 import type { HiddenProject, PartVerdict, Subject, UsageUnknown } from './dependents';
 import { editScreensHolding, issuesOfTypes, jqlFieldUse, unknownWhy, type JqlFieldUse } from './change-screen';
-import { intersectCovers, jqlCoverIds, orderByNamesField } from './jql-scope';
+import { deadProjectClause, intersectCovers, jqlCoverIds, orderByNamesField, unmatchedProjectValues } from './jql-scope';
 import { copiesInto, isBuiltInRule, isCopyValueRule, isUpdateFieldRule, requiresField, ruleTypeLabel, trashTestedRule } from './rule-words';
 import { clearsItsField } from '../crawl/rule-scan';
 import { unseenProjectsByScheme } from '../crawl/field-schemes';
@@ -715,18 +715,24 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
   /** The NONE row's sentence and the projects of R it names. */
   // `sorts`: a text with a clause on the field whose ORDER BY sorts by it too; E2 counted issues, not their order, so the
   // row says the order was not tested, as for a text that names the field only in ORDER BY
-  const keptRow = (cover: string[] | null, board: boolean, use: JqlFieldUse, sorts: boolean): { text: string; summary: string; hit: string[] } => {
+  // `texts`: the JQL texts the row runs; a project value in them that no project the app can see answers to is one Jira's
+  // validation already reports, so the row does not say the JQL stays valid (verdicts.ts validWords)
+  const keptRow = (cover: string[] | null, board: boolean, use: JqlFieldUse, sorts: boolean, texts: readonly (string | null | undefined)[]): { text: string; summary: string; hit: string[] } => {
     const open = board ? REMOVE_FS_BOARD_VERDICT : REMOVE_FS_JQL_VERDICT;
+    // a text whose project limit names only such values is said as holding only if they are live (onDeadProjects), and
+    // then it does stay valid: those rows keep "stays valid"
+    const dead = texts.some((t) => t !== null && t !== undefined && t.trim() !== '' && deadProjectClause(ix, t) !== null);
+    const reported = dead ? [] : [...new Map(texts.flatMap((t) => unmatchedProjectValues(ix, t)).map((v) => [v.toLowerCase(), v])).values()];
     if (cover === null) {
       // which projects of R the clause covers is not known: R's keys, as far as the clause covers them
       const w = onWords([...inR]);
-      return { text: open.consequence(keys, w.on, w.located, use, sorts, `as far as its project clause covers ${reach.length === 1 ? 'it' : 'them'}`), summary: open.summary(use, null, sorts), hit: [] };
+      return { text: open.consequence(keys, w.on, w.located, use, sorts, `as far as its project clause covers ${reach.length === 1 ? 'it' : 'them'}`, reported), summary: open.summary(use, null, sorts, reported), hit: [] };
     }
     const hit = reach.map((r) => r.projectId).filter((p) => cover.includes(p));
-    if (hit.length === 0) return { text: REMOVE_FS_JQL_OUTSIDE(board, cover.length === 0 ? '' : keyList(ix.projectKeys(cover)), keys), summary: REMOVE_FS_JQL_OUTSIDE_SUMMARY(board), hit };
+    if (hit.length === 0) return { text: REMOVE_FS_JQL_OUTSIDE(board, cover.length === 0 ? '' : keyList(ix.projectKeys(cover)), keys, reported), summary: REMOVE_FS_JQL_OUTSIDE_SUMMARY(board), hit };
     const w = onWords(hit);
     const hitKeys = keyList(ix.projectKeys(hit));
-    return { text: open.consequence(hitKeys, w.on, w.located, use, sorts), summary: open.summary(use, hitKeys, sorts), hit };
+    return { text: open.consequence(hitKeys, w.on, w.located, use, sorts, '', reported), summary: open.summary(use, hitKeys, sorts, reported), hit };
   };
   const sortsBy = (texts: readonly (string | null | undefined)[]): boolean =>
     texts.some((t) => t !== null && t !== undefined && orderByNamesField(ix, t, field));
@@ -761,7 +767,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       items.push(onDeadProjects(ix, verdict('jql', row.effect, row.rule, subject, row.text, row.summary)));
     } else {
       const open = sub ? REMOVE_FS_BOARD_VERDICT : REMOVE_FS_JQL_VERDICT;
-      const row = keptRow(sourceCover(source), sub, jqlFieldUse(ix, field, sourceTexts(source)), sortsBy(sourceTexts(source)));
+      const row = keptRow(sourceCover(source), sub, jqlFieldUse(ix, field, sourceTexts(source)), sortsBy(sourceTexts(source)), sourceTexts(source));
       items.push(onDeadProjects(ix, verdict('jql', open.effect, open.rule, withKeys(subject, row.hit), row.text, row.summary)));
     }
   }
@@ -775,7 +781,7 @@ export function removeFromFieldSchemeItems(ix: SnapshotIndex, field: FieldRec, s
       items.push(onDeadProjects(ix, verdict('boards', row.effect, row.rule, subject, row.text, row.summary)));
       continue;
     }
-    const row = keptRow(boardCover(board.id, null), true, jqlFieldUse(ix, field, boardTexts(board.id, null)), sortsBy(boardTexts(board.id, null)));
+    const row = keptRow(boardCover(board.id, null), true, jqlFieldUse(ix, field, boardTexts(board.id, null)), sortsBy(boardTexts(board.id, null)), boardTexts(board.id, null));
     items.push(onDeadProjects(ix, verdict('boards', REMOVE_FS_BOARD_VERDICT.effect, REMOVE_FS_BOARD_VERDICT.rule, withKeys(subject, row.hit), row.text, row.summary)));
   }
 

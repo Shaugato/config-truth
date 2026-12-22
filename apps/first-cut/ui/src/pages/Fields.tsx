@@ -2,7 +2,7 @@
 // Try again (a crawl that replaces the snapshot while the list is read answers SNAPSHOT_CHANGED).
 import { useMemo, useState } from 'react';
 import { Empty, ErrorNotice, Loading } from '../components';
-import { countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, outsideReachLabel, plural, reachCountLabel, reachLabel, schemesUnreadOfCoverage, schemesUnreadReachLabel, sortFields, unplacedOutsideReachLabel, unplacedReachLabel } from '../format';
+import { companyManagedReachLabel, countsSummary, fieldModelOfCoverage, fieldTypeLabel, filterFields, formatDateTime, lastUsedLabel, noReachReasonOf, outsideReachLabel, plural, reachCountLabel, reachLabel, schemesUnreadOfCoverage, schemesUnreadReachLabel, sortFields, unplacedOutsideReachLabel, unplacedReachLabel } from '../format';
 import type { FieldSort, NoReachReason } from '../format';
 import type { FieldSummary } from '../../../src/api';
 import { useAnswer } from '../hooks';
@@ -38,12 +38,18 @@ export function FieldsPage({ transport, onOpenField }: { transport: Transport; o
   // schemes are not credited with those projects)
   const unplaced = list.load.value?.unplacedAvailability ?? {};
   const outsideReach = list.load.value?.outsideSchemeReach ?? {};
+  // a field with a global context whose reach leaves out a team-managed project (not on field-schemes sites): its
+  // projectReach counts the company-managed projects and the team-managed ones a context lists, never "All projects"
+  const teamManaged = list.load.value?.globalContextTeamManaged ?? {};
   const reachText = (f: FieldSummary): string => {
     const fieldId = f.field.id;
     const projectReach = f.projectReach;
     if (coverage.load.state === 'ok') {
       if (schemesUnread) return schemesUnreadReachLabel(projectReach);
-      if (model !== 'fieldSchemes' && projectReach >= 0 && !contextsReadIn(contextsMeta, fieldId)) return REACH_NOT_KNOWN;
+      const tm = teamManaged[fieldId];
+      if (model === 'fieldConfigurations' && tm !== undefined) return companyManagedReachLabel(tm, projectReach);
+      // a global context is known to reach every company-managed project even when another context was not read
+      if (model !== 'fieldSchemes' && projectReach >= 0 && tm === undefined && !contextsReadIn(contextsMeta, fieldId)) return REACH_NOT_KNOWN;
       if (model === 'fieldSchemes') {
         const open = unplaced[fieldId];
         const split = outsideReach[fieldId];

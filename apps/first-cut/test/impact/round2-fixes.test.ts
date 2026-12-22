@@ -58,7 +58,7 @@ describe('removeFromScreen x a screenless required-field validator (F-30)', () =
   it('names the way out (REST edit); BREAKS where no edit screen holds the field, MAY_CHANGE when another edit screen does', () => {
     const r = impactOf(fs(), QF.customerImpact, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
     expect(items(r, 'workflows')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-30' });
-    expect(items(r, 'workflows')[0]?.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
+    expect(items(r, 'workflows')[0]?.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more; a REST edit may still set it first (not tested for a field the project\'s field scheme leaves optional: Jira accepted a REST edit of a field on no screen that the project\'s field scheme required)');
     const s = fs();
     // ITS also edits on a second screen that holds the field
     s.screens.push({ id: '10099', name: 'IT desk edit screen', description: '' });
@@ -67,7 +67,7 @@ describe('removeFromScreen x a screenless required-field validator (F-30)', () =
     s.issueTypeScreenSchemes[2] = { ...s.issueTypeScreenSchemes[2]!, projectIds: [QP.APPS, QP.ITS] };
     const two = items(impactOf(s, QF.customerImpact, { kind: 'removeFromScreen', screenId: QSCREEN.incident }), 'workflows')[0];
     expect(two).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-30' });
-    expect(two?.consequence).toBe('Transition "Resolve" has no screen of its own, and this screen no longer offers "Customer impact" for edit; in APPS, ITS another edit screen ("IT desk edit screen") still holds it for the work types that use that screen (which work type uses which screen scheme is not read)');
+    expect(two?.consequence).toBe('Transition "Resolve" has no screen of its own, and this screen no longer offers "Customer impact" for edit; in APPS, ITS another edit screen ("IT desk edit screen") still holds it for the work types that use that screen (which work type uses which screen scheme is read by the crawl but not kept)');
   });
 });
 

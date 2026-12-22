@@ -5,7 +5,7 @@ import { RESUME_WAITING_RUN_MS } from '../../../src/api';
 import type { CrawlStatus } from '../../../src/model/types';
 import { STAGES } from '../../../src/model/types';
 import { Empty, ErrorNotice, Loading, NotCoveredList, Notice, StatusBadge } from '../components';
-import { READ_SPAN_NOTE_MS, STAGE_EXPLAINER, STAGE_LABEL, durationLabel, failedRunOutcome, fieldModelOfCoverage, formatDateTime, formatTime, isModelSkip, modelSkipNote, notCoveredLines, plural, readSpanOf, relativeTime, schemesUnreadOfCoverage, traceLines, warningText } from '../format';
+import { READ_SPAN_NOTE_MS, STAGE_EXPLAINER, STAGE_LABEL, durationLabel, failedRunOutcome, fieldModelOfCoverage, formatDateTime, formatTime, isModelSkip, modelSkipNote, notCoveredLines, plural, readSpanOf, relativeTime, schemesUnreadOfCoverage, traceLines, utcMinute, warningText } from '../format';
 import { useAction, useAnswer, usePageVisible } from '../hooks';
 import type { Transport } from '../transport';
 
@@ -131,6 +131,26 @@ export function replaceShareWaitNote(run: CrawlStatus | null, now: Date): string
   if (span <= READ_SPAN_NOTE_MS) return REPLACE_SHARE_WAIT_NOTE;
   const hours = Math.floor(span / READ_SPAN_NOTE_MS);
   return `${REPLACE_SHARE_WAIT_NOTE} This crawl began reading at ${formatDateTime(new Date(first).toISOString())}, more than ${plural(hours, 'hour')} ago, so what its first stages read is older than the time it will finish.`;
+}
+
+/**
+ * Shown, with Start a new crawl disabled, while the run waiting on this site's share is about to record its wait again
+ * (crawl.status `replaceHeld` 'due', or `replaceableUntil` passed with `replaceCheckAt` set): the resolver does not replace
+ * it until that is recorded, and the page reads the status again at `replaceCheckAt`.
+ */
+export const REPLACE_HELD_DUE_NOTE =
+  'The waiting crawl is about to record its wait again, so it cannot be replaced for a moment. This page offers Start a new crawl again once that is recorded.';
+
+/**
+ * Shown, with Start a new crawl disabled, when the waiting run's next check is over a minute late (crawl.status
+ * `replaceHeld` 'late'): it may never come, and the run then counts as stalled at `staleAt`, when the page reads the
+ * status again and a new crawl can be started. The times are UTC, as in the stage's wait line below the card and the
+ * resolver's refusal for the same state (src/resolver.ts shareWaitLateRefusal: `staleAt` rounded up to the minute).
+ */
+export function replaceHeldLateNote(nextCheckAt: string | undefined, staleAt: string | undefined, now: Date = new Date()): string {
+  const due = nextCheckAt === undefined ? 'The waiting crawl’s next check' : `The waiting crawl’s check due at ${utcMinute(nextCheckAt, now)}`;
+  const from = staleAt === undefined ? '20 minutes after its last check' : `from ${utcMinute(staleAt, now, true)}, 20 minutes after its last check`;
+  return `${due} has not been recorded yet, so the crawl cannot be replaced now. If the check comes, Start a new crawl is offered again. If the crawl stays silent, a new crawl can be started ${from}.`;
 }
 
 /**
@@ -264,7 +284,25 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
    * stops offering it then, since the resolver refuses it after that and the next read of the status may come later
    */
   const replaceableUntil = Date.parse(status.load.value?.replaceableUntil ?? '');
-  const replaceable = running && !stale && status.load.value?.replaceable === true && !(Number.isFinite(replaceableUntil) && now.getTime() >= replaceableUntil);
+  const replaceWindowPassed = Number.isFinite(replaceableUntil) && now.getTime() >= replaceableUntil;
+  const replaceable = running && !stale && status.load.value?.replaceable === true && !replaceWindowPassed;
+  /**
+   * Start a new crawl is held (shown disabled, with why) while the resolver refuses it only because of the waiting run's
+   * next wait event: 'due' while that event is near or due (crawl.status `replaceHeld`, or a replace window that closed
+   * for it, `replaceCheckAt` set), 'late' once it is over a minute late. crawl.start refuses then with the same reason
+   */
+  const replaceHeld: 'due' | 'late' | null =
+    !running || stale
+      ? null
+      : (status.load.value?.replaceHeld ?? (status.load.value?.replaceable === true && replaceWindowPassed && status.load.value.replaceCheckAt !== undefined ? 'due' : null));
+  /**
+   * when the page reads the status again to see whether Start a new crawl is offered again (crawl.status
+   * `replaceCheckAt`), ms since the epoch: only while the window is open or held, since the regular reads while a run
+   * waits are 5 minutes apart and a wait event comes up to every 15 minutes
+   */
+  const replaceCheckAt = replaceable || replaceHeld !== null ? Date.parse(status.load.value?.replaceCheckAt ?? '') : Number.NaN;
+  /** the replaceCheckAt values already read again for: each one is read at most once, so a page clock ahead of the resolver's cannot loop */
+  const replaceChecked = useRef<Set<number>>(new Set());
   useEffect(() => {
     if (!running || stale || status.load.value?.replaceable !== true || !Number.isFinite(replaceableUntil)) return;
     const left = replaceableUntil - Date.now();
@@ -335,6 +373,22 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
     return () => clearTimeout(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [polling, pollMs, answers, waiting, statusWait, statusRetryAt]);
+
+  // the read at replaceCheckAt (Start a new crawl held or about to be): at most once per time the resolver named, and
+  // never sooner than `firstMs`, so a page clock ahead of the resolver's makes no run of reads. Not while a read is
+  // refused for a long wait (statusWait): that read would be refused the same way
+  useEffect(() => {
+    if (!polling || status.load.state !== 'ok' || !Number.isFinite(replaceCheckAt) || replaceChecked.current.has(replaceCheckAt)) return;
+    const at = replaceCheckAt;
+    const delay = Math.min(Math.max(at - Date.now(), pollTiming.firstMs), 2 ** 31 - 1);
+    const h = setTimeout(() => {
+      replaceChecked.current.add(at);
+      status.reload();
+      setNow(new Date());
+    }, delay);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [polling, status.load.state, replaceCheckAt]);
 
   // a tab shown again while a run is going reads the status at once, not after the wait it had reached
   const wasVisible = useRef(visible);
@@ -485,8 +539,14 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
             >
               {running && !stale ? 'Crawl running…' : start.pending ? 'Starting…' : resumable ? 'Continue crawl' : stale ? 'Restart crawl' : 'Start crawl'}
             </button>
-            {resumable || replaceable ? (
-              <button type="button" className="btn" onClick={() => onStart(true)} disabled={start.pending || status.load.state === 'loading'}>
+            {resumable || replaceable || replaceHeld !== null ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onStart(true)}
+                disabled={replaceHeld !== null || start.pending || status.load.state === 'loading'}
+                title={replaceHeld === 'due' ? REPLACE_HELD_DUE_NOTE : replaceHeld === 'late' ? replaceHeldLateNote(status.load.value?.nextCheckAt, status.load.value?.staleAt) : undefined}
+              >
                 Start a new crawl
               </button>
             ) : null}
@@ -509,6 +569,8 @@ export function OverviewPage({ transport, pollTiming = POLL_TIMING }: { transpor
           {stale && !resumable && !waiting ? <Notice kind="warning">The last run has been silent for 20 minutes: its consumer stopped without reporting. Restart to run it again.</Notice> : null}
           {cause !== null && !stale ? <Notice kind="info">{waitingNoteOf(cause, shareWaitBeforeStage(current))}</Notice> : null}
           {replaceable ? <Notice kind="info">{replaceShareWaitNote(current, now)}</Notice> : null}
+          {replaceHeld === 'due' ? <Notice kind="info">{REPLACE_HELD_DUE_NOTE}</Notice> : null}
+          {replaceHeld === 'late' ? <Notice kind="warning">{replaceHeldLateNote(status.load.value?.nextCheckAt, status.load.value?.staleAt)}</Notice> : null}
           {start.error ? <ErrorNotice error={start.error} title="The crawl did not start" /> : null}
           {startedRunId !== null && !stale && !startOvertaken && (!startedRun || startedRun.state === 'running') ? (
             <Notice kind="success">

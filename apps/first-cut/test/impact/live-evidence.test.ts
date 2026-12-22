@@ -187,7 +187,7 @@ describe('E5: a field required in the scheme', () => {
     s.automation!.refs.push({ ruleId: 'r2', ruleName: 'Copy severity', state: 'ENABLED', componentKind: 'action', componentType: 'jira.issue.edit', fieldId: QF.severity, form: 'ID', asWritten: 'customfield_10114', path: 'components[0].value', projectIds: [QP.APPS] });
     const action = items(impactOf(s, QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident }), 'automation').find((i) => i.objectId === 'r2');
     expect(action).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-31' });
-    expect(action?.consequence).toContain('a REST edit still set a field that was on no screen (an automation rule was not run)');
+    expect(action?.consequence).toContain("a REST edit still set a field that was on no screen when the project's field scheme required it; an optional one was not tried (an automation rule was not run)");
   });
 });
 

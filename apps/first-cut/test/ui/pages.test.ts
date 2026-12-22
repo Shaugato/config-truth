@@ -2238,7 +2238,8 @@ describe('Field page on a field-configuration site: Hide and Restrict to project
     await waitFor(() => headline(sev).startsWith('Deleting'), 'the Severity Delete report', 15000);
     await act(() => chip(sev.el, 'Restrict to projects').click());
     await waitFor(() => headline(sev).startsWith('Narrowing') && !sev.el.querySelector('.report--stale'), 'the Severity keep-none report');
-    const every = [P.ITS, P.APPS, P.PAPI, P.PDASH];
+    // every project the global context reaches: PDASH is team-managed in this fixture, so it is not one of them
+    const every = [P.ITS, P.APPS, P.PAPI];
     await selectProjects(sev, every);
     await waitFor(() => impactCalls(sev, 'narrowContext').length === 2 && !sev.el.querySelector('.report--stale') && headline(sev).startsWith('Narrowing'), 'the keep-all report');
     expect([...((impactCalls(sev, 'narrowContext')[1]?.payload as { change: { keepProjectIds: string[] } }).change.keepProjectIds)].sort()).toEqual([...every].sort());
@@ -2354,7 +2355,7 @@ describe('Field page, Restrict to projects: unread contexts are never read as no
     expect(lede(m)).toContain('not known');
   });
 
-  it('keeping 55 of 60 projects: the Keeping line and the Evaluating line name 8 keys and "and N more projects", every key in a title', async () => {
+  it('keeping 55 of 59 projects: the Keeping line and the Evaluating line name 8 keys and "and N more projects", every key in a title', async () => {
     const extra = Array.from({ length: 56 }, (_, i) => ({ id: String(20001 + i), key: `PRJ${i + 1}`, name: `Project ${i + 1}`, typeKey: 'software', simplified: false }));
     const m = await mountPage('field', {
       fieldId: F.storyPoints,
@@ -2372,7 +2373,8 @@ describe('Field page, Restrict to projects: unread contexts are never read as no
     await selectProjects(m, keep);
     await waitFor(() => impactCalls(m, 'narrowContext').length === 2 && !m.el.querySelector('.report--stale'), 'the keep-55 report');
     const keepingLine = smalls(m).find((t) => t.startsWith('Keeping')) ?? '';
-    expect(keepingLine).toMatch(/^Keeping 55 of the 60 projects listed: (PRJ\d+, ){7}PRJ\d+ and 47 more projects\.$/);
+    // 59 listed: the fixture's 4 projects and the 56 added, less PDASH (team-managed: the global context does not reach it)
+    expect(keepingLine).toMatch(/^Keeping 55 of the 59 projects listed: (PRJ\d+, ){7}PRJ\d+ and 47 more projects\.$/);
     const keepingEl = [...m.el.querySelectorAll<HTMLElement>('.muted.small')].find((e) => (e.textContent ?? '').startsWith('Keeping'));
     expect(keepingEl?.title.split(', ')).toHaveLength(55);
     const evalEl = [...m.el.querySelectorAll<HTMLElement>('p.evaluating')][0];
@@ -2510,7 +2512,8 @@ describe('field-configuration sites: Hide only where the field is, unread reach 
     expect(reachCell(m, 'Affected service')).toBe(REACH_NOT_KNOWN);
     expect(REACH_NOT_KNOWN).toBe('Not known (contexts not read)');
     expect(reachCell(m, 'Customer impact')).toBe('2 projects');
-    expect(reachCell(m, 'Severity')).toBe('All projects (global context)');
+    // PDASH is team-managed in this snapshot: the global context reaches the company-managed projects only
+    expect(reachCell(m, 'Severity')).toBe('All company-managed projects (global context)');
   });
 
   it('Fields page: with the contexts stage failed, no field says "No projects"', async () => {

@@ -76,9 +76,12 @@ describe('fieldConfigs: a resume goes on from the stored configuration list', ()
     const r = await crawl(s);
     expect(r.status?.stages.fieldConfigs.status).toBe('done');
     expect(new Set(r.items.map((i) => i.configId)).size).toBe(configs);
-    const oneListing = configs + Math.ceil(configs / 50);
+    // pages of 50, each after the first overlapping the one before by one configuration (pageOffsetOverlapping): one
+    // listing costs a point per page and per configuration handed back, the overlapping ones too
+    const listCalls = Math.ceil((configs - 1) / 49);
+    const oneListing = configs + (listCalls - 1) + listCalls;
     expect(s.points.list).toBe(oneListing);
-    expect(s.points.listCalls).toBe(Math.ceil(configs / 50));
+    expect(s.points.listCalls).toBe(listCalls);
     // the items alone set the number of invocations: one per CHECKPOINT_POINTS of them, plus the projects' and the last
     const itemPoints = s.points.all - s.points.list;
     expect(r.invocations).toBeLessThanOrEqual(Math.ceil(itemPoints / CHECKPOINT_POINTS) + 2);

@@ -13,17 +13,17 @@ const read = (path: string): string => readFileSync(new URL(path, ROOT), 'utf8')
 const all = (r: ImpactReport): ImpactItem[] => r.groups.flatMap((g) => g.items);
 const row = (r: ImpactReport, id: string): ImpactItem => all(r).find((i) => i.objectId === id)!;
 
-describe('narrowContext Severity, keeping APPS (ITS, PAPI, PDASH dropped)', () => {
+describe('narrowContext Severity, keeping APPS (ITS, PAPI dropped; PDASH is team-managed)', () => {
   const r = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.APPS] });
 
   it('filter "High severity bugs" (`project = APPS AND ...`) and its board are NONE, naming no dropped project', () => {
     const filter = row(r, FILTER.highSeverityBugs);
     expect(filter).toMatchObject({ effect: 'NONE', rule: 'F-20' });
-    expect(filter.consequence).toBe('Its JQL covers only APPS, not ITS, PAPI, PDASH, the projects that lose the field, so what it returns does not change');
+    expect(filter.consequence).toBe('Its JQL covers only APPS, not ITS, PAPI, the projects that lose the field, so what it returns does not change');
     expect(filter.summary).toBe('Not affected: the JQL covers none of the projects the change reaches');
     const board = row(r, BOARD.appsBugs);
     expect(board).toMatchObject({ effect: 'NONE', rule: 'F-20' });
-    expect(board.consequence).toBe('The board shows what its filter returns: its JQL covers only APPS, not ITS, PAPI, PDASH, the projects that lose the field, so what the board shows does not change');
+    expect(board.consequence).toBe('The board shows what its filter returns: its JQL covers only APPS, not ITS, PAPI, the projects that lose the field, so what the board shows does not change');
     expect(summaryFits(board.summary)).toBe(true);
   });
 
@@ -38,7 +38,7 @@ describe('narrowContext Severity, keeping APPS (ITS, PAPI, PDASH dropped)', () =
     const noneRows = all(r).filter((i) => i.effect === 'NONE' && (i.area === 'jql' || i.area === 'boards')).map((i) => i.objectId);
     expect(noneRows).toEqual([FILTER.highSeverityBugs, BOARD.appsBugs]);
     // the two NONE rows are not among the things that may change
-    expect(r.headline).toBe('Narrowing the context of "Severity" to APPS breaks 4 things across 1 project (any values stored in 3 projects); 8 things may change.');
+    expect(r.headline).toBe('Narrowing the context of "Severity" to APPS breaks 3 things across 1 project (any values stored in 2 projects); 8 things may change.');
   });
 });
 

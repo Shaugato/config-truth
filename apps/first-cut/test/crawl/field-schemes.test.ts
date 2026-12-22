@@ -124,8 +124,11 @@ describe('fieldSchemes stage', () => {
       `${ITS_MAPPING}&startAt=0&maxResults=50`,
       `${ITS_MAPPING}&startAt=5&maxResults=50`,
       `${LIST}/1/projects?startAt=0&maxResults=100`,
+      // the fake serves two a page; each page after the first overlaps the one before by one (pageOffsetOverlapping)
       `${LIST}/1/fields?startAt=0&maxResults=100`,
+      `${LIST}/1/fields?startAt=1&maxResults=100`,
       `${LIST}/1/fields?startAt=2&maxResults=100`,
+      `${LIST}/1/fields?startAt=3&maxResults=100`,
       `${LIST}/1/fields?startAt=4&maxResults=100`,
       `${LIST}/2/projects?startAt=0&maxResults=100`,
       `${LIST}/2/fields?startAt=0&maxResults=100`,

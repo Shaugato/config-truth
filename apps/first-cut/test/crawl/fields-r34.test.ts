@@ -47,10 +47,13 @@ function site(search: readonly F[], list: readonly F[], lookups: Record<string, 
   return routes;
 }
 
-/** Invocation 1: 7 pages of 2 (F00 .. F13), then a checkpoint at startAt 14. */
+/**
+ * Invocation 1: 13 pages of 2, each after the first starting at the last field of the page before (F00 .. F13), then a
+ * checkpoint at startAt 14.
+ */
 async function firstInvocation() {
   const jira = fakeJira(site(BASE, BASE));
-  const first = fakeCtx(jira.fetch, { outOfTimeAfter: 7 });
+  const first = fakeCtx(jira.fetch, { outOfTimeAfter: 13 });
   expect(await fieldsStage.run(first.ctx)).toEqual({ done: false, cursor: '1:14', count: 14 });
   return first;
 }
@@ -69,9 +72,10 @@ describe('fields stage resume', () => {
     expect(fields.find((f) => f.id === idOf(14))).toMatchObject({ name: 'F14', isLocked: true, screensCount: 1, contextsCount: 1, clauseNames: ['cf[10214]', 'F14'] });
     expect(second.warnings).toEqual([]);
     expect(second.logs.some((l) => l.includes(`${idOf(0)} (F00)`) && l.includes('left out'))).toBe(true);
-    // the first page is taken from 10 places before the cursor, where a stored field sits; then the by-id check of F00
+    // the first page is taken from 10 places before the cursor, where a stored field sits, and each next page from the
+    // last field of the page before; then the by-id check of F00
     expect(jira.calls.map(decodeURIComponent)).toEqual([
-      ...[4, 6, 8, 10, 12, 14, 16, 18, 20, 22].map((s) => `${FIELD_SEARCH}&startAt=${s}&maxResults=50`),
+      ...Array.from({ length: 18 }, (_, i) => 4 + i).map((s) => `${FIELD_SEARCH}&startAt=${s}&maxResults=50`),
       '/rest/api/3/field',
       `${decodeURIComponent(searchByIdPath([idOf(0)]))}&startAt=0&maxResults=50`,
     ]);
@@ -117,7 +121,7 @@ describe('fields stage resume', () => {
     // out of time after every page: the resume reads 4..14 before it may checkpoint again
     const jira = fakeJira(site(BASE, BASE));
     const second = fakeCtx(jira.fetch, { store: first.store, kvs: first.kvs, cursor: '1:14', outOfTimeAfter: 1 });
-    expect(await fieldsStage.run(second.ctx)).toEqual({ done: false, cursor: '2:16', count: 16 });
+    expect(await fieldsStage.run(second.ctx)).toEqual({ done: false, cursor: '2:15', count: 15 });
   });
 });
 

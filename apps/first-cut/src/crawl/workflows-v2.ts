@@ -8,7 +8,8 @@
 // "jira" so read, the projects on Jira's Default Workflow Scheme are added (default-workflow-scheme.ts: that scheme has
 // no id, so the usage list may leave them out). Every workflow keeps the
 // transitions that show a screen (transitionScreens, transition-screens.ts), from the search response itself. Then
-// GET /rest/api/3/workflowscheme (paged) for scheme names when such a workflow is in a scheme.
+// GET /rest/api/3/workflowscheme (paged, each page overlapping the one before: pageOffsetOverlapping) for scheme names
+// when such a workflow is in a scheme.
 // The walk (walkWorkflowsV2) reads the search a page at a time and each new workflow as it comes, and checkpoints when
 // the budget runs out, naming the list position after the last workflow read (workflows.ts keeps the cursor and the
 // partial arrays). A resume goes on from that position: it does not search from the start again, so a site with
@@ -19,12 +20,12 @@
 // read and is checked to hold a workflow already read (see walkWorkflowsV2).
 // Rules here are `{ruleKey, parameters}`; parameters are scanned by rule-scan.ts with root `parameters`.
 // Writes nothing itself: workflows.ts writes what this returns.
-import { JiraHttpError, collect, jiraJson, pageOffset, query } from '../jira/fetch';
+import { JiraHttpError, collect, jiraJson, query } from '../jira/fetch';
 import type { WorkflowRuleRef, WorkflowSchemeRec } from '../model/types';
 import { SYSTEM_WORKFLOW_NAME, projectsOnDefaultWorkflowScheme } from './default-workflow-scheme';
 import { clearSubTypeOf, ignoreContextOf, isRequiredFieldValidator, ruleSubTypeOf, scanRuleForFieldRefs } from './rule-scan';
 import type { StageContext } from './stage';
-import { asArr, asObj, bool, collectCursorPages, fetchOpts, idStr, isItemMiss, skipReason, str } from './shared';
+import { asArr, asObj, bool, collectCursorPages, fetchOpts, idStr, isItemMiss, pageOffsetOverlapping, skipReason, str } from './shared';
 import { showsCustomFieldScreen } from './transition-screens';
 import type { TransitionScreenRec, WorkflowRecWithScreens } from './transition-screens';
 
@@ -211,7 +212,7 @@ async function readWorkflowV2(
 export async function workflowSchemesNamed(ctx: StageContext, schemeIds: ReadonlySet<string>): Promise<WorkflowSchemeRec[]> {
   if (schemeIds.size === 0) return [];
   const names = new Map<string, string>();
-  for (const r of await collect(pageOffset<unknown>(ctx.fetch, '/rest/api/3/workflowscheme', PAGE, fetchOpts(ctx)))) {
+  for (const r of await collect(pageOffsetOverlapping<unknown>(ctx, 'workflows', '/rest/api/3/workflowscheme', PAGE, (raw) => idStr(asObj(raw)?.['id'])))) {
     const so = asObj(r);
     const sid = so ? idStr(so['id']) : null;
     if (so && sid !== null) names.set(sid, str(so['name']) ?? '');

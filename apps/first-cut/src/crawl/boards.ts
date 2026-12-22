@@ -2,7 +2,9 @@
 // GET /rest/agile/1.0/board (Jira Software's default, projectTypeLocation=software) and GET /rest/agile/1.0/board
 // ?projectTypeLocation=service_desk (boards located in a JSM project, which the default list leaves out: test-site board 41
 // "ITS"; the two values cannot share one call, `software,service_desk` answers 400 "Invalid project type location.").
-// The lists are merged by id. A 400/401/403/404 on the service-desk list is a warning when a service-desk project was
+// The lists are merged by id. Each list is paged with one entry of overlap (pageOffsetOverlapping): a page is taken
+// only when it holds a board already listed, so a board deleted while the list is read cannot move the next unread one onto a
+// page already read. A 400/401/403/404 on the service-desk list is a warning when a service-desk project was
 // recorded (its boards are missing), else a log line; on a resume it keeps the stored boards located in a
 // service-desk project. Per board: GET /rest/agile/1.0/board/{id}/configuration (400/403/404: a warning, and the board's other
 // reads are skipped), /quickfilter (paged) and, only when the board's filter JQL was not read (no configuration, no
@@ -49,11 +51,14 @@ import type { IncludedFilters, JqlFilterInclusion, JqlRefIndex } from './jql-ref
 import { jqlUserFieldsOf, redactJqlUsers } from './jql-redact';
 import type { JqlUserFields } from './jql-redact';
 import type { StageContext, StageRunner } from './stage';
-import { asObj, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isItemMissOrForbidden, isSkipStatus, seqCursor, str, uniq } from './shared';
+import { asObj, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isItemMissOrForbidden, isSkipStatus, pageOffsetOverlapping, seqCursor, str, uniq } from './shared';
 
 const PAGE = 50;
 export const SOFTWARE_BOARDS_PATH = `/rest/agile/1.0/board${query({ includePrivate: true })}`;
 export const SERVICE_DESK_BOARDS_PATH = `/rest/agile/1.0/board${query({ projectTypeLocation: 'service_desk', includePrivate: true })}`;
+
+/** A board list entry's id (the lists are read with one entry of overlap between pages, deduplicated by it). */
+const boardIdOf = (raw: unknown): string | null => idStr(asObj(raw)?.['id']);
 
 function parseBoardListEntry(raw: unknown): BoardRec | null {
   const o = asObj(raw);
@@ -284,7 +289,7 @@ function refsOfBoard(board: BoardRec, inputs: BoardRefInputs): JqlFieldRef[] {
  */
 async function serviceDeskBoards(ctx: StageContext, projects: readonly ProjectRec[]): Promise<unknown[] | null> {
   try {
-    return await collect(pageOffset<unknown>(ctx.fetch, SERVICE_DESK_BOARDS_PATH, PAGE, fetchOpts(ctx)));
+    return await collect(pageOffsetOverlapping<unknown>(ctx, 'boards', SERVICE_DESK_BOARDS_PATH, PAGE, boardIdOf));
   } catch (e) {
     if (!(isSkipStatus(e) || (e instanceof JiraHttpError && e.status === 400))) throw e;
     const desks = projects.filter((p) => p.typeKey === 'service_desk');
@@ -303,7 +308,7 @@ export function boardsListCursor(cursor: string | null): { read: number } | null
 
 /** The boards a run has not started yet: both lists merged by id; null (after writing empty arrays) without Jira Software. */
 async function listBoards(ctx: StageContext, projects: readonly ProjectRec[]): Promise<{ list: BoardRec[]; deskListed: boolean } | null> {
-  const raw = await collectFirstCall<unknown>(ctx, 'boards', pageOffset<unknown>(ctx.fetch, SOFTWARE_BOARDS_PATH, PAGE, fetchOpts(ctx)), 'Jira Software is not licensed or the app may not read boards');
+  const raw = await collectFirstCall<unknown>(ctx, 'boards', pageOffsetOverlapping<unknown>(ctx, 'boards', SOFTWARE_BOARDS_PATH, PAGE, boardIdOf), 'Jira Software is not licensed or the app may not read boards');
   if (raw === null) return null;
   const deskRaw = await serviceDeskBoards(ctx, projects);
   const list: BoardRec[] = [];

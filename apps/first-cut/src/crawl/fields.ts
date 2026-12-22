@@ -4,7 +4,8 @@
 // read so far (clause names empty), merged by id on resume, and the final invocation fills every field's clause names.
 // field/search is ordered by name (it cannot order by id), so a field trashed, renamed or created between invocations
 // shifts the fields after it. A resume therefore takes its first page from a little before startAt, and only from a
-// field already stored (pageFromCursor's anchor), and the final invocation checks the result by id:
+// field already stored, each next page overlaps the page before by one field read already (pageFromCursor's anchor),
+// and the final invocation checks the result by id:
 //   - a custom field GET /field lists that the search did not return, and a field stored by an earlier invocation that
 //     neither this invocation's pages nor GET /field list, are looked up with GET /field/search?type=custom&id=...
 //     (50 ids a call, same expansions). GET /field leaves out fields used in no project the app can browse (the test site:
@@ -130,7 +131,7 @@ export const fieldsStage: StageRunner = {
           if (rec) added.push(rec);
         }
       },
-      { backoff: RESUME_BACKOFF, wasRead: (raw) => stored.has(str(asObj(raw)?.['id']) ?? '') },
+      { backoff: RESUME_BACKOFF, idOf: (raw) => str(asObj(raw)?.['id']), stored },
     );
     if (page.skipped) {
       await ctx.write('fields', []);

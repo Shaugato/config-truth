@@ -6,8 +6,11 @@
 // (orderBy=id), so filters created during the crawl come last and the filters already read are a prefix of the list.
 // Cursor: `<seq>:<startAt of the next page>`; on resume the pages already read stay in the store, the first page is
 // taken from a little before startAt and only from a filter already stored (pageFromCursor's anchor), so a filter
-// deleted since the checkpoint cannot shift an unread one in front of startAt; the records of a re-read filter
-// replace their earlier copies (filters by id, refs by source filter). A filter deleted after it was read stays.
+// deleted since the checkpoint cannot shift an unread one in front of startAt. Within an invocation each next page
+// starts at the last filter of the page before and is taken only when that filter was read (pageFromCursor's anchor
+// again), so a filter deleted from a page already read cannot move the next unread one onto that page. The records of
+// a re-read filter replace their earlier copies (filters by id, refs by source filter). A filter deleted after it was
+// read stays.
 // Saved-filter clauses (`filter = 10052`, `savedFilter in (...)`, ...) are followed once every filter is read (the
 // invocation that reads the last page): each filter also gets the rows of the filters it includes, transitively,
 // written `filter = 10052 -> Severity` (filter-inclusions.ts); a clause naming a filter that was not read is a warning.
@@ -131,7 +134,7 @@ export const filtersStage: StageRunner = {
           added.push(f);
         }
       },
-      { backoff: RESUME_BACKOFF, wasRead: (r) => stored.has(idStr(asObj(r)?.['id']) ?? '') },
+      { backoff: RESUME_BACKOFF, idOf: (r) => idStr(asObj(r)?.['id']), stored },
     );
     if (page.skipped) {
       await ctx.write('filters', []);

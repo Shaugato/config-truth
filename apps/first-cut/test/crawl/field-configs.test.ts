@@ -45,7 +45,8 @@ describe('fieldConfigs stage', () => {
       { id: DEFAULT_SCHEME_ID, name: DEFAULT_SCHEME_NAME, projectIds: ['10001', '10002'], configIds: ['10000'] },
     ]);
     expect(jira.calls.filter((c) => c.startsWith('/rest/api/3/fieldconfiguration?'))).toHaveLength(2);
-    expect(jira.calls.filter((c) => c.includes('/10000/fields'))).toHaveLength(3);
+    // five items served two a page, each page after the first overlapping the one before by one (pageOffsetOverlapping)
+    expect(jira.calls.filter((c) => c.includes('/10000/fields'))).toHaveLength(4);
     expect(jira.calls.filter((c) => c.includes('scheme/mapping'))).toHaveLength(2);
     expect(f.warnings).toEqual([]);
   });
@@ -173,7 +174,7 @@ describe('fieldConfigs stage', () => {
     expect(jira.calls.filter((c) => c.startsWith('/rest/api/3/config/fieldschemes'))).toHaveLength(1);
     expect(await second.ctx.read('fieldConfigItems')).toHaveLength(2);
     expect(await second.ctx.read('fieldConfigSchemes')).toHaveLength(3);
-    expect(jira.calls.filter((c) => c.includes('/10000/fields'))).toHaveLength(3);
+    expect(jira.calls.filter((c) => c.includes('/10000/fields'))).toHaveLength(4);
     // the resume goes on from the list stored at the first invocation: the configurations are listed once
     expect(listedFirst).toBe(2); // two pages of one
     expect(jira.calls.filter(listing)).toHaveLength(listedFirst);

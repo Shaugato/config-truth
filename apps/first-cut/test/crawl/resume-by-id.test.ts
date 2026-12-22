@@ -285,33 +285,35 @@ describe('index cursors into a list re-read on every resume', () => {
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => filter(from + i));
 
   it('filters: filters deleted before the checkpoint do not make the resume skip unread ones (orderBy=id, anchored resume)', async () => {
-    // 40 filters, served 10 per page; the first invocation reads two pages (10001-10020) and checkpoints at startAt 20
+    // 40 filters, served 10 per page; the first invocation reads two pages (the second overlapping the first by one:
+    // 10001-10019) and checkpoints at startAt 19
     const f1 = fakeCtx(fakeJira([{ path: FILTER_SEARCH, paged: { items: range(1, 40), style: 'offset', pageSize: 10 } }]).fetch, { outOfTimeAfter: 2 });
     await seed(f1, 'fields', []);
     await seed(f1, 'systemFields', []);
-    expect(await filtersStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:20', count: 20 });
-    // two read filters are deleted: under the old startAt the resume began at 10023 and never read 10021, 10022
+    expect(await filtersStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:19', count: 19 });
+    // two read filters are deleted: under the old startAt the resume began at 10022 and never read 10020, 10021
     const after = range(1, 40).filter((x) => x.id !== '10003' && x.id !== '10004');
     const jira2 = fakeJira([{ path: FILTER_SEARCH, paged: { items: after, style: 'offset', pageSize: 10 } }]);
-    const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:20' });
+    const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:19' });
     expect((await filtersStage.run(f2.ctx)).done).toBe(true);
     const ids = (await f2.ctx.read('filters')).map((x) => x.id);
-    for (const n of [21, 22, 23, 40]) expect(ids).toContain(String(10000 + n));
-    expect(jira2.calls.map(decodeURIComponent)[0]).toBe(`${FILTER_SEARCH}&startAt=10&maxResults=100`);
+    for (const n of [20, 21, 22, 23, 40]) expect(ids).toContain(String(10000 + n));
+    expect(jira2.calls.map(decodeURIComponent)[0]).toBe(`${FILTER_SEARCH}&startAt=9&maxResults=100`);
   });
 
   it('filters: more deletions than the back-off step back off further until a stored filter sits at startAt', async () => {
     const f1 = fakeCtx(fakeJira([{ path: FILTER_SEARCH, paged: { items: range(1, 40), style: 'offset', pageSize: 10 } }]).fetch, { outOfTimeAfter: 2 });
     await seed(f1, 'fields', []);
     await seed(f1, 'systemFields', []);
-    expect(await filtersStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:20', count: 20 });
-    // twelve read filters are deleted: index 10 of the new list is 10023, unread, so the page there cannot anchor
+    expect(await filtersStage.run(f1.ctx)).toEqual({ done: false, cursor: '1:19', count: 19 });
+    // twelve read filters are deleted: index 9 of the new list is 10022, unread, so the page there cannot anchor
     const after = range(13, 40);
     const jira2 = fakeJira([{ path: FILTER_SEARCH, paged: { items: after, style: 'offset', pageSize: 10 } }]);
-    const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:20' });
+    const f2 = fakeCtx(jira2.fetch, { store: f1.store, cursor: '1:19' });
     expect((await filtersStage.run(f2.ctx)).done).toBe(true);
     const ids = new Set((await f2.ctx.read('filters')).map((x) => x.id));
-    for (let n = 21; n <= 40; n++) expect(ids.has(String(10000 + n))).toBe(true);
-    expect(jira2.calls.map((c) => new URL(c, 'https://x.invalid').searchParams.get('startAt'))).toEqual(['10', '0', '10', '20']);
+    for (let n = 20; n <= 40; n++) expect(ids.has(String(10000 + n))).toBe(true);
+    // each page after the first starts at the last filter of the page before (one filter of overlap)
+    expect(jira2.calls.map((c) => new URL(c, 'https://x.invalid').searchParams.get('startAt'))).toEqual(['9', '0', '9', '18']);
   });
 });

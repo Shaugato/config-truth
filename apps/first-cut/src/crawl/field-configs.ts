@@ -11,7 +11,8 @@
 // shown as skipped) and reads nothing else. The warning says only what the app knows on every such site: field schemes
 // replace field configurations. It makes no claim about what the legacy reads would answer, since none is made.
 // Otherwise it calls GET /rest/api/3/fieldconfiguration (paged; 401/403/404 on a fresh run skips the stage); per configuration
-// GET /rest/api/3/fieldconfiguration/{id}/fields (paged; only hidden or required custom fields are kept); then
+// GET /rest/api/3/fieldconfiguration/{id}/fields (paged; only hidden or required custom fields are kept); both with each
+// page overlapping the one before (pageOffsetOverlapping), so an item deleted mid-list cannot move another out of reach; then
 // GET /rest/api/3/fieldconfigurationscheme (paged, names), GET /rest/api/3/fieldconfigurationscheme/mapping (paged)
 // and GET /rest/api/3/fieldconfigurationscheme/project?projectId=... (projects in batches of 50, paged).
 // Writes `fieldConfigs`, `fieldConfigItems`, `fieldConfigSchemes`.
@@ -34,7 +35,10 @@ import { fieldModelOf } from '../impact/field-model';
 import { FIELD_SCHEMES_UNUSED_PREFIX } from './field-schemes';
 import type { FieldConfigItem, FieldConfigRec, FieldConfigSchemeRec, Stage, StageMeta } from '../model/types';
 import type { StageContext, StageRunner } from './stage';
-import { EXPERIMENTAL_API, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isCustomFieldId, mergeByKey, seqCursor, str } from './shared';
+import {
+  EXPERIMENTAL_API, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectFirstCall, collectItem, cursorParts, fetchOpts, idStr, isCustomFieldId, mergeByKey, pageOffsetOverlapping,
+  seqCursor, str,
+} from './shared';
 
 const PAGE = 50;
 /** The cursor tail of a checkpoint whose configuration list is stored (`fieldConfigs`): `list:<id>`. */
@@ -97,7 +101,9 @@ async function itemsOfConfig(ctx: StageContext, configId: string): Promise<Field
   const path = `/rest/api/3/fieldconfiguration/${encodeURIComponent(configId)}/fields`;
   const rows = await collectItem<unknown>(
     ctx,
-    pageOffset<unknown>(ctx.fetch, path, FIELDS_PAGE, fetchOpts(ctx)),
+    // overlapping pages (pageOffsetOverlapping): a field taken off the configuration while it is read cannot move a
+    // hidden or required field out of reach
+    pageOffsetOverlapping<unknown>(ctx, 'fieldConfigs', path, FIELDS_PAGE, (raw) => str(asObj(raw)?.['id'])),
     (e: JiraHttpError) => `fieldConfigs: ${e.status} on ${path}; the fields of configuration ${configId} could not be read`,
   );
   const out: FieldConfigItem[] = [];
@@ -197,7 +203,7 @@ export const fieldConfigsStage: StageRunner = {
       const rawConfigs = await collectFirstCall<unknown>(
         ctx,
         'fieldConfigs',
-        pageOffset<unknown>(ctx.fetch, '/rest/api/3/fieldconfiguration', PAGE, fetchOpts(ctx)),
+        pageOffsetOverlapping<unknown>(ctx, 'fieldConfigs', '/rest/api/3/fieldconfiguration', PAGE, (raw) => idStr(asObj(raw)?.['id'])),
         'the app may not read field configurations on this site',
       );
       if (rawConfigs === null) {

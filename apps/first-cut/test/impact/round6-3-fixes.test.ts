@@ -19,7 +19,8 @@ const live = (): Snapshot => JSON.parse(readFileSync(LIVE_SNAPSHOT, 'utf8')) as 
 const read = (path: string): string => readFileSync(new URL(path, ROOT), 'utf8').replace(/\s+/g, ' ');
 const transition = (r: ImpactReport, id: string): ImpactItem | undefined => items(r, 'workflows').find((i) => i.objectId === `${WORKFLOW}/${id}`);
 const JSM_TWO = [WT.submitRequest, WT.askQuestion];
-const TWO_WORDS = '"Submit a request or incident" and "Ask a question"';
+// work-type names are said sorted by name (work-type-name-order.test.ts)
+const TWO_WORDS = '"Ask a question" and "Submit a request or incident"';
 const ITS_SCHEME = 'Jira Service Management Field Configuration Scheme for Space ITS';
 
 /** The snapshot with a project also listed on another field scheme, and the fieldSchemes warning the crawl gives for it. */
@@ -113,7 +114,7 @@ describe('a work-type list is quoted names joined with "and"; "or" only where on
 
   it('remove Severity from 36 for every APPS work type: the headline lists them with commas and a final "and"', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps, workTypeIds: [WT.epic, WT.task, WT.subtask, WT.story, WT.bug] });
-    expect(r.headline).toContain('for "Epic", "Task", "Sub-task", "Story" and "Bug" issues breaks');
+    expect(r.headline).toContain('for "Bug", "Epic", "Story", "Sub-task" and "Task" issues breaks');
   });
 
   it('a request type whose work type was not recorded keeps "or": it creates one of them', () => {
@@ -122,7 +123,7 @@ describe('a work-type list is quoted names joined with "and"; "or" only where on
     rt.portalFieldIds = [QF.severity];
     rt.issueTypeId = null;
     const r = impactOf(s, QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.its, workTypeIds: JSM_TWO });
-    expect(items(r, 'portal')[0]?.consequence).toMatch(/^If the request type creates "Submit a request or incident" or "Ask a question" issues: the field is no longer available on those issues in ITS, .*; the crawl did not record its work type$/);
+    expect(items(r, 'portal')[0]?.consequence).toMatch(/^If the request type creates "Ask a question" or "Submit a request or incident" issues: the field is no longer available on those issues in ITS, .*; the crawl did not record its work type$/);
   });
 
   it('the scheme row\'s setting and the "only on" stop quote the names', () => {
@@ -176,8 +177,8 @@ describe('the stored values count once in the headline, whatever work types each
     const data = items(r, 'data');
     expect(data).toHaveLength(1);
     expect(`${data[0]!.effect} ${data[0]!.rule} ${data[0]!.projectKeys.join(',')}`).toBe('BREAKS F-11 PAPI,PDASH');
-    expect(data[0]!.what).toBe('"Task" and "Story" issues in PAPI and "Task" issues in PDASH may hold values in "Target release date"');
-    expect(data[0]!.consequence).toBe('Values on "Task" and "Story" issues in PAPI and on "Task" issues in PDASH stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Default Field Scheme"; adding it back brings every value back');
+    expect(data[0]!.what).toBe('"Story" and "Task" issues in PAPI and "Task" issues in PDASH may hold values in "Target release date"');
+    expect(data[0]!.consequence).toBe('Values on "Story" and "Task" issues in PAPI and on "Task" issues in PDASH stay stored but no longer show or edit there (JQL still matches them) until the field is added back to "Default Field Scheme"; adding it back brings every value back');
     expect(data[0]!.link).toContain(encodeURIComponent('((project in (PAPI) AND issuetype in (10012, 10014)) OR (project in (PDASH) AND issuetype in (10012))) AND cf[10118] is not EMPTY'));
     expect(summaryFits(data[0]!.summary)).toBe(true);
     expect(r.headline).toContain('breaks 1 thing (any values stored in 2 projects)');

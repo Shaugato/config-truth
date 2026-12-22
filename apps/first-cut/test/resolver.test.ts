@@ -33,8 +33,10 @@ import { SnapshotStore } from '../src/store/snapshot-store';
 import type { ArrayKey } from '../src/store/snapshot-store';
 import { HOURLY_SHARE_POINTS, nextCrawlWait, nextShareWait, shareWaitingWarning, waitCursor, waitingWarning } from '../src/crawl/long-wait';
 import { runCrawlEvent } from '../src/crawl/consumer';
+import { outsideSchemeWarnings } from '../src/crawl/field-schemes';
 import { SHARE_REPLACE_MARGIN_MS, SHARE_WAIT_ENDING_REFUSAL, shareWaitReplaceable, showsWaitingLine, waitingRunResumable } from '../src/resolver';
 import { OTHER_RUN_STARTED_REFUSAL, REPLACED_RUN_KEPT_REFUSAL, SHARE_HOP_GUARD_MS, SHARE_WAIT_HOP_REFUSAL, nextShareHopDueMs } from '../src/resolver';
+import { SHARE_HOP_LATE_MS, SHARE_HOP_READ_MARGIN_MS, shareReplaceState, shareWaitLateRefusal, shareWindowEndsAtHop } from '../src/resolver';
 import { projectsStage } from '../src/crawl/projects';
 import { fieldsStage } from '../src/crawl/fields';
 import { crawlStartPayloadOf } from '../src/resolver-deps';
@@ -276,7 +278,8 @@ describe('snapshot methods', () => {
     snap.stages.fieldSchemes = { ...snap.stages.fieldSchemes, status: 'skipped', warnings: ['fieldSchemes: 404 on first call /rest/api/3/config/fieldschemes; this site still uses field configurations (read by fieldConfigs)'] };
     await storeSnapshot(h.store, snap);
     const a = expectOk(await h.methods['field.options']({ fieldId: F.severity }));
-    expect(a.projects.map((p) => p.key)).toEqual(['APPS', 'ITS', 'PAPI', 'PDASH']);
+    // PDASH is team-managed in this fixture: a global context does not reach it, so it is not offered
+    expect(a.projects.map((p) => p.key)).toEqual(['APPS', 'ITS', 'PAPI']);
     expect(a.screens.length).toBeGreaterThan(0);
     expect(a.fieldConfigs.some((c) => c.isRequired)).toBe(true);
     expect(a.fieldConfigs[0]?.isRequired || a.fieldConfigs[0]?.isHidden).toBe(true);
@@ -1594,6 +1597,19 @@ describe('field-configuration sites: hide and narrowContext that change nothing,
     // Due by: one context for ITS only
     expect(expectError(await impact(F.dueBy, { kind: 'narrowContext', keepProjectIds: [P.ITS] }), 'BAD_REQUEST').message).toBe('"Due by" is available only in ITS today, so keeping that project changes nothing.');
     // Severity has a global context: keeping every project makes it a context for those projects only, a change
+    // (every company-managed project: PDASH is team-managed, and a global context does not reach it)
+    const every = [P.ITS, P.APPS, P.PAPI];
+    expect(expectOk(await impact(F.severity, { kind: 'narrowContext', keepProjectIds: every })).change).toEqual({ kind: 'narrowContext', keepProjectIds: every });
+    expect(expectError(await impact(F.severity, { kind: 'narrowContext', keepProjectIds: [...every, P.PDASH] }), 'BAD_REQUEST').message).toBe(
+      '"Severity" does not reach project PDASH today, so keeping it is not a narrowing. Pick from the projects listed for the field.',
+    );
+  });
+
+  it('a global context reaches a team-managed project only when a context lists it, as the engine counts it', async () => {
+    const { h, impact } = await fieldConfigHarness((s) => {
+      s.contexts.push({ id: '19999', fieldId: F.severity, name: 'Severity for PDASH', isGlobalContext: false, isAnyIssueType: true, projectIds: [P.PDASH], issueTypeIds: [] });
+    });
+    expect(expectOk(await h.methods['field.options']({ fieldId: F.severity })).projects.map((p) => p.key)).toEqual(['APPS', 'ITS', 'PAPI', 'PDASH']);
     const every = [P.ITS, P.APPS, P.PAPI, P.PDASH];
     expect(expectOk(await impact(F.severity, { kind: 'narrowContext', keepProjectIds: every })).change).toEqual({ kind: 'narrowContext', keepProjectIds: every });
   });
@@ -1814,6 +1830,20 @@ describe('nothing a call reads outlives its invocation; snapshot.coverage reads 
     expect((newer.value as { asOf: string; runId: string }).asOf).toBe('2026-12-21T01:00:00.000Z');
     expect((newer.value as { runId: string }).runId).toBe('run-2');
     expect(newer.gets).toBe(4);
+  });
+
+  it('snapshot.coverage names product fields outside field schemes exactly as a whole read does: it reads the projects their warning names', async () => {
+    const c = meteredHarness();
+    const snap = fixtureSnapshot();
+    const project = snap.projects.find((p) => !p.simplified) ?? snap.projects[0]!;
+    const field = snap.fields[0]!;
+    const lines = outsideSchemeWarnings(new Map([[field.id, [project.key]]]), [], snap.fields);
+    snap.stages = { ...snap.stages, fieldSchemes: { ...snap.stages.fieldSchemes, warnings: [...snap.stages.fieldSchemes.warnings, ...lines] } };
+    await publish(c.store, snap);
+    const whole = await wholeCoverage(c.store);
+    const value = expectOk(await invoke(c.defs, 'snapshot.coverage', {}));
+    expect(value).toEqual(whole);
+    expect(JSON.stringify((value as { notCovered: unknown }).notCovered)).not.toMatch(/found more than it names/);
   });
 
   it('a crawl that finishes while snapshot.coverage reads is answered from the new run, never a mix of the two', async () => {
@@ -2683,7 +2713,7 @@ describe("fields.list in pages, each answer under Forge's 5 MB invoke answer lim
     expect(all.nextOffset).toBeUndefined();
     expect(FIELDS_LIST_ANSWER_BUDGET).toBeLessThan(4_500_000);
     // past the end: an empty last page
-    expect(fieldsListPage(snap.asOf, fields, maps, fields.length + 5)).toEqual({ asOf: snap.asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, unplacedAvailability: {}, outsideSchemeReach: {}, total: fields.length });
+    expect(fieldsListPage(snap.asOf, fields, maps, fields.length + 5)).toEqual({ asOf: snap.asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, unplacedAvailability: {}, outsideSchemeReach: {}, globalContextTeamManaged: {}, total: fields.length });
   });
 
   it('a malformed offset is BAD_PAYLOAD before the store is read', async () => {
@@ -3272,11 +3302,23 @@ describe('a live run waiting on this site\'s hourly share: Start a new crawl rep
   });
 
   it('crawl.status sends replaceableUntil, the wait\'s end less SHARE_REPLACE_MARGIN_MS; after it Start a new crawl is refused with its own message', async () => {
-    const h = harness({ now: NOW_IN_WAIT });
-    await shareWaitingRun(h.store);
+    // the last wait event before the wait ends is due at its end, so the wait's end closes the window
+    const lastHopAt = new Date('2026-12-22T19:52:00.000Z');
+    const h = harness({ now: lastHopAt });
+    await shareWaitingRun(h.store, { lastEventAt: '2026-12-22T19:50:00.000Z' });
     const st = expectOk(await h.methods['crawl.status']({}));
     expect(st.replaceable).toBe(true);
     expect(st.replaceableUntil).toBe(new Date(UNTIL.getTime() - SHARE_REPLACE_MARGIN_MS).toISOString());
+    expect(st.nextCheckAt).toBeUndefined();
+    expect(st.replaceCheckAt).toBeUndefined();
+    // earlier in the wait the next wait event comes first: the window closes SHARE_HOP_GUARD_MS before it
+    const mid = harness({ now: NOW_IN_WAIT });
+    await shareWaitingRun(mid.store);
+    const midSt = expectOk(await mid.methods['crawl.status']({}));
+    expect(midSt.replaceable).toBe(true);
+    expect(midSt.replaceableUntil).toBe('2026-12-22T19:19:30.000Z');
+    expect(midSt.nextCheckAt).toBe('2026-12-22T19:20:00.000Z');
+    expect(midSt.replaceCheckAt).toBe('2026-12-22T19:20:20.000Z');
     // one second past it: not replaceable, no time sent, and Start a new crawl says the run goes on by itself
     const lateNow = new Date(UNTIL.getTime() - SHARE_REPLACE_MARGIN_MS + 1000);
     const late = harness({ now: lateNow });
@@ -3324,7 +3366,9 @@ describe('a live run waiting on this site\'s hourly share: Start a new crawl rep
     const status = expectOk(await methods['crawl.status']({}));
     expect(status.live).toBe(true);
     expect(status.replaceable).toBe(true);
-    expect(status.replaceableUntil).toBe(new Date(Date.parse(wait!.until) - SHARE_REPLACE_MARGIN_MS).toISOString());
+    // the earlier of the wait's end less the margin and the half minute before the run's next wait event
+    const hop = nextShareHopDueMs(cur!, Date.parse(wait!.until))!;
+    expect(status.replaceableUntil).toBe(new Date(Math.min(Date.parse(wait!.until) - SHARE_REPLACE_MARGIN_MS, hop - SHARE_HOP_GUARD_MS)).toISOString());
     const { runId } = expectOk(await methods['crawl.start']({ fresh: true }));
     expect(runId).not.toBe('r-big');
     expect(h.enqueued).toEqual([runId]);
@@ -3388,7 +3432,7 @@ describe('Start a new crawl and the wait events of the run it replaces', () => {
   });
 
   it('refused within SHARE_HOP_GUARD_MS of the next wait event, and while that event is due but not yet handled; nothing is cleared or queued', async () => {
-    for (const at of [HOP_DUE - SHARE_HOP_GUARD_MS, HOP_DUE, HOP_DUE + 4 * 60_000]) {
+    for (const at of [HOP_DUE - SHARE_HOP_GUARD_MS, HOP_DUE, HOP_DUE + SHARE_HOP_LATE_MS - 1000]) {
       const h = harness({ now: new Date(at) });
       await shareWaitingRun(h.store);
       const st = expectOk(await h.methods['crawl.status']({}));
@@ -3409,6 +3453,111 @@ describe('Start a new crawl and the wait events of the run it replaces', () => {
     const moved = harness({ now: new Date(HOP_DUE + 60_000) });
     await shareWaitingRun(moved.store, new Date(HOP_DUE).toISOString());
     expect(expectOk(await moved.methods['crawl.start']({ fresh: true })).runId).not.toBe('r-long');
+  });
+
+  it('crawl.status offers Start a new crawl exactly when crawl.start replaces the run, from before the next wait event until the run is stalled', async () => {
+    // every 15 s from a minute before the event is due until the run counts as stalled (last event plus STALE_RUN_MS),
+    // with the event never handled (a lost event): the page's offer and crawl.start's answer agree at every moment
+    const stale = Date.parse(LAST) + STALE_RUN_MS;
+    for (let at = HOP_DUE - 60_000; at < stale; at += 15_000) {
+      const h = harness({ now: new Date(at) });
+      await shareWaitingRun(h.store);
+      const st = expectOk(await h.methods['crawl.status']({}));
+      expect(st.live).toBe(true);
+      const started = await h.methods['crawl.start']({ fresh: true });
+      expect(started.ok, new Date(at).toISOString()).toBe(st.replaceable === true);
+      if (st.replaceable === true) {
+        // the page stops offering it at replaceableUntil, before the event's guard
+        expect(Date.parse(st.replaceableUntil!)).toBe(HOP_DUE - SHARE_HOP_GUARD_MS);
+        expect(at).toBeLessThan(HOP_DUE - SHARE_HOP_GUARD_MS);
+        continue;
+      }
+      expect(st.replaceableUntil).toBeUndefined();
+      expect(st.nextCheckAt).toBe(new Date(HOP_DUE).toISOString());
+      if (at < HOP_DUE + SHARE_HOP_LATE_MS) {
+        expect(st.replaceHeld).toBe('due');
+        expect(st.replaceCheckAt).toBe(new Date(at < HOP_DUE + SHARE_HOP_READ_MARGIN_MS ? HOP_DUE + SHARE_HOP_READ_MARGIN_MS : HOP_DUE + SHARE_HOP_LATE_MS).toISOString());
+        expect(st.staleAt).toBeUndefined();
+        expect(expectError(started, 'CRAWL_RUNNING').message).toBe(SHARE_WAIT_HOP_REFUSAL);
+      } else {
+        // late: no "in a minute"; it says when a new crawl can be started if the run stays silent
+        expect(st.replaceHeld).toBe('late');
+        expect(st.staleAt).toBe(new Date(stale).toISOString());
+        expect(st.replaceCheckAt).toBe(new Date(stale + 1000).toISOString());
+        const message = expectError(started, 'CRAWL_RUNNING').message;
+        expect(message).toBe(shareWaitLateRefusal(st.nextCheckAt!, st.staleAt!, new Date(at)));
+        expect(message).toBe("The waiting crawl's check due at 19:20 UTC has not been recorded yet, so the crawl cannot be replaced now. If the check comes, Start a new crawl can replace it. If the crawl stays silent, a new crawl can be started from 19:25 UTC, 20 minutes after its last check.");
+        expect(message).not.toContain('in a minute');
+      }
+      expect(h.enqueued).toEqual([]);
+      expect(await h.store.getCrawlWait()).not.toBeNull();
+    }
+    // at the stalled time the run is no longer live, and Start a new crawl starts a new run
+    const h = harness({ now: new Date(stale) });
+    await shareWaitingRun(h.store);
+    expect(expectOk(await h.methods['crawl.status']({})).live).toBe(false);
+    expect(expectOk(await h.methods['crawl.start']({ fresh: true })).runId).not.toBe('r-long');
+  });
+
+  it('shareReplaceState: the stalled time in the late refusal is rounded up to the minute, and carries the date when it is another UTC day', () => {
+    const st = pendingStatus('r-long', STARTED);
+    st.lastEventAt = '2026-12-22T23:50:30.000Z';
+    const until = Date.parse('2026-12-23T01:00:00.000Z');
+    // before the event: replaceable until half a minute before it
+    expect(shareReplaceState(st, until, new Date('2026-12-22T23:59:00.000Z'))).toEqual({
+      replaceable: true, replaceableUntil: '2026-12-23T00:05:00.000Z', nextCheckAt: '2026-12-23T00:05:30.000Z', replaceCheckAt: '2026-12-23T00:05:50.000Z',
+    });
+    // the event not handled 90 s after it was due: late
+    const late = shareReplaceState(st, until, new Date('2026-12-23T00:07:00.000Z'));
+    expect(late).toEqual({ replaceable: false, replaceHeld: 'late', nextCheckAt: '2026-12-23T00:05:30.000Z', staleAt: '2026-12-23T00:10:30.000Z', replaceCheckAt: '2026-12-23T00:10:31.000Z' });
+    expect(shareWaitLateRefusal(late.nextCheckAt!, late.staleAt!, new Date('2026-12-22T23:59:00.000Z'))).toContain('due at 00:05 UTC on 2026-12-23');
+    expect(shareWaitLateRefusal(late.nextCheckAt!, late.staleAt!, new Date('2026-12-23T00:07:00.000Z'))).toContain('started from 00:11 UTC, 20 minutes');
+  });
+
+  it('shareReplaceState: a wait event 90 to 140 s before the wait ends leaves no window after it, so nothing is promised again', () => {
+    const st = pendingStatus('r-long', STARTED);
+    // recorded at 10:43:00 until 11:00:00: the event due at 10:58:00 is 120 s before the end, and the window after it
+    // (until 10:58:00) is gone before the page would read again (10:58:20)
+    st.lastEventAt = '2026-12-22T10:43:00.000Z';
+    const until = Date.parse('2026-12-22T11:00:00.000Z');
+    expect(shareWindowEndsAtHop(Date.parse('2026-12-22T10:58:00.000Z'), until)).toBe(true);
+    expect(shareReplaceState(st, until, new Date('2026-12-22T10:57:00.000Z'))).toEqual({ replaceable: true, replaceableUntil: '2026-12-22T10:57:30.000Z' });
+    // from the event's guard on: neither replaceable nor held ('due' would promise an offer that never comes)
+    expect(shareReplaceState(st, until, new Date('2026-12-22T10:57:45.000Z'))).toEqual({ replaceable: false });
+    expect(shareReplaceState(st, until, new Date('2026-12-22T10:58:10.000Z'))).toEqual({ replaceable: false });
+    // the edges: 140 s before the end the window after the event would end at the page's read (none left); 141 s leaves one
+    const hop = Date.parse('2026-12-22T10:58:00.000Z');
+    expect(shareWindowEndsAtHop(hop, hop + 140_000)).toBe(true);
+    expect(shareWindowEndsAtHop(hop, hop + 141_000)).toBe(false);
+    st.lastEventAt = '2026-12-22T10:42:59.000Z';
+    expect(shareReplaceState(st, Date.parse('2026-12-22T11:00:20.000Z'), new Date('2026-12-22T10:57:40.000Z'))).toEqual({
+      replaceable: false, replaceHeld: 'due', nextCheckAt: '2026-12-22T10:57:59.000Z', replaceCheckAt: '2026-12-22T10:58:19.000Z',
+    });
+  });
+
+  it('crawl.status and crawl.start agree when the last wait event leaves no window: replaceable until its guard, then refused as ending, never "in a minute"', async () => {
+    // UNTIL is 20:01:00; an event recorded at 19:44:10 pushes the next for 19:59:10, 110 s before the end
+    const last = '2026-12-22T19:44:10.000Z';
+    const hop = Date.parse(last) + 900_000;
+    for (let at = hop - 60_000; at < UNTIL.getTime(); at += 5_000) {
+      const h = harness({ now: new Date(at) });
+      await shareWaitingRun(h.store, last);
+      const st = expectOk(await h.methods['crawl.status']({}));
+      expect(st.live).toBe(true);
+      expect(st.replaceHeld, new Date(at).toISOString()).toBeUndefined();
+      expect(st.replaceCheckAt).toBeUndefined();
+      expect(st.nextCheckAt).toBeUndefined();
+      const started = await h.methods['crawl.start']({ fresh: true });
+      expect(started.ok, new Date(at).toISOString()).toBe(st.replaceable === true);
+      if (st.replaceable === true) {
+        expect(st.replaceableUntil).toBe(new Date(hop - SHARE_HOP_GUARD_MS).toISOString());
+        continue;
+      }
+      const message = expectError(started, 'CRAWL_RUNNING').message;
+      expect(message).toBe(SHARE_WAIT_ENDING_REFUSAL);
+      expect(message).not.toContain('in a minute');
+      expect(h.enqueued).toEqual([]);
+    }
   });
 
   it('the old run written back while the new one was queued: CRAWL_RUNNING with its own message, and the old run keeps its wait record', async () => {

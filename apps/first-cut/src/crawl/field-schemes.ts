@@ -11,7 +11,8 @@
 //      GET /rest/api/3/issuetypescheme/mapping?issueTypeSchemeId=... (the schemes in use, batches of 50, paged 50) ->
 //      projectWorkTypes. A company-managed project with no row uses the default issue type scheme 10000; a
 //      team-managed project offers the issue types scoped to it.
-//   4. Per scheme: GET /config/fieldschemes/{id}/projects (paged; rows with deleted:true are dropped; a deleted:false row
+//   4. Per scheme: GET /config/fieldschemes/{id}/projects (paged, each page overlapping the one before by one place, as
+//      is /fields: pageOffsetOverlapping; rows with deleted:true are dropped; a deleted:false row
 //      the projects stage did not record is dropped from projectIds but warned about, one warning per project (see
 //      unseenProjectWarning): the app may lack Browse permission there, or the project is archived or new, and the scheme
 //      is still in use) and GET /config/fieldschemes/{id}/fields (paged; system fields and custom fields the
@@ -50,7 +51,7 @@ import { FIELD_SCHEMES_SEEN_WARNING_START } from '../impact/schemes-site';
 import type { StageContext, StageRunner } from './stage';
 import {
   EXPERIMENTAL_API, SKIP_MARKER, SKIP_MODEL_MARKER, asArr, asObj, bool, chunks, collectItem, cursorIndex, droppedWarningCount, fetchOpts, idStr, isCustomFieldId,
-  isItemMissOrForbidden, isSkipStatus, mergeByKey, num, str, uniq,
+  isItemMissOrForbidden, isSkipStatus, mergeByKey, num, pageOffsetOverlapping, str, uniq,
 } from './shared';
 
 export const SCHEME_PAGE = 100;
@@ -301,7 +302,6 @@ interface SchemeRead {
  * items, or null when the scheme answered 404 (it is gone; the caller leaves it out). Any other error propagates.
  */
 async function readScheme(ctx: StageContext, scheme: FieldSchemeRec, liveProjects: ReadonlySet<string>, knownFields: ReadonlySet<string>): Promise<SchemeRead | null> {
-  const o = fetchOpts(ctx);
   const base = `${LIST_PATH}/${encodeURIComponent(scheme.id)}`;
   let gone = false;
   // the default scheme cannot have been deleted, so its 404 is not a miss: it fails the stage (schemeReadsUnavailableError)
@@ -317,7 +317,15 @@ async function readScheme(ctx: StageContext, scheme: FieldSchemeRec, liveProject
   scheme.projectIds = [];
   scheme.fieldIds = [];
 
-  const projectRows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, `${base}/projects`, SCHEME_PAGE, o, EXPERIMENTAL_API), warning(`${base}/projects`), missed(`${base}/projects`));
+  // Both lists overlap each page with the page before (pageOffsetOverlapping): a project or field taken out of the scheme
+  // between two pages moves every later one up a place, and the one that moved onto the page already read would read as
+  // not in the scheme (for a field: in no field scheme and available nowhere, when no other scheme holds it).
+  const projectRows = await collectItem<unknown>(
+    ctx,
+    pageOffsetOverlapping<unknown>(ctx, 'fieldSchemes', `${base}/projects`, SCHEME_PAGE, (raw) => idStr(asObj(raw)?.['id']), EXPERIMENTAL_API),
+    warning(`${base}/projects`),
+    missed(`${base}/projects`),
+  );
   if (gone) return null;
   const projectIds: string[] = [];
   const unseen: { id: string; key: string | null }[] = [];
@@ -338,7 +346,12 @@ async function readScheme(ctx: StageContext, scheme: FieldSchemeRec, liveProject
   }
   scheme.projectIds = projectIds;
 
-  const fieldRows = await collectItem<unknown>(ctx, pageOffset<unknown>(ctx.fetch, `${base}/fields`, SCHEME_PAGE, o, EXPERIMENTAL_API), warning(`${base}/fields`), missed(`${base}/fields`));
+  const fieldRows = await collectItem<unknown>(
+    ctx,
+    pageOffsetOverlapping<unknown>(ctx, 'fieldSchemes', `${base}/fields`, SCHEME_PAGE, (raw) => str(asObj(raw)?.['fieldId']), EXPERIMENTAL_API),
+    warning(`${base}/fields`),
+    missed(`${base}/fields`),
+  );
   if (gone) return null;
   // warned only once the scheme is known to be kept (a scheme gone on /fields is left out with its own warning)
   for (const u of unseen) ctx.warn(unseenProjectWarning(scheme, u.id, u.key));

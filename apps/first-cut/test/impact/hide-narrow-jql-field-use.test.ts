@@ -110,7 +110,7 @@ describe('a JQL text that covers most of a large site gets a short sentence', ()
   it('narrowContext keeping ITS: the dropped projects are capped at 8 keys and "N more projects"', () => {
     const f = row(impactOf(largeSite(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.ITS] }), '20010');
     expect(f.effect).toBe('MAY_CHANGE');
-    expect(f.consequence).toContain('and 295 more projects');
+    expect(f.consequence).toContain('and 294 more projects');
     expect(f.consequence.length).toBeLessThan(400);
     expect(summaryFits(f.summary)).toBe(true);
   });

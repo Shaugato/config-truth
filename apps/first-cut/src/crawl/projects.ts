@@ -1,10 +1,14 @@
-// Stage `projects`. Calls GET /rest/api/3/project/search (paged, 100 per page). Writes `projects`.
-import { pageOffset } from '../jira/fetch';
+// Stage `projects`. Calls GET /rest/api/3/project/search (paged, 100 per page, Jira's default order by key). Writes
+// `projects`. Each page after the first overlaps the page before by one place and is taken only when it holds a project
+// already read (pageOffsetOverlapping): a project trashed or archived between two pages moves every later project up
+// one place, and without the check the one that moved onto the page already read would never be recorded, and every
+// stage and report that reads the project list would leave it out.
 import type { ProjectRec } from '../model/types';
 import type { StageRunner } from './stage';
-import { asObj, bool, collectFirstCall, fetchOpts, idStr, str } from './shared';
+import { asObj, bool, collectFirstCall, idStr, pageOffsetOverlapping, str } from './shared';
 
 const PAGE = 100;
+export const PROJECT_SEARCH_PATH = '/rest/api/3/project/search';
 
 export function parseProject(raw: unknown): ProjectRec | null {
   const o = asObj(raw);
@@ -26,7 +30,7 @@ export const projectsStage: StageRunner = {
     const raw = await collectFirstCall<unknown>(
       ctx,
       'projects',
-      pageOffset<unknown>(ctx.fetch, '/rest/api/3/project/search', PAGE, fetchOpts(ctx)),
+      pageOffsetOverlapping<unknown>(ctx, 'projects', PROJECT_SEARCH_PATH, PAGE, (raw) => idStr(asObj(raw)?.['id'])),
       'the app may not browse projects on this site',
     );
     const projects: ProjectRec[] = [];

@@ -31,7 +31,8 @@ describe('index on a field-schemes snapshot', () => {
   });
 
   it('keeps the context rule on field-configuration and unknown snapshots', () => {
-    expect(buildIndex(quillbrookSnapshot()).fieldProjectIds(F.severity)).toEqual([P.ITS, P.APPS, P.PAPI, P.PDASH]);
+    // PDASH is team-managed there: a global context does not reach it
+    expect(buildIndex(quillbrookSnapshot()).fieldProjectIds(F.severity)).toEqual([P.ITS, P.APPS, P.PAPI]);
     const unknown = fs();
     unknown.stages.fieldSchemes = { ...unknown.stages.fieldSchemes, status: 'failed' };
     expect(buildIndex(unknown).fieldProjectIds(QF.severity)).toEqual([QP.APPS, QP.ITS, QP.PAPI, QP.PDASH]);
@@ -184,7 +185,8 @@ describe('hide, narrowContext and fieldOptions on a field-schemes site', () => {
     expect(o.fieldModel).toBe('fieldConfigurations');
     expect(o.fieldConfigs.map((c) => c.id)).toEqual(['10401', '10400']);
     expect(o.fieldSchemes).toEqual([]);
-    expect(o.projects.map((p) => p.key)).toEqual(['APPS', 'ITS', 'PAPI', 'PDASH']);
+    // PDASH is team-managed: the global context does not reach it, so it is not offered
+    expect(o.projects.map((p) => p.key)).toEqual(['APPS', 'ITS', 'PAPI']);
   });
 
   it('fieldSummaries: project reach comes from the schemes (-1 only when every project has the field)', () => {

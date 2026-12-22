@@ -294,9 +294,11 @@ describe('main', () => {
 
     // impact reports only for the seeded names present (Severity), unless --all
     const sev = join(out, 'impact', 'customfield_10001');
-    for (const f of ['options.json', 'valueCount.json', 'delete.json', 'rename.json', 'narrowContext-keep-DEV.json', 'narrowContext-keep-SUP.json', 'narrowContext-keep-OPS.json', 'narrowContext-keep-none.json']) {
+    for (const f of ['options.json', 'valueCount.json', 'delete.json', 'rename.json', 'narrowContext-keep-DEV.json', 'narrowContext-keep-SUP.json', 'narrowContext-keep-none.json']) {
       expect(existsSync(join(sev, f)), f).toBe(true);
     }
+    // OPS is team-managed in the fake site: Severity's global context does not reach it, so no narrowing keeps it
+    expect(existsSync(join(sev, 'narrowContext-keep-OPS.json'))).toBe(false);
     expect(existsSync(join(out, 'impact', 'customfield_10002'))).toBe(false);
     expect(readJson(join(sev, 'valueCount.json'))).toMatchObject({ count: 7, jql: 'cf[10001] is not EMPTY' });
     const del = readJson(join(sev, 'delete.json')) as { headline: string; change: unknown; totals: { BREAKS: number } };

@@ -565,9 +565,10 @@ export function contextsReadIn(meta: Pick<StageMeta, 'status' | 'warnings'> | un
 }
 
 /**
- * The projects the field's contexts reach, as the engine counts them (src/impact/index.ts contextProjectIds): every
- * project when a context is global, else every id a context lists, also ids the snapshot's project list lacks (an
- * archived project, or one the app cannot browse). Null when the snapshot has no context list.
+ * The projects the field's contexts list, and whether a context is global (src/impact/index.ts contextProjectIds counts
+ * a global context as reaching every company-managed project, and narrowContextRefusal does the same): every id a
+ * context lists, also ids the snapshot's project list lacks (an archived project, or one the app cannot browse). Null
+ * when the snapshot has no context list.
  */
 function contextReach(snapshot: Partial<Pick<Snapshot, 'contexts'>>, fieldId: string): { global: boolean; ids: Set<string> } | null {
   if (snapshot.contexts === undefined) return null;
@@ -616,7 +617,8 @@ export function configLacksFieldRefusal(configName: string, fieldName: string): 
 /**
  * Why a narrowContext keeping `keep` is not a narrowing the engine can judge, or null when it is. Every kept id must be
  * a project in the snapshot. When the snapshot knows the field's contexts: every kept project must be one the field
- * reaches today (every project when a context is global, else the contexts' projects), and, with no global context,
+ * reaches today (every company-managed project, and any project a context lists, when a context is global; else the
+ * contexts' projects), and, with no global context,
  * the change must drop at least one of them (keeping all of them changes nothing). A global context made into one for
  * every project is a change (a project created later no longer gets the field), so it is judged.
  */
@@ -636,7 +638,10 @@ export function narrowContextRefusal(
   if (field === undefined || snapshot.contexts === undefined || projects === undefined || !contextsKnown(snapshot, field.id)) return null;
   const contexts = snapshot.contexts.filter((c) => c.fieldId === field.id);
   const global = contexts.some((c) => c.isGlobalContext);
-  const reach = global ? projects.map((p) => p.id) : projects.map((p) => p.id).filter((id) => contexts.some((c) => c.projectIds.includes(id)));
+  const listed = projects.map((p) => p.id).filter((id) => contexts.some((c) => c.projectIds.includes(id)));
+  // a global context reaches the company-managed projects only (a team-managed project keeps its own fields), plus
+  // any project a context lists, as the engine counts it (src/impact/index.ts contextProjectIds)
+  const reach = global ? projects.filter((p) => !p.simplified || listed.includes(p.id)).map((p) => p.id) : listed;
   // contexts that list only projects the snapshot lacks: keeping none is a change (it removes the field from those)
   if (!global && reach.length === 0 && !(keep.length === 0 && unlistedContextProjectIds(snapshot, field.id).length > 0)) {
     return `No context of "${field.name}" reaches a project in the snapshot, so there is nothing to restrict.`;
@@ -843,6 +848,13 @@ export type FieldOptionsAnswer = FieldOptions & {
    * scheme does not hold it (src/impact/outside-schemes.ts; some product fields). Empty otherwise.
    */
   outsideSchemeProjectKeys?: string[];
+  /**
+   * field-configuration and unknown snapshots: set when the field has a global context and its reach leaves out a
+   * team-managed project the snapshot records (pageFieldSummaries): how many team-managed projects the reach holds
+   * (those a context lists). summary.projectReach then counts the reach, and the page says "All company-managed
+   * projects (global context)". Absent otherwise.
+   */
+  globalContextTeamManaged?: number;
 };
 
 export function workTypesByScheme(snapshot: Pick<Snapshot, 'fieldSchemes' | 'workTypes' | 'projectWorkTypes'>): Record<string, string[]> {
@@ -911,10 +923,12 @@ export function fieldOptionsAnswerOf(snapshot: Snapshot, fieldId: string): Field
   const outside = new Set(outsideSchemeProjectIds(snapshot, fieldId, ix));
   const outsideKeys = options.projects.filter((p) => outside.has(p.id)).map((p) => p.key);
   const unplaced = list.unplaced[fieldId];
+  const teamManaged = list.globalContextTeamManaged[fieldId];
   return {
     ...answer,
     outsideSchemeProjectKeys: outsideKeys,
     ...(unplaced !== undefined ? { availabilityUnplaced: unplaced } : {}),
+    ...(teamManaged !== undefined ? { globalContextTeamManaged: teamManaged } : {}),
     ...(summary !== undefined ? { summary } : {}),
   };
 }
@@ -1516,6 +1530,11 @@ export interface PageFieldSummaries {
   unplaced: Record<string, UnplacedState>;
   /** field id -> OutsideSchemeReach, for the fields Jira lists in some project outside its field scheme */
   outsideReach: Record<string, OutsideSchemeReach>;
+  /**
+   * field id -> how many team-managed projects its reach holds, for the fields with a global context whose reach leaves
+   * out a team-managed project (field-configuration and unknown snapshots; the answers' globalContextTeamManaged)
+   */
+  globalContextTeamManaged: Record<string, number>;
 }
 
 /** src/impact/full-text.ts fullTextClause (a test passes one that counts its calls). */
@@ -1602,6 +1621,13 @@ function unionSize(large: ReadonlySet<string>, ...small: ReadonlySet<string>[]):
  *   "No projects (in no field scheme)" for it;
  * - a field Jira lists in a project outside that project's field scheme: `outsideReach` splits the reach, so the Reach
  *   cell does not credit the field schemes with those projects;
+ * - a field with a global context on a snapshot that is not of a field-schemes site and records a team-managed project:
+ *   a global context reaches every company-managed project and only the team-managed projects a context lists
+ *   (src/impact/index.ts contextProjectIds, as the delete data row, the context row and field.options count it), so the
+ *   reach is that count instead of fieldSummaries' -1 when it leaves a project out, and `globalContextTeamManaged`
+ *   says how many team-managed projects it holds, so the Reach cell reads "All company-managed projects (global
+ *   context)" and never "All projects" (when the snapshot records no company-managed project the reach equals that
+ *   count, and the cell says the global context reaches none: ui/src/format.ts companyManagedReachLabel);
  * - a free-text custom field (src/impact/full-text.ts): the filters and boards its delete report lists for their
  *   `text ~` or `textFields ~` search (fullTextSearches) are counted with its filters and boards (a board counts once,
  *   as for a reference by name). The searches are found once per snapshot, not once per field, and the references and
@@ -1614,7 +1640,10 @@ export function pageFieldSummaries(snapshot: Snapshot, ix: SnapshotIndex = build
   const base = fieldSummaries(snapshot);
   const unplaced: Record<string, UnplacedState> = {};
   const outsideReach: Record<string, OutsideSchemeReach> = {};
+  const globalContextTeamManaged: Record<string, number> = {};
   const outside = ix.fieldModel === 'fieldSchemes' ? outsideAvailability(snapshot).byField : new Map<string, Set<string>>();
+  // the team-managed projects the snapshot records, where the field schemes do not decide (contexts do)
+  const teamManaged = ix.schemesSite ? new Set<string>() : new Set(snapshot.projects.filter((p) => p.simplified).map((p) => p.id));
   const refs = fieldRefLookup(snapshot);
   const fullText = fullTextSearches(snapshot, clauseOf);
   const anyFullText = fullText.filters.size > 0 || fullText.boards.size > 0;
@@ -1646,6 +1675,13 @@ export function pageFieldSummaries(snapshot: Snapshot, ix: SnapshotIndex = build
       const out = ids.filter((p) => listed.has(p) && !heldIn(id, p)).length;
       if (out > 0) outsideReach[id] = { schemes, outside: out, other: ids.length - schemes - out };
     }
+    if (teamManaged.size > 0 && ix.contextsOf(id).some((c) => c.isGlobalContext)) {
+      const reach = ix.fieldProjectIds(id);
+      if (reach.length < projectCount) {
+        globalContextTeamManaged[id] = reach.filter((p) => teamManaged.has(p)).length;
+        if (next.projectReach !== reach.length) next = { ...next, projectReach: reach.length };
+      }
+    }
     if (anyFullText && isFreeTextField(summary.field)) {
       const counted = countedFiltersAndBoards(refs, id);
       const filters = unionSize(fullText.filters, counted.filters);
@@ -1659,7 +1695,7 @@ export function pageFieldSummaries(snapshot: Snapshot, ix: SnapshotIndex = build
     return next;
   });
   if (resort && onlyFieldId === undefined) fields.sort((a, b) => b.dependents - a.dependents || a.field.name.localeCompare(b.field.name));
-  return { fields, unplaced, outsideReach };
+  return { fields, unplaced, outsideReach, globalContextTeamManaged };
 }
 
 /** The ids of the projects where Jira lists the field outside that project's field scheme and the reach counts it. */
@@ -1733,18 +1769,20 @@ export function fieldsListPage(
     alsoUsed: Record<string, Exclude<IdleSchemeUse, 'none'>>;
     unplaced?: Record<string, UnplacedState>;
     outsideReach?: Record<string, OutsideSchemeReach>;
+    globalContextTeamManaged?: Record<string, number>;
   },
   offset: number,
   budget: number = FIELDS_LIST_ANSWER_BUDGET,
 ): AnswerOf<'fields.list'> {
   const total = fields.length;
   // the answer's frame at its largest: the numbers at their longest, the maps empty
-  let size = jsonBytes({ asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, unplacedAvailability: {}, outsideSchemeReach: {}, total: Number.MAX_SAFE_INTEGER, nextOffset: Number.MAX_SAFE_INTEGER });
+  let size = jsonBytes({ asOf, fields: [], idleSchemeUse: {}, unseenSchemeUseOfUsedFields: {}, unplacedAvailability: {}, outsideSchemeReach: {}, globalContextTeamManaged: {}, total: Number.MAX_SAFE_INTEGER, nextOffset: Number.MAX_SAFE_INTEGER });
   const page: FieldSummary[] = [];
   const idleSchemeUse: Record<string, IdleSchemeUse> = {};
   const usedToo: Record<string, Exclude<IdleSchemeUse, 'none'>> = {};
   const unplaced: Record<string, UnplacedState> = {};
   const outsideReach: Record<string, OutsideSchemeReach> = {};
+  const teamManaged: Record<string, number> = {};
   const entry = (id: string, value: unknown): number => (value !== undefined ? jsonBytes(id) + jsonBytes(value) + 2 : 0);
   let i = Math.min(offset, total);
   for (; i < total; i++) {
@@ -1754,8 +1792,9 @@ export function fieldsListPage(
     const also = maps.alsoUsed[id];
     const open = maps.unplaced?.[id];
     const split = maps.outsideReach?.[id];
+    const tm = maps.globalContextTeamManaged?.[id];
     // the summary and a comma, and each map entry ("id":value and a comma)
-    const cost = jsonBytes(f) + 1 + entry(id, idle) + entry(id, also) + entry(id, open) + entry(id, split);
+    const cost = jsonBytes(f) + 1 + entry(id, idle) + entry(id, also) + entry(id, open) + entry(id, split) + entry(id, tm);
     if (page.length > 0 && size + cost > budget) break;
     size += cost;
     page.push(f);
@@ -1763,6 +1802,7 @@ export function fieldsListPage(
     if (also !== undefined) usedToo[id] = also;
     if (open !== undefined) unplaced[id] = open;
     if (split !== undefined) outsideReach[id] = split;
+    if (tm !== undefined) teamManaged[id] = tm;
   }
   return {
     asOf,
@@ -1771,6 +1811,7 @@ export function fieldsListPage(
     unseenSchemeUseOfUsedFields: usedToo,
     unplacedAvailability: unplaced,
     outsideSchemeReach: outsideReach,
+    globalContextTeamManaged: teamManaged,
     total,
     ...(i < total ? { nextOffset: i } : {}),
   };
@@ -1779,7 +1820,7 @@ export function fieldsListPage(
 /** The fields.list answer from `offset`, as the resolver and the fixture transport send it (pageFieldSummaries). */
 export function fieldsListAnswerOf(snapshot: Snapshot, offset: number, budget: number = FIELDS_LIST_ANSWER_BUDGET): AnswerOf<'fields.list'> {
   const list = pageFieldSummaries(snapshot);
-  return fieldsListPage(snapshot.asOf, list.fields, { ...idleSchemeUseMaps(snapshot), unplaced: list.unplaced, outsideReach: list.outsideReach }, offset, budget);
+  return fieldsListPage(snapshot.asOf, list.fields, { ...idleSchemeUseMaps(snapshot), unplaced: list.unplaced, outsideReach: list.outsideReach, globalContextTeamManaged: list.globalContextTeamManaged }, offset, budget);
 }
 
 // ---------- the field.impact answer, kept under Forge's invoke answer limit ----------

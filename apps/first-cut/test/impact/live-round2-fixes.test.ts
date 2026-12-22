@@ -85,7 +85,7 @@ describe('5. removeFromScreen x a required-field validator on that transition sc
   it('BREAKS says "from Jira\'s screens" and that a REST edit can still set the field (E5)', () => {
     const start = items(impactOf(fs(), QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident }), 'workflows').find((i) => i.objectId === `${WORKFLOW}/21`);
     expect(start).toMatchObject({ effect: 'BREAKS', rule: 'F-30', projectKeys: ['APPS', 'ITS'] });
-    expect(start?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Start work" from Jira\'s screens in APPS, ITS: the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
+    expect(start?.consequence).toBe('Issues without a value in "Severity" can no longer complete transition "Start work" from Jira\'s screens in APPS, ITS: the field it requires is no longer on the transition\'s screen, and no other edit screen there holds it; a REST edit can still set it first in APPS (Jira accepted a REST edit of a field on no screen that the project\'s field scheme required), and may in ITS (not tested for a field the project\'s field scheme leaves optional)');
   });
 
   it('where another edit screen still holds the field, the value can be set there first: MAY_CHANGE', () => {
@@ -95,7 +95,7 @@ describe('5. removeFromScreen x a required-field validator on that transition sc
     s.screenSchemes.push({ id: '10099', name: 'Incident edit scheme', screens: { default: '10099', create: null, edit: null, view: null }, issueTypeScreenSchemeIds: ['10044'] });
     const start = items(impactOf(s, QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident }), 'workflows').find((i) => i.objectId === `${WORKFLOW}/21`);
     expect(start).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-30' });
-    expect(start?.consequence).toBe('Transition "Start work" no longer shows "Severity" on its screen, so issues without a value must get one first on another edit screen ("Incident edit screen") in APPS, ITS; which work type uses which screen scheme is not read');
+    expect(start?.consequence).toBe('Transition "Start work" no longer shows "Severity" on its screen, so issues without a value must get one first on another edit screen ("Incident edit screen") in APPS, ITS; which work type uses which screen scheme is read by the crawl but not kept');
   });
 });
 

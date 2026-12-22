@@ -104,9 +104,12 @@ describe('boards: a list that alone costs the points checkpoint', () => {
     expect(st?.stages.boards.count).toBe(n);
     expect((await store.readArray(runId, 'boards')).filter((b) => b.filterId === '100')).toHaveLength(n);
     expect(invocations).toBeLessThanOrEqual(maxInvocations);
-    // the software list (n/50 pages) and the service-desk list, once
-    expect(site.listCalls()).toBe(Math.ceil(n / 50) + 1);
-    const onePass = Math.ceil(n / 50) + n + 1 + 3 * n;
+    // the software list (pages of 50, each after the first starting at the last board of the page before) and the
+    // service-desk list, once
+    const listPages = 1 + Math.ceil((n - 50) / 49);
+    expect(site.listCalls()).toBe(listPages + 1);
+    // (a list page costs 1 point plus 1 per board on it: the overlapping board costs one more point per page)
+    const onePass = listPages + n + (listPages - 1) + 1 + 3 * n;
     expect(site.points()).toBe(onePass);
     // and each invocation after the first read about CHECKPOINT_POINTS of boards, not one board
     expect(invocations).toBeGreaterThan(1);

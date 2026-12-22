@@ -55,7 +55,7 @@ import type { FieldOptionsAnswer, RequiredInScope, UnpackedImpactReport, ValueCo
 import { BAD_REQUEST, FIELD_NAME_MAX, LOCKED_CONTEXT_REFUSAL, LOCKED_FIELD_REFUSAL, VALUE_COUNT_SCOPE, renameRefusal, valueCountNoteAsksRetry } from '../../../src/resolver-deps';
 import { EffectBadge, Empty, ErrorNotice, LinkButton, Loading, NotCoveredList, Notice, Prose, RuleTag } from '../components';
 import {
-  EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
+  EFFECTS, EFFECT_CLASS, EFFECT_LABEL, KINDS_BY_MODEL, andList, changeLabel, changeLabelFull, companyManagedReachLabel, countText, countsSummary, fieldTypeLabel, formatDateTime, kindLabel, keysColumnClass,
   idleSchemesPhrase, idleSchemeUseNote, keptLine, ownSchemeWords, unplacedFieldNote, UNPLACED_MORE_NOTE, lastUsedPhrase, linkTooLong, noLinkReason, openableUrl, noProjectText, noSchemeReason, plural, projectKeysText, reachCountLabel, reachLabel, readableDates, schemesUnreadReachLabel, reportTiles, requirementDirections, trimmedNotice, requirementSplit, schemeBlock,
   rowKeysText, schemeChangeSentence, schemeCoversEveryProject, schemeHoldDetail, schemeOptionLabel, schemeState, searchOfLink, siteUrl, withWorkTypeNames, workTypeListText,
 } from '../format';
@@ -117,7 +117,7 @@ export function onlyUnlistedReason(n: number): string {
 function normaliseOptions(
   v: FieldOptions | null,
 ): (FieldOptions &
-  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme' | 'liveDescription' | 'availabilityUnplaced'>> &
+  Partial<Pick<FieldOptionsAnswer, 'workTypesByScheme' | 'liveDescription' | 'availabilityUnplaced' | 'globalContextTeamManaged'>> &
   Pick<FieldOptionsAnswer, 'workTypeRequiredByScheme' | 'liveProjectCount' | 'liveProjectKeys' | 'hasGlobalContext' | 'contextsKnown' | 'unlistedContextProjectIds' | 'unreachedConfigIds' | 'idleSchemes' | 'schemesUnread'> &
   { outsideSchemeProjectKeys: string[] }) | null {
   if (!v) return null;
@@ -196,6 +196,8 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
   const baseReport: ImpactReport | null = baseline.load.state === 'ok' ? baseline.load.value : null;
 
   const opts = useMemo(() => normaliseOptions(options.load.state === 'ok' ? options.load.value : null), [options.load]);
+  /** how many team-managed projects the reach of a global-context field holds, when that reach leaves one out (the lede) */
+  const globalTeamManaged = opts?.globalContextTeamManaged;
   /**
    * the field's description as Jira holds it now (field.options reads it live; the app stores none): undefined while
    * the options load, or when the read failed, and then no Description row is shown
@@ -588,9 +590,15 @@ export function FieldPage({ transport, fieldId, fieldName, baseUrl, siteReading 
               // field configurations, or a model the snapshot does not record: contexts decide where the field is available
               // (with the model unknown the count is still the contexts', said with the model left open)
               <>
-                {model === 'unknown' ? reachCountLabel(summary.projectReach) : reachLabel(summary.projectReach, model)}
-                {summary.projectReach > 0 && unlisted.length > 0 ? ` (${unlisted.length} the app cannot see)` : ''}
-                {summary.field.contextsCount !== null ? ` through ${plural(summary.field.contextsCount, 'context')}` : ''}
+                {/* a global context whose reach leaves out a team-managed project: every company-managed project, never "All
+                    projects"; the label places "through N contexts" itself, before its team-managed clause */}
+                {model === 'unknown'
+                  ? reachCountLabel(summary.projectReach)
+                  : globalTeamManaged !== undefined
+                    ? companyManagedReachLabel(globalTeamManaged, summary.projectReach, summary.field.contextsCount)
+                    : reachLabel(summary.projectReach, model)}
+                {summary.projectReach > 0 && unlisted.length > 0 && globalTeamManaged === undefined ? ` (${unlisted.length} the app cannot see)` : ''}
+                {summary.field.contextsCount !== null && (globalTeamManaged === undefined || model === 'unknown') ? ` through ${plural(summary.field.contextsCount, 'context')}` : ''}
                 {model === 'unknown' ? ' (field model not known)' : ''}
               </>
             ) : options.load.state === 'error' ? (

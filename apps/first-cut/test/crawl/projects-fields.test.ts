@@ -105,8 +105,9 @@ describe('fields stage', () => {
     expect(await fieldsStage.run(second.ctx)).toEqual({ done: true, count: 3 });
     expect(await second.ctx.read('fields')).toEqual(FIELDS);
     expect(await second.ctx.read('systemFields')).toEqual(SYSTEM_FIELDS);
-    // the resume takes its first page from before the cursor (here 0), where a stored field sits
-    expect(jira.calls.slice(1).map(decodeURIComponent)).toEqual([`${FIELD_SEARCH}&startAt=0&maxResults=50`, `${FIELD_SEARCH}&startAt=2&maxResults=50`, '/rest/api/3/field']);
+    // the resume takes its first page from before the cursor (here 0), where a stored field sits, and its next page
+    // from the last field of the page before
+    expect(jira.calls.slice(1).map(decodeURIComponent)).toEqual([`${FIELD_SEARCH}&startAt=0&maxResults=50`, `${FIELD_SEARCH}&startAt=1&maxResults=50`, '/rest/api/3/field']);
     expect(second.warnings).toEqual([]);
   });
 

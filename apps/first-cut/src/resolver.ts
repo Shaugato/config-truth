@@ -34,6 +34,7 @@ import type { JiraFetch } from './jira/fetch';
 import type { AutomationImport, CrawlStatus, Snapshot, Stage } from './model/types';
 import { STAGES, emptySnapshot, numericFieldId } from './model/types';
 import type { KvsLike } from './store/kvs';
+import { outsideSchemeWarning } from './impact/outside-schemes';
 import { StoredValueIncompleteError } from './store/snapshot-store';
 import type { ArrayKey, CrawlWait, SnapshotStore } from './store/snapshot-store';
 import {
@@ -249,7 +250,8 @@ export const SHARE_REPLACE_MARGIN_MS = 2 * 60 * 1000;
  */
 export async function shareWaitReplaceable(store: Pick<SnapshotStore, 'getCrawlWait' | 'getExpectedEvent'>, status: CrawlStatus | null, now: Date): Promise<boolean> {
   const wait = await shareWaitOf(store, status);
-  return wait !== null && wait.until - now.getTime() > SHARE_REPLACE_MARGIN_MS;
+  // not near the run's next wait event either (shareReplaceState, SHARE_HOP_GUARD_MS)
+  return wait !== null && status !== null && shareReplaceState(status, wait.until, now).replaceable;
 }
 
 /**
@@ -283,7 +285,8 @@ function shareWaitingStages(status: CrawlStatus): Stage[] {
 
 /**
  * The CRAWL_RUNNING refusal of Start a new crawl (crawl.start `fresh`) for a run that waits on this site's share but
- * whose wait ends within SHARE_REPLACE_MARGIN_MS: it goes on by itself in a moment, so it is no longer replaced.
+ * whose wait ends within SHARE_REPLACE_MARGIN_MS: it goes on by itself in a moment, so it is no longer replaced. Also
+ * from half a minute before its last wait event when that event leaves no replace window after it (shareWindowEndsAtHop).
  */
 export const SHARE_WAIT_ENDING_REFUSAL =
   'The crawl is about to go on by itself after its wait for the next hour, so it can no longer be replaced. Wait for it to finish.';
@@ -315,6 +318,96 @@ export function nextShareHopDueMs(status: CrawlStatus, until: number): number | 
  */
 export const SHARE_WAIT_HOP_REFUSAL =
   'The waiting crawl is about to record its wait again, so it cannot be replaced right now. Try Start a new crawl again in a minute.';
+
+/**
+ * How long after it was due a wait event of a share-waiting run that has not been handled counts as late (its lastEventAt
+ * has not moved on). A delayed event is normally handled within seconds of its time; one this late may never come (a
+ * lost event), and the run then stays live, and not replaceable, until STALE_RUN_MS after its last event.
+ */
+export const SHARE_HOP_LATE_MS = 60 * 1000;
+
+/**
+ * How long after the next wait event is due the page reads crawl.status again to see Start a new crawl offered again
+ * (crawl.status `replaceCheckAt`): time for the event to be handled.
+ */
+export const SHARE_HOP_READ_MARGIN_MS = 20 * 1000;
+
+/**
+ * True when a share-waiting run's next wait event, due at `hop` (ms since the epoch), leaves no replace window after it:
+ * the wait (until `until`) ends SHARE_REPLACE_MARGIN_MS or less after the page reads the status again once the event is
+ * handled (`hop` plus SHARE_HOP_READ_MARGIN_MS). The window that closes for that event then closes for good: the run goes
+ * on by itself when its wait ends. Hops are MAX_EVENT_DELAY_S apart, so this is the last hop of some waits.
+ */
+export function shareWindowEndsAtHop(hop: number, until: number): boolean {
+  return until - SHARE_REPLACE_MARGIN_MS <= hop + SHARE_HOP_READ_MARGIN_MS;
+}
+
+/** The part of the crawl.status answer that says whether, and until when, Start a new crawl replaces a share-waiting run. */
+export type ShareReplaceState = Pick<AnswerOf<'crawl.status'>, 'replaceable' | 'replaceableUntil' | 'replaceHeld' | 'nextCheckAt' | 'replaceCheckAt' | 'staleAt'> & { replaceable: boolean };
+
+/**
+ * Whether Start a new crawl (crawl.start `fresh`) replaces `status`, a live run waiting on this site's share until `until`
+ * (ms since the epoch), at `now`, and what the page needs to keep its button right without reading the status more often:
+ * - replaceable until the earlier of the wait's end less SHARE_REPLACE_MARGIN_MS and SHARE_HOP_GUARD_MS before the run's
+ *   next wait event (nextShareHopDueMs). When the window closes for that event, `nextCheckAt` and `replaceCheckAt` (the
+ *   event's time plus SHARE_HOP_READ_MARGIN_MS) say when it reopens;
+ * - held ('due') from SHARE_HOP_GUARD_MS before that event until SHARE_HOP_LATE_MS after it, while it has not been
+ *   handled. `replaceCheckAt`: when the page reads the status again;
+ * - held ('late') after that: the event may never come. `staleAt`: when the run counts as stalled (its last event plus
+ *   STALE_RUN_MS), and a new crawl can be started; the page reads the status again then;
+ * - not replaceable, and not held, within SHARE_REPLACE_MARGIN_MS of the wait's end (it goes on by itself) or when the
+ *   run's lastEventAt is not a time;
+ * - when the next wait event comes so near the wait's end that no window is left once it is handled
+ *   (shareWindowEndsAtHop): replaceable until SHARE_HOP_GUARD_MS before the event with no `nextCheckAt` or
+ *   `replaceCheckAt` (nothing is offered again), and from then on not replaceable and not held, as within the margin.
+ * crawl.status answers this and crawl.start refuses on the same terms, so the page never offers a start that is refused.
+ */
+export function shareReplaceState(status: CrawlStatus, until: number, now: Date): ShareReplaceState {
+  const t = now.getTime();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const end = until - SHARE_REPLACE_MARGIN_MS;
+  if (end <= t) return { replaceable: false };
+  const hop = nextShareHopDueMs(status, until);
+  if (hop === null) return { replaceable: false };
+  const guardFrom = hop - SHARE_HOP_GUARD_MS;
+  // the window opens again after the event only when the wait still ends more than SHARE_REPLACE_MARGIN_MS after the
+  // page reads the status again (replaceCheckAt): otherwise it closes for good at the event's guard (shareWindowEndsAtHop)
+  const reopens = !shareWindowEndsAtHop(hop, until);
+  if (t < guardFrom) {
+    if (end <= guardFrom) return { replaceable: true, replaceableUntil: iso(end) };
+    if (!reopens) return { replaceable: true, replaceableUntil: iso(guardFrom) };
+    return { replaceable: true, replaceableUntil: iso(guardFrom), nextCheckAt: iso(hop), replaceCheckAt: iso(hop + SHARE_HOP_READ_MARGIN_MS) };
+  }
+  // from the event's guard to the margin before the wait's end: nothing to offer again, the run goes on by itself
+  if (!reopens) return { replaceable: false };
+  if (t < hop + SHARE_HOP_LATE_MS) {
+    const again = t < hop + SHARE_HOP_READ_MARGIN_MS ? hop + SHARE_HOP_READ_MARGIN_MS : hop + SHARE_HOP_LATE_MS;
+    return { replaceable: false, replaceHeld: 'due', nextCheckAt: iso(hop), replaceCheckAt: iso(again) };
+  }
+  // nextShareHopDueMs is null when lastEventAt is not a time, so it is one here
+  const stale = Date.parse(status.lastEventAt ?? '') + STALE_RUN_MS;
+  return { replaceable: false, replaceHeld: 'late', nextCheckAt: iso(hop), staleAt: iso(stale), replaceCheckAt: iso(stale + 1000) };
+}
+
+/** `ms` as HH:MM UTC, with the date when it is not the UTC date of `now`; rounded up to the minute when `up`. */
+function utcMinute(ms: number, now: Date, up = false): string {
+  const m = up ? Math.ceil(ms / 60_000) * 60_000 : Math.floor(ms / 60_000) * 60_000;
+  const iso = new Date(m).toISOString();
+  const hm = `${iso.slice(11, 16)} UTC`;
+  return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? hm : `${hm} on ${iso.slice(0, 10)}`;
+}
+
+/**
+ * The CRAWL_RUNNING refusal of Start a new crawl while the waiting run's wait event, due at `nextCheckAt`, is more than
+ * SHARE_HOP_LATE_MS late (shareReplaceState 'late'). `staleAt`: when the run counts as stalled.
+ */
+export function shareWaitLateRefusal(nextCheckAt: string, staleAt: string, now: Date): string {
+  const minutes = Math.round(STALE_RUN_MS / 60_000);
+  return (
+    `The waiting crawl's check due at ${utcMinute(Date.parse(nextCheckAt), now)} has not been recorded yet, so the crawl cannot be replaced now. ` +
+    `If the check comes, Start a new crawl can replace it. If the crawl stays silent, a new crawl can be started from ${utcMinute(Date.parse(staleAt), now, true)}, ${minutes} minutes after its last check.`
+  );
+}
 
 /**
  * The CRAWL_RUNNING answer of Start a new crawl when, once the new run was queued, the run it replaced is the current run
@@ -426,9 +519,14 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
       }
       const summary = await summaryOf();
       if (summary === undefined) return null;
+      // The Not covered line about product fields outside field schemes maps the project keys its warning names to
+      // projects, so that one case also reads the (small) projects array; without it every key would miss and the line
+      // would claim the crawl found more fields than it names.
+      const projects = outsideSchemeWarning(status.stages.fieldSchemes) ? await store.readArray(latest.runId, 'projects') : null;
       if ((await store.getLatest())?.runId !== latest.runId) continue;
       const snap = emptySnapshot(latest.runId, latest.asOf);
       snap.stages = status.stages;
+      if (projects) snap.projects = projects;
       if (!snap.asOf) snap.asOf = status.finishedAt ?? status.startedAt;
       snap.automation = summary === null ? null : { importedAt: summary.importedAt, ruleCount: summary.ruleCount, ruleIds: [], refs: [] };
       return coverageOf(snap);
@@ -501,10 +599,11 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         } catch {
           wait = null;
         }
-        // the page hides Start a new crawl at replaceableUntil, which may come before its next read of the status
-        const last = wait === null ? null : wait.until - SHARE_REPLACE_MARGIN_MS;
-        if (last === null || last <= now.getTime()) return { ...answer, replaceable: false };
-        return { ...answer, replaceable: true, replaceableUntil: new Date(last).toISOString() };
+        if (wait === null) return { ...answer, replaceable: false };
+        // the same terms crawl.start refuses on, including the run's next wait event: the page hides or holds Start a
+        // new crawl at replaceableUntil, which may come before its next read of the status, and reads it again at
+        // replaceCheckAt
+        return { ...answer, ...shareReplaceState(current, wait.until, now) };
       }
       // only for a stalled run (the page polls a live one, and reads nothing more for it): whether Start crawl goes on
       // with it. A failed read of the wait records answers false with resumableUnread when a stage shows a waiting line:
@@ -537,8 +636,20 @@ export function buildHandlers(deps: ResolverDeps): Handlers {
         if (wait.until - now.getTime() <= SHARE_REPLACE_MARGIN_MS) throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_ENDING_REFUSAL);
         // not near the run's next wait event, nor once it is due and not handled yet: that event reads the run's records
         // and then writes its status back, so a replace in between would be undone (SHARE_HOP_GUARD_MS)
-        const hop = nextShareHopDueMs(current!, wait.until);
-        if (hop === null || now.getTime() >= hop - SHARE_HOP_GUARD_MS) throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_HOP_REFUSAL);
+        // (shareReplaceState, the terms crawl.status answers on). An event more than SHARE_HOP_LATE_MS late may never
+        // come: the refusal then says when a new crawl can be started instead of "in a minute"
+        const state = shareReplaceState(current!, wait.until, now);
+        if (!state.replaceable) {
+          if (state.replaceHeld === 'late' && state.nextCheckAt !== undefined && state.staleAt !== undefined) {
+            throw new AnswerError('CRAWL_RUNNING', shareWaitLateRefusal(state.nextCheckAt, state.staleAt, now));
+          }
+          // the next wait event leaves no window after it (shareWindowEndsAtHop): nothing to try again in a minute
+          const hop = nextShareHopDueMs(current!, wait.until);
+          if (state.replaceHeld === undefined && hop !== null && shareWindowEndsAtHop(hop, wait.until)) {
+            throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_ENDING_REFUSAL);
+          }
+          throw new AnswerError('CRAWL_RUNNING', SHARE_WAIT_HOP_REFUSAL);
+        }
         // its queued wait event then finds another run current, and no record naming it, and does nothing; its arrays
         // are removed once a later run finishes (src/crawl/consumer.ts removeOtherRuns)
         await store.clearExpectedEvent();

@@ -159,26 +159,26 @@ describe('impactOf: hide', () => {
     ];
     s.requestTypes.push({ serviceDeskId: '2', projectId: P.PAPI, projectKey: 'PAPI', id: '10910', name: 'Report an API outage', issueTypeId: null, groupIds: ['2'], portalFieldIds: [F.severity], requiredFieldIds: [], hiddenFieldIds: [] });
     const r = impactOf(s, F.severity, { kind: 'hide', configId: CONFIG.defaultConfig });
-    expect(items(r, 'fieldConfigs')[0]).toMatchObject({ projectKeys: ['APPS', 'PAPI', 'PDASH'], link: '/secure/admin/ConfigureFieldLayout!default.jspa?id=10400' });
+    expect(items(r, 'fieldConfigs')[0]).toMatchObject({ projectKeys: ['APPS', 'PAPI'], link: '/secure/admin/ConfigureFieldLayout!default.jspa?id=10400' });
     expect(items(r, 'portal').map((i) => i.objectId)).toEqual(['10910']);
   });
 });
 
 describe('impactOf: narrowContext', () => {
-  it('keeping only ITS: values in the three dropped projects break, the APPS post function, the global edit rule and the JQL results may change', () => {
+  it('keeping only ITS: values in the two dropped company-managed projects break (PDASH is team-managed), the APPS post function, the global edit rule and the JQL results may change', () => {
     const r = impactOf(quillbrookSnapshot(), F.severity, { kind: 'narrowContext', keepProjectIds: [P.ITS] });
-    expect(areaCounts(r)).toEqual({ data: 3, jql: 4, boards: 2, workflows: 1, automation: 1, contexts: 2 });
-    expect(items(r, 'data').map((i) => `${i.effect} ${i.rule} ${i.projectKeys.join()}`)).toEqual(['BREAKS F-11 APPS', 'BREAKS F-11 PAPI', 'BREAKS F-11 PDASH']);
+    expect(areaCounts(r)).toEqual({ data: 2, jql: 4, boards: 2, workflows: 1, automation: 1, contexts: 2 });
+    expect(items(r, 'data').map((i) => `${i.effect} ${i.rule} ${i.projectKeys.join()}`)).toEqual(['BREAKS F-11 APPS', 'BREAKS F-11 PAPI']);
     // the data rows do not claim what search does: the JQL rows say it was not tested
     expect(items(r, 'data')[0]?.consequence).toBe('Values in APPS become invisible and unavailable: they stay stored but no longer show or edit there; whether search still matches them was not tested (see the JQL rows)');
     expect(items(r, 'workflows')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-09', objectId: 'apps-bug/21', projectKeys: ['APPS'] });
     expect(items(r, 'workflows')[0]?.consequence).toBe('The field is no longer available in APPS; the post function on transition "Triage" may fail or do nothing');
     expect(items(r, 'jql').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual(['NONE F-20 10600', 'MAY_CHANGE F-20 10601', 'MAY_CHANGE F-20 10602', 'MAY_CHANGE F-20 10700/10800']);
     expect(items(r, 'boards').map((i) => `${i.effect} ${i.rule} ${i.objectId}`)).toEqual([`MAY_CHANGE F-20 ${BOARD.incidentTriage}`, `MAY_CHANGE F-20 ${BOARD.appsBugs}`]);
-    expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-21', objectId: '103', projectKeys: ['APPS', 'PAPI', 'PDASH'] });
-    expect(items(r, 'automation')[0]?.consequence).toBe('The rule is global, so it also runs in APPS, PAPI, PDASH, where the field is no longer available; its action "jira.issue.edit" can no longer set the field there (an automation rule was not run)');
-    expect(items(r, 'contexts')[0]?.consequence).toBe('Today the context covers every project except ITS, which has its own context; after the change the field is available only in ITS');
-    expect(r.headline).toBe('Narrowing the context of "Severity" to ITS breaks 3 things (any values stored in 3 projects); 7 things may change.');
+    expect(items(r, 'automation')[0]).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-21', objectId: '103', projectKeys: ['APPS', 'PAPI'] });
+    expect(items(r, 'automation')[0]?.consequence).toBe('The rule is global, so it also runs in APPS, PAPI, where the field is no longer available; its action "jira.issue.edit" can no longer set the field there (an automation rule was not run)');
+    expect(items(r, 'contexts')[0]?.consequence).toBe('Today the context covers every company-managed project except ITS, which has its own context; after the change the field is available only in ITS');
+    expect(r.headline).toBe('Narrowing the context of "Severity" to ITS breaks 2 things (any values stored in 2 projects); 7 things may change.');
   });
 
   it('dropping ITS: the request type breaks; the validator with ignoreContext off may block (documented, not tested), the unreadable one may block; ITS-scoped rule parts may change', () => {

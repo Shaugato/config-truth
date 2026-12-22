@@ -250,7 +250,7 @@ describe('#11 removeFromScreen x a required-field validator whose transition has
   it('its own screen does not hold the field: as for a transition with no screen (BREAKS F-30 where no edit screen holds it)', () => {
     const resolve = items(resolveOn('10070', true, false), 'workflows').find((i) => i.objectId.endsWith('/31'))!;
     expect(resolve).toMatchObject({ effect: 'BREAKS', rule: 'F-30', projectKeys: ['APPS', 'ITS'] });
-    expect(resolve.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: its own screen "Resolve issue screen" does not hold the field, and no edit screen there holds the field any more; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)');
+    expect(resolve.consequence).toBe('Issues without a value in "Customer impact" can no longer complete transition "Resolve" from Jira\'s screens in APPS, ITS: its own screen "Resolve issue screen" does not hold the field, and no edit screen there holds the field any more; a REST edit may still set it first (not tested for a field the project\'s field scheme leaves optional: Jira accepted a REST edit of a field on no screen that the project\'s field scheme required)');
   });
 
   it('its own screen holds the field: no item (the user fills it there)', () => {

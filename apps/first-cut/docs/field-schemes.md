@@ -337,15 +337,35 @@ The field-schemes model does not change these. The existing rows in the README v
   can return issues from where the field is, or may be, available (and still names, with their notes, the projects a
   filter is shared with and a board's location, as every JQL row does); a text that reaches none of them keeps a row on
   values hidden from an earlier field scheme [E2] (on a site on field configurations the row says only that whether
-  issues there hold values was not read). [O] A full-text clause under a NOT, also inside a negated group beside other
-  clauses, empties the whole query, not only its own part (read-only probes, 22 Dec 2026: `NOT (text ~ ... OR priority
-  = Highest)` and `NOT (text ~ ... AND priority = Highest)` returned none of APPS's 12 issues; `project = APPS AND text ~
-  "\"Accounts\""` returned 2 but none with `AND NOT text ~ "zzqqx"` added, a term that matches nothing; `project = APPS
-  AND Severity is not EMPTY` 12 but none with it; `(project = APPS AND NOT text ~ "zzqqx") OR project = PAPI` none where
-  `project = PAPI` alone gave 2; `textFields` the same; `NOT summary ~ "zzqqx"` beside the search kept the 2). So such a
-  text gets no full-text row, and every change's other rows for it (a filter, a quick filter, a board on such a filter
-  or sub-filter) are NONE: it returns no issues before or after the change (`onNegatedFullText` in
-  `src/impact/dead-projects.ts`).
+  issues there hold values was not read). [O] A full-text clause under a NOT matches no issue by itself, and empties the
+  whole query when, once the NOTs are pushed down to the clauses, only ANDs stand between it and the root of the query,
+  whatever the other operands are, or when an AND inside an OR joins it to any operand other than a Summary text clause
+  or another negated full-text clause (read-only probes, 22 Dec 2026, APPS 12 issues, PAPI 2: `project = APPS AND NOT text ~ "zzqqx"` none, a term
+  that matches nothing; `Severity is not EMPTY AND NOT text ~ "zzqqx"` none where `Severity is not EMPTY` gave 19;
+  `project != PDASH AND Severity != "S1 Critical" AND NOT text ~ "zzqqx"` none where the rest gave 16; `NOT text ~
+  "zzqqx"` alone none; `(project = APPS AND NOT text ~ "zzqqx") OR project = PAPI` none, and the same with `!=`, `NOT
+  ... =`, `not in`, `is not EMPTY`, `is EMPTY`, `was not`, `priority = Highest` or `NOT <field> ~` on description,
+  environment, comment and two custom text fields in the place of the project clause, and with a positive `text ~` or
+  `NOT (text ~ "yyqqx" AND summary ~ "a")`; only `NOT summary ~`, `summary !~` and `summary ~` there left PAPI's 2, and
+  so did a second negated full-text clause: `(NOT text ~ "zzqqx" AND NOT text ~ "yyqqx") OR project = PAPI` 2, with
+  `textFields`, with a Summary clause added and as `NOT (text ~ "zzqqx" OR text ~ "yyqqx")` too, and `... OR Severity =
+  "S1 Critical"` the 3 S1 issues; `project = APPS AND (NOT text ~ "zzqqx" OR Severity = "S1 Critical")` none; `NOT
+  (text ~ "zzqqx" AND project = APPS) AND project = PAPI` none; `textFields` the same). As an operand of the top-level OR
+  it only matches no issue itself (`NOT text ~ "zzqqx" OR project = PAPI` 2; `Severity = "S1 Critical" OR NOT text ~
+  "zzqqx"` the 3 S1 issues; `NOT (text ~ "zzqqx" AND project = APPS) OR project = PAPI` the 11 issues outside APPS).
+  [U] Whether two Summary clauses, or a Summary clause beside an OR inside the AND that holds the negated clause, leave
+  the query alone was not tested: such a query is read as emptied, which only adds a "may" to its rows. A board ANDs its filter with more JQL (board 42 with `NOT text ~ "zzqqx" OR project = APPS`
+  showed none of its 2 APPS issues). [U] No issue on that site holds a description, so a site whose issues hold one was
+  not tested. So a positive `text ~` beside such a clause keeps its full-text row, and every change's rows for such a
+  text say it may already return no issues: a filter or quick filter row that BREAKS on Jira's validation error stays
+  BREAKS (the error is new whatever the search returns; this follows what the row's BREAKS rests on, so a quick filter
+  whose own JQL fails validation stays BREAKS when the clause is in its board's filter, and so does rename's board row,
+  whose BREAKS is its filter's validation error), a board's BREAKS row that rests on an empty board (delete by name) and
+  every MAY_CHANGE row becomes MAY_CHANGE "if it returns any issues", an opening that quotes Jira's validation error said
+  before that condition (`fullTextClausesIn` in `src/impact/full-text-clauses.ts`,
+  `onNegatedFullText` in `src/impact/dead-projects.ts`). A text whose project clause also names only projects the app
+  does not know gets the dead-project reading too, with this note inside its "if it is live" branch, and is MAY_CHANGE.
+  An operand of the top-level OR changes no row.
   [U] Automation rule JQL is not kept by the export import, so a rule whose JQL searches with `text ~` is not found;
   the delete report says so under Not covered.
 - [O] After a field is trashed, `field/search?type=custom` no longer lists it, but the scheme lists still do. The crawl
@@ -377,7 +397,8 @@ The field-schemes model does not change these. The existing rows in the README v
 - On a field-configuration site, `SnapshotIndex.fieldProjectIds` (`src/impact/index.ts`) treats a field with a global
   context as available in every project. On a field-schemes site **every** field has one, so that rule would claim
   every field is available everywhere, which is false. On these sites availability comes from scheme membership
-  instead (section 4.3).
+  instead (section 4.3). (On a field-configuration site a global context now reaches every company-managed project only: a team-managed
+  project keeps its own fields, so it is left out there as on a field-schemes site.)
 
 ---
 
@@ -587,13 +608,17 @@ live project that holds the field is unknown: ...; if it is, ..."). When W is gi
 work types, the sentences say "on `<W>` issues" (a read-only check: a partial removal is not a whole-project
 removal), with each project's own work types: 'on "Bug" issues in APPS and on "Ask a question" issues in ITS' when the
 projects named lose different ones (work-type names are quoted and joined with "and", as JSM's names hold
-"or": 'for "Submit a request or incident" and "Ask a question" issues'; "or" only where one of them is meant, 'if the
+"or": 'for "Ask a question" and "Submit a request or incident" issues'; "or" only where one of them is meant, 'if the
 request type creates "Bug" or "Task" issues'; the stored values stay one F-11 row that names each project's work types) (W is offered from the union of the scheme's projects' work types), and `notCovered` adds "Which work type uses which workflow (a workflow scheme's work type mapping): not read";
 when W covers every work type F has in every live project of S, every row words the change as a whole removal. That
 line follows whether some project of R gets the change on only some of the work types it offers, from W or from the
 scheme giving F only some work types, so it stays for a whole removal of a field S gives only some work types, and for
 either change with no W on such a field. Sentences list at most 8 project keys per list, then "and N more projects";
-a row's projects, links and JQL keep every key. "(reused)" means the
+a row's projects, links and JQL keep every key. The NONE scheme rows below for a change that stops at once (F not in
+S or not on W, `canRemove` or `canChangeRequired` false, already required or optional) are the engine's answer to a
+direct `impactOf` call only: the resolver's `field.impact` refuses each of these changes with `BAD_REQUEST` before the
+engine runs (`schemeChangeRefusal` in `src/resolver-deps.ts`; the README lists it with the other `BAD_REQUEST`
+answers). "(reused)" means the
 app applies the row to a change its row does not name, as the README already does. "app rule" marks the two new ids,
 FS-01 and FS-02, which have no row there yet.
 
@@ -669,7 +694,10 @@ When that row is the only one that may change, the headline ends "; any issues w
 projects now lack a required value" (with BREAKS rows) or ", but any issues without a value in M projects now lack a
 required value" (without), never "may need one": on a field no edit or transition screen shows, nothing on Jira's screens asks.
 Project keys are listed in key order everywhere (`projectKeys` in `src/impact/index.ts`, and R in
-`src/impact/change-scheme.ts`), not in the order Jira lists a scheme's projects.
+`src/impact/change-scheme.ts`), not in the order Jira lists a scheme's projects. Work types are named sorted by name
+(`workTypeWords` in `src/impact/dependents.ts`, and the headline), not in the order of a scheme item's
+`restrictedToWorkTypes`, which differs between schemes for the same field (Story Points: Epic, Story in one scheme;
+Story, Epic in another).
 
 On the Fields page (`fieldSummaries`), the `fieldConfigs` count slot holds, on a `fieldSchemes` snapshot, the number of
 field schemes with a live project that hold the field (each is a row in its delete report, COSMETIC, or MAY_CHANGE when
@@ -732,3 +760,13 @@ Cases checked on the test site, using what the demo seed script built:
 5. The admin URL of one field scheme, for `link`.
 6. The legacy-site answer of `GET /config/fieldschemes` (404 is documented but has not been observed). Settle it
    by probing a site that still uses field configurations.
+7. Whether a REST edit sets a field that the project's field scheme holds as optional and no screen shows. [E5] saw it
+   only for a field the scheme required; a field-configuration site refuses such an edit ("cannot be set. It is not on
+   the appropriate screen, or unknown."). Until a write test on a field-schemes site settles it, removeFromScreen F-30
+   rows say a REST edit "may" set such a field (`restEditNote` in `src/impact/change-screen.ts`). Settle it with a
+   `PUT /issue` of an optional, screenless field in a test project, then the same with the field required.
+8. Whether a single text clause on Summary leaves an OR inside an AND alone beside a negated full-text clause
+   (`(summary ~ y AND (NOT text ~ x OR B)) OR C`), and whether two Summary clauses beside it do (`(NOT text ~ x AND
+   summary ~ y AND summary ~ z) OR C`). Only one Summary clause, with or without other negated full-text clauses, was
+   probed as a direct operand of the AND; until then such a query is read as emptied, which only adds a "may" to its
+   rows.

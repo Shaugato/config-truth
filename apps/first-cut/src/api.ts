@@ -18,7 +18,11 @@ export type Answer<T> = { ok: true; value: T } | { ok: false; error: AnswerError
 
 export interface FieldSummary {
   field: FieldRec;
-  /** how many projects the field's contexts reach (0 = none, -1 = every project through a global context) */
+  /**
+   * how many projects the field's contexts reach (0 = none, -1 = every project through a global context; the fields.list
+   * and field.options answers count a global context's reach instead when it leaves out a team-managed project:
+   * `globalContextTeamManaged`)
+   */
   projectReach: number;
   counts: {
     screens: number;
@@ -128,16 +132,32 @@ export interface Methods {
       replaceable?: boolean;
       /**
        * With `replaceable` true: the last moment (ISO time) Start a new crawl replaces the run, the end of its wait less
-       * the margin the resolver keeps before the run goes on by itself (src/resolver.ts SHARE_REPLACE_MARGIN_MS). The page
-       * stops offering it then, as it may not read the status again before.
+       * the margin the resolver keeps before the run goes on by itself (src/resolver.ts SHARE_REPLACE_MARGIN_MS), or, when
+       * that comes first, the start of the half minute before the run's next wait event (SHARE_HOP_GUARD_MS; then
+       * `nextCheckAt` and `replaceCheckAt` are set, unless the wait ends too soon after that event for the window to open
+       * again: src/resolver.ts shareWindowEndsAtHop). The page stops offering it then, as it may not read the status again
+       * before.
        */
       replaceableUntil?: string;
+      /**
+       * Set when the run waits on this site's hourly share, its wait does not end soon, and Start a new crawl does not
+       * replace it only because of its next wait event (src/resolver.ts shareReplaceState): 'due' while that event is
+       * near or due and not yet handled (it is replaceable again once handled); 'late' once it is over a minute late (it
+       * may never come; `staleAt` says when a new crawl can be started if it does not). Absent otherwise.
+       */
+      replaceHeld?: 'due' | 'late';
+      /** With `replaceHeld`, or `replaceable` true and a replaceableUntil set by the next wait event: when (ISO time) that event is or was due. */
+      nextCheckAt?: string;
+      /** With `nextCheckAt`: when (ISO time) the page reads the status again to see whether Start a new crawl is offered again. */
+      replaceCheckAt?: string;
+      /** With `replaceHeld` 'late': when (ISO time) the run counts as stalled (its last event plus 20 minutes), and a new crawl can be started. */
+      staleAt?: string;
     };
   };
   /**
    * Starts a crawl. Refused with CRAWL_RUNNING while one runs, except that `fresh` replaces a run that only waits for the
-   * next hour on this site's hourly share (crawl.status `replaceable`; not in the half minute before that run's next wait
-   * event is due, src/resolver.ts SHARE_HOP_GUARD_MS). Also CRAWL_RUNNING when, once the new run was queued, another run
+   * next hour on this site's hourly share (crawl.status `replaceable`; not from the half minute before that run's next wait
+   * event is due until that event has been handled, src/resolver.ts SHARE_HOP_GUARD_MS, crawl.status `replaceHeld`). Also CRAWL_RUNNING when, once the new run was queued, another run
    * is the current one (written at the same moment): the new run then does not start. A stalled waiting run (crawl.status `resumable`)
    * goes on from its last checkpoint and keeps its run id, unless `fresh` is true: then a new run reads everything again.
    */
@@ -192,6 +212,15 @@ export interface Methods {
        * projectReach splits (OutsideSchemeReach).
        */
       outsideSchemeReach?: Record<string, OutsideSchemeReach>;
+      /**
+       * Field-configuration and unknown snapshots that record a team-managed project: the fields with a global context
+       * that do not reach every project, with how many team-managed projects their reach holds. A global context reaches
+       * every company-managed project and only the team-managed projects a context of the field lists
+       * (src/impact/index.ts contextProjectIds), so such a field's projectReach is that count, not -1, and the Reach cell
+       * says "All company-managed projects (global context)" instead of "All projects" (or, when projectReach equals
+       * this count, so the snapshot records no company-managed project, says the global context reaches none).
+       */
+      globalContextTeamManaged?: Record<string, number>;
       /** how many custom fields the snapshot holds (every page) */
       total?: number;
       /** the offset of the next page; absent on the last page */

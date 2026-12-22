@@ -77,7 +77,7 @@ describe('a merged item says each clause once', () => {
     const r = impactOf(fs(), QF.severity, { kind: 'removeFromScreen', screenId: QSCREEN.incident });
     const start = transition(r, '21');
     expect(start.consequence.split('a REST edit can still set it first').length).toBe(2);
-    expect(start.consequence).toMatch(/; a REST edit can still set it first \(Jira accepted a REST edit of a field on no screen\)$/);
+    expect(start.consequence).toMatch(/; a REST edit can still set it first in APPS \(Jira accepted a REST edit of a field on no screen that the project's field scheme required\), and may in ITS \(not tested for a field the project's field scheme leaves optional\)$/);
   });
 
   it('delete: Reopen\'s two rules say the screen and workflow scheme clauses once, and each its own trash note', () => {

@@ -17,7 +17,7 @@ describe('impactOf: delete', () => {
 
   it('stored values: one BREAKS F-11 item reaching every project (global context)', () => {
     const [data] = items(report, 'data');
-    expect(data).toMatchObject({ effect: 'BREAKS', rule: 'F-11', objectKind: 'issues', objectId: F.severity, projectKeys: ['APPS', 'ITS', 'PAPI', 'PDASH'] });
+    expect(data).toMatchObject({ effect: 'BREAKS', rule: 'F-11', objectKind: 'issues', objectId: F.severity, projectKeys: ['APPS', 'ITS', 'PAPI'] });
     expect(data?.consequence).toBe('Values stop showing and editing at once (a "~" clause by cf[N] still returned the stored values in the 30 s after the trash; on fields in the trash for a month, every cf[N] clause tried matched no issue, "is EMPTY" included); the field and its values sit in the custom-field trash for 60 days and can be restored with all data, then are deleted for good');
     // the stored-values row opens the issues that hold a value (the field admin page showed none of them)
     expect(data?.link).toBe('/issues/?jql=' + encodeURIComponent('cf[10050] is not EMPTY'));
@@ -92,14 +92,14 @@ describe('impactOf: delete', () => {
     expect(effects(report, 'fieldConfigs')).toEqual(['MAY_CHANGE F-10']);
     expect(items(report, 'fieldConfigs')[0]).toMatchObject({ objectId: CONFIG.itsIncident, projectKeys: ['ITS'], what: 'Field configuration "ITS incident fields" makes "Severity" required', consequence: 'It requires the field; whether Jira still refuses creates in ITS without it while the field is in the trash was not tested (a required-field validator on a field in the trash stopped checking it); restoring the field should bring the setting back (not tested)' });
     expect(effects(report, 'contexts')).toEqual(['COSMETIC F-10', 'COSMETIC F-10']);
-    expect(items(report, 'contexts')[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every project except ITS, which has its own context, all issue types');
+    expect(items(report, 'contexts')[0]?.what).toBe('Context "Default Configuration Scheme for Severity" applies "Severity" to every company-managed project except ITS, which has its own context, all issue types');
     // Jira puts a project in one context per field: ITS has its own, so the global context reaches the other three
-    expect(items(report, 'contexts')[0]?.projectKeys).toEqual(['APPS', 'PAPI', 'PDASH']);
+    expect(items(report, 'contexts')[0]?.projectKeys).toEqual(['APPS', 'PAPI']);
     expect(items(report, 'contexts')[1]?.what).toBe('Context "Severity for ITS incidents" applies "Severity" to ITS, 1 issue type');
   });
 
   it('headline counts every breaking item; projects are those the broken objects reach, the stored values add their own count', () => {
-    expect(report.headline).toBe('Deleting "Severity" breaks 10 things across 2 projects (any values stored in 4 projects); 4 things may change.');
+    expect(report.headline).toBe('Deleting "Severity" breaks 10 things across 2 projects (any values stored in 3 projects); 4 things may change.');
     expect(report).toMatchObject({ fieldId: F.severity, fieldName: 'Severity', change: { kind: 'delete' }, asOf: '2026-12-18T09:00:00.000Z' });
   });
 
@@ -109,7 +109,7 @@ describe('impactOf: delete', () => {
     expect(items(r, 'boards')[0]).toMatchObject({ effect: 'BREAKS', rule: 'F-13', objectId: BOARD.incidentTriage, evidence: 'estimationFieldId=customfield_10016' });
     expect(items(r, 'boards')[0]?.consequence).toContain('The estimation statistic becomes unavailable');
     // board "Incident triage" sits in ITS and shows APPS issues too
-    expect(r.headline).toBe('Deleting "Story points estimate" breaks 2 things across 2 projects (any values stored in 4 projects).');
+    expect(r.headline).toBe('Deleting "Story points estimate" breaks 2 things across 2 projects (any values stored in 3 projects).');
   });
 
   it('rank fields break every board that ranks by them (F-13), the filters that sort by them (F-06) and so the boards on those filters', () => {

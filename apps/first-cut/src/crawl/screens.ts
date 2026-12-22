@@ -1,6 +1,7 @@
 // Stage `screens`. Per custom field: GET /rest/api/3/field/{id}/screens (paged; 400/404 is a warning; not called for a
 // field whose screensCount from the fields stage is 0). Then
-// GET /rest/api/3/screens (paged), GET /rest/api/3/screenscheme?expand=issueTypeScreenSchemes (paged) and
+// GET /rest/api/3/screens and GET /rest/api/3/screenscheme?expand=issueTypeScreenSchemes (both paged, each page overlapping
+// the one before: pageOffsetOverlapping) and
 // GET /rest/api/3/issuetypescreenscheme/project?projectId=... (projects in batches of 50, paged), then
 // GET /rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=... (scheme ids in batches of 50, paged): the
 // nested issueTypeScreenSchemes of a screen scheme is one page of a PageBean, so the mapping is what links a screen
@@ -11,7 +12,7 @@
 import { JiraHttpError, collect, pageOffset, query } from '../jira/fetch';
 import type { IssueTypeScreenSchemeRec, ScreenFieldUse, ScreenRec, ScreenSchemeRec } from '../model/types';
 import type { StageContext, StageRunner } from './stage';
-import { asArr, asObj, chunks, collectItem, cursorIndex, fetchOpts, idStr, isItemMissOrForbidden, isSkipStatus, mergeByKey, num, skipReason, str } from './shared';
+import { asArr, asObj, chunks, collectItem, cursorIndex, fetchOpts, idStr, isItemMissOrForbidden, isSkipStatus, mergeByKey, num, pageOffsetOverlapping, skipReason, str } from './shared';
 
 const PAGE = 100;
 const PROJECTS_PER_CALL = 50;
@@ -72,11 +73,14 @@ function namesFromScreenSchemes(raw: readonly unknown[]): Map<string, string> {
 
 async function siteWide(ctx: StageContext, projectIds: readonly string[]): Promise<{ screens: ScreenRec[]; schemes: ScreenSchemeRec[]; itss: IssueTypeScreenSchemeRec[] }> {
   const o = fetchOpts(ctx);
-  const screens = (await collect(pageOffset<unknown>(ctx.fetch, '/rest/api/3/screens', PAGE, o))).flatMap((r) => {
+  // both lists overlap each page with the one before (pageOffsetOverlapping), so a screen or screen scheme deleted while
+  // the list is read cannot move another out of reach
+  const byId = (raw: unknown): string | null => idStr(asObj(raw)?.['id']);
+  const screens = (await collect(pageOffsetOverlapping<unknown>(ctx, 'screens', '/rest/api/3/screens', PAGE, byId))).flatMap((r) => {
     const s = parseScreen(r);
     return s ? [s] : [];
   });
-  const rawSchemes = await collect(pageOffset<unknown>(ctx.fetch, `/rest/api/3/screenscheme${query({ expand: 'issueTypeScreenSchemes' })}`, PAGE, o));
+  const rawSchemes = await collect(pageOffsetOverlapping<unknown>(ctx, 'screens', `/rest/api/3/screenscheme${query({ expand: 'issueTypeScreenSchemes' })}`, PAGE, byId));
   const schemes = rawSchemes.flatMap((r) => {
     const s = parseScreenScheme(r);
     return s ? [s] : [];

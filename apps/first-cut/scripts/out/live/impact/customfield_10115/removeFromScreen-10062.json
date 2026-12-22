@@ -5,7 +5,7 @@
     "kind": "removeFromScreen",
     "screenId": "10062"
   },
-  "asOf": "2026-12-21T23:47:05.094Z",
+  "asOf": "2026-12-22T01:20:57.785Z",
   "totals": {
     "BREAKS": 1,
     "MAY_CHANGE": 0,
@@ -43,7 +43,7 @@
           "link": "/secure/admin/workflows/ViewWorkflowTransition.jspa?workflowMode=live&workflowName=Quillbrook%20incident%20workflow&workflowTransition=31",
           "evidence": "system:validate-field-value at parameters.fieldsRequired; the transition shows no screen; workflow scheme \"Quillbrook incident workflow scheme\"",
           "summary": "Issues without Customer impact can no longer complete Resolve from Jira's screens",
-          "consequence": "Issues without a value in \"Customer impact\" can no longer complete transition \"Resolve\" from Jira's screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more; a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)"
+          "consequence": "Issues without a value in \"Customer impact\" can no longer complete transition \"Resolve\" from Jira's screens in APPS, ITS: it has no screen of its own, and no edit screen there holds the field any more; a REST edit may still set it first (not tested for a field the project's field scheme leaves optional: Jira accepted a REST edit of a field on no screen that the project's field scheme required)"
         },
         {
           "effect": "COSMETIC",

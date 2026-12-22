@@ -60,7 +60,7 @@ describe('removeFromScreen x a pattern, single-value or date validator on a tran
   it('issues whose value fails the check can no longer fix it on the transition screen; a REST edit still can', () => {
     const t = startWork(impactOf(withStartWorkRule('fieldMatchesRegularExpression'), QF.severity, removeIncident))!;
     expect(t).toMatchObject({ effect: 'MAY_CHANGE', rule: 'F-30', projectKeys: ['APPS', 'ITS'] });
-    expect(t.consequence).toBe("Transition \"Start work\" checks \"Severity\" with its \"Field matches a pattern\" validator in APPS, ITS; with the field off the transition's screen, issues whose value fails the check can no longer fix it there (not tested); a REST edit can still set it first (Jira accepted a REST edit of a field on no screen)");
+    expect(t.consequence).toBe("Transition \"Start work\" checks \"Severity\" with its \"Field matches a pattern\" validator in APPS, ITS; with the field off the transition's screen, issues whose value fails the check can no longer fix it there (not tested); a REST edit can still set it first in APPS (Jira accepted a REST edit of a field on no screen that the project's field scheme required), and may in ITS (not tested for a field the project's field scheme leaves optional)");
     expect(t.summary).toBe('Issues failing the check on Start work can no longer fix Severity on its screen');
     expect(summaryFits(t.summary)).toBe(true);
   });

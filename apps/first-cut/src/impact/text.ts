@@ -14,10 +14,15 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 /** ' for "Bug" and "Story" issues': each name quoted (JSM's names hold "or"), joined with "and", as the change applies to each. */
 function workTypesPhrase(snapshot: Snapshot, ids: readonly string[] | undefined): string {
   if (ids === undefined || ids.length === 0) return '';
-  // a work type whose name was not recorded is said by its id, never quoted as if the id were its name
-  const named = [...new Set(ids)].map((id) => (snapshot.workTypes ?? []).find((w) => w.id === id)?.name ?? null);
-  const names = [...new Set(ids)].map((id, k) => (named[k] !== null ? q(named[k]!) : `issue type ${id}`));
-  return named.every((n) => n !== null) ? ` for ${andList(names)} issues` : ` for issues of ${andList(names)}`;
+  // a work type whose name was not recorded is said by its id, never quoted as if the id were its name; the names are
+  // sorted as the rows sort them (dependents.ts workTypeWords), so the headline and the rows name them in one order
+  const nameOf = (id: string): string | undefined => (snapshot.workTypes ?? []).find((w) => w.id === id)?.name;
+  const unique = [...new Set(ids)];
+  const named = unique.flatMap((id) => { const n = nameOf(id); return n === undefined ? [] : [n]; })
+    .sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0));
+  const unnamed = unique.filter((id) => nameOf(id) === undefined).sort((a, b) => Number(a) - Number(b) || (a < b ? -1 : a > b ? 1 : 0));
+  const names = [...named.map(q), ...unnamed.map((id) => `issue type ${id}`)];
+  return unnamed.length === 0 ? ` for ${andList(names)} issues` : ` for issues of ${andList(names)}`;
 }
 
 /** The most project keys a narrowContext headline names (the page's KEY_LIST_MAX). */

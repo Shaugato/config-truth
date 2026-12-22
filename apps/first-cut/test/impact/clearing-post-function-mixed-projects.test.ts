@@ -41,7 +41,7 @@ describe('make optional for W x a clearing post function, two projects on one sc
     expect(row).toMatchObject({ effect: 'NONE', rule: 'FS-02', projectKeys: ['APPS', 'ITS'] });
     // ITS's other work types (Ask a question, Emailed request) are not required: the generic clause would claim they are
     expect(row.consequence).not.toContain('on the other work types there');
-    expect(row.consequence).toContain('; on "Task", "Sub-task", "Story" and "Epic" issues in APPS the scheme still requires the field, so those issues it moves still end up without a required value, as before');
+    expect(row.consequence).toContain('; on "Epic", "Story", "Sub-task" and "Task" issues in APPS the scheme still requires the field, so those issues it moves still end up without a required value, as before');
     expect(row.consequence).not.toMatch(/"Ask a question"|"Emailed request"/);
   });
 
@@ -53,7 +53,7 @@ describe('make optional for W x a clearing post function, two projects on one sc
   it('one project keeps only some of its other work types required: each project gets its own list', () => {
     const row = optionalFor(sharedScheme([...APPS_TYPES, WT.submitRequest, WT.askQuestion]), [WT.bug, WT.submitRequest]);
     expect(row.consequence).not.toContain('on the other work types there');
-    expect(row.consequence).toContain('on "Task", "Sub-task", "Story" and "Epic" issues in APPS and on "Ask a question" issues in ITS the scheme still requires the field, so those issues it moves still end up without a required value');
+    expect(row.consequence).toContain('on "Epic", "Story", "Sub-task" and "Task" issues in APPS and on "Ask a question" issues in ITS the scheme still requires the field, so those issues it moves still end up without a required value');
   });
 
   it('a project whose work types were not recorded is said by what the scheme item leaves required there', () => {
@@ -65,6 +65,6 @@ describe('make optional for W x a clearing post function, two projects on one sc
     s.projectWorkTypes = s.projectWorkTypes.filter((p) => p.projectId !== '10039');
     const row = optionalFor(s, [WT.bug]);
     expect(row.consequence).not.toContain('on the other work types there');
-    expect(row.consequence).toContain('on "Task", "Sub-task", "Story" and "Epic" issues in APPS and on the other work types in ITS except "Ask a question" issues the scheme still requires the field, so those issues it moves still end up without a required value');
+    expect(row.consequence).toContain('on "Epic", "Story", "Sub-task" and "Task" issues in APPS and on the other work types in ITS except "Ask a question" issues the scheme still requires the field, so those issues it moves still end up without a required value');
   });
 });

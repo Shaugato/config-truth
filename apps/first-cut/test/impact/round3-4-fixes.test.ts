@@ -77,7 +77,7 @@ describe('a work-type list that covers every work type is worded as a whole remo
     expect(data[0]?.link).not.toContain('issuetype');
     expect(r.notCovered).not.toContain(WORKFLOW_WORK_TYPES_LINE);
     // the headline repeats what was asked
-    expect(r.headline).toContain('for "Task", "Sub-task", "Story", "Bug" and "Epic" issues');
+    expect(r.headline).toContain('for "Bug", "Epic", "Story", "Sub-task" and "Task" issues');
     // a true partial removal keeps the work-type wording and the line
     const partial = impactOf(fs(), QF.severity, { kind: 'removeFromFieldScheme', schemeId: QS.apps, workTypeIds: [WT.bug] });
     expect(items(partial, 'data')[0]?.consequence).toContain('Values on "Bug" issues in APPS');

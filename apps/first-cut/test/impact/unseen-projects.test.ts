@@ -294,8 +294,8 @@ describe('setRequiredInFieldScheme with no work types named, on a field already 
     expect(items(r, 'data')[0]!.projectKeys).toEqual(['PAPI']);
     const named = impactOf(taskRequired(), QF.targetRelease, { kind: 'setRequiredInFieldScheme', schemeId: QS.defaultScheme, required: true, workTypeIds: [WT.subtask, WT.story, WT.bug, WT.epic] });
     expect(schemeRow(named, QS.defaultScheme).projectKeys).toEqual(row.projectKeys);
-    // the headline keeps the work types as asked; what it counts is the same
-    expect(named.headline.replace(' for "Sub-task", "Story", "Bug" and "Epic" issues', '')).toBe(r.headline);
+    // the headline names the work types asked for (sorted by name, as the rows do); what it counts is the same
+    expect(named.headline.replace(' for "Bug", "Epic", "Story" and "Sub-task" issues', '')).toBe(r.headline);
   });
 
   it('every project already as asked: nothing else changes, and the row says why', () => {

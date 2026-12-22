@@ -165,38 +165,33 @@ export async function pageFromCursor<T>(
   explanation: string,
   onPage: (values: T[]) => void,
   /**
-   * For a listing in a stable order (orderBy=id): on a resume, the page is taken from `backoff` places before the
-   * cursor's startAt, and only once its first value `wasRead` (is already in the store); otherwise earlier items were
-   * deleted since the checkpoint, so it backs off further (doubling, down to 0). In a stable order the items read
-   * before form a prefix of the list, so once a read item sits at startAt nothing unread lies before it. It does not
-   * checkpoint again until it has read past the cursor's startAt, so every invocation makes progress.
+   * For a listing in a stable order (orderBy=id), every page after the first is taken only from a value already read
+   * (in `stored`, from earlier invocations, or handed to onPage in this one), so an item deleted from pages already read
+   * cannot move an unread item out of reach:
+   * - on a resume, the first page is taken from `backoff` places before the cursor's startAt;
+   * - within an invocation, each next page starts at the previous page's last value (one value of overlap, which onPage
+   *   sees twice; a page of one value cannot overlap and still move on, so the page after it does not);
+   * and when the value found there was not read, items before it were deleted, so it steps back further (doubling,
+   * down to 0). In a stable order with items only deleted or added at the end, the items read form a prefix of the
+   * list, so once a read item sits at startAt nothing unread lies before it. It does not checkpoint until it has read
+   * past the cursor's startAt, so every invocation makes progress.
    */
-  anchor?: { backoff: number; wasRead: (value: T) => boolean },
+  anchor?: { backoff: number; idOf: (value: T) => string | null; stored: ReadonlySet<string> },
 ): Promise<{ skipped: boolean; nextStartAt: number | null; total: number | null }> {
   const resumeAt = ctx.cursor === null ? 0 : startAtOf(ctx.cursor);
-  let startAt = resumeAt;
   let first = ctx.cursor === null;
   let total: number | null = null;
-  if (anchor && resumeAt > 0) {
-    let step = Math.max(1, anchor.backoff);
-    startAt = Math.max(0, resumeAt - step);
-    for (;;) {
-      const page = await fetchOffsetPage<T>(ctx.fetch, path, startAt, pageSize, fetchOpts(ctx));
-      const head = page.values[0];
-      if (startAt === 0 || (head !== undefined && anchor.wasRead(head))) {
-        if (startAt < resumeAt - Math.max(1, anchor.backoff)) ctx.log(`${stage}: items before the checkpoint at ${resumeAt} were removed since; resumed from ${startAt}`);
-        onPage(page.values);
-        total = page.total;
-        if (page.next === null) return { skipped: false, nextStartAt: null, total };
-        startAt = page.next;
-        // a page smaller than the backoff ends before the checkpoint: read on past it before checkpointing again
-        if (ctx.outOfTime() && startAt > resumeAt) return { skipped: false, nextStartAt: startAt, total };
-        break;
-      }
-      step *= 2;
-      startAt = Math.max(0, resumeAt - step);
-    }
-  }
+  const readNow = new Set<string>();
+  const wasRead = (value: T | undefined): boolean => {
+    const id = value === undefined || !anchor ? null : anchor.idOf(value);
+    return id !== null && (anchor?.stored.has(id) === true || readNow.has(id));
+  };
+  // where the next page would start had nothing moved, how far before it the page is taken, and whether its first value
+  // must be one already read
+  let target = resumeAt;
+  let step = anchor && resumeAt > 0 ? Math.max(1, anchor.backoff) : 0;
+  let checking = step > 0;
+  let startAt = Math.max(0, target - step);
   for (;;) {
     let page: { values: T[]; next: number | null; total: number | null };
     try {
@@ -209,11 +204,93 @@ export async function pageFromCursor<T>(
       throw e;
     }
     first = false;
+    if (checking && startAt > 0 && !wasRead(page.values[0])) {
+      step *= 2;
+      startAt = Math.max(0, target - step);
+      continue;
+    }
+    if (checking && anchor && target - startAt > (target === resumeAt && readNow.size === 0 ? Math.max(1, anchor.backoff) : 1)) {
+      ctx.log(target === resumeAt && readNow.size === 0
+        ? `${stage}: items before the checkpoint at ${resumeAt} were removed since; resumed from ${startAt}`
+        : `${stage}: items already read were removed while the stage read on (the page from position ${target - 1} did not start with an item already read); read on from position ${startAt}`);
+    }
     onPage(page.values);
+    if (anchor) for (const v of page.values) {
+      const id = anchor.idOf(v);
+      if (id !== null) readNow.add(id);
+    }
     total = page.total;
     if (page.next === null) return { skipped: false, nextStartAt: null, total };
-    startAt = page.next;
-    if (ctx.outOfTime() && startAt > resumeAt) return { skipped: false, nextStartAt: startAt, total };
+    // a page smaller than the backoff ends before the checkpoint: read on past it before checkpointing again
+    if (ctx.outOfTime() && page.next > resumeAt) return { skipped: false, nextStartAt: page.next, total };
+    target = page.next;
+    checking = anchor !== undefined && page.values.length > 1;
+    step = checking ? 1 : 0;
+    startAt = target - step;
+  }
+}
+
+/** How many times pageOffsetOverlapping reads a listing again from its start before it reads on without the check. */
+export const MAX_OVERLAP_RESTARTS = 3;
+
+/**
+ * Pages an offset listing read in one go (no checkpoint inside it), yielding each item once (by `idOf`; an item with no
+ * id is yielded as it comes). Each page after the first starts at the last position of the page before and is taken
+ * only when it holds an item yielded already; otherwise items already yielded were deleted while the list was read,
+ * which moved unread items up, so it steps back (doubling, down to 0) to a page that does, as pageFromCursor's anchor
+ * does (and logs it, naming `what`). The check asks for any item already yielded, not for the first one, because some
+ * listings hand back each page's slice of a stable order in another order (GET /config/fieldschemes/{id}/projects: a
+ * read-only probe on the test site, 22 Dec 2026, got the same pages of the id order at page sizes 1 to 4, each page's
+ * items in its own order). A page of one item cannot overlap and still move on, so the page after it does not. A
+ * listing that still fails the check after MAX_OVERLAP_RESTARTS reads from its start keeps changing while it is read:
+ * the rest is read on without the check, with a warning that an item in it may not have been read. `init` goes with
+ * every call (EXPERIMENTAL_API for the field-scheme endpoints).
+ */
+export async function* pageOffsetOverlapping<T>(
+  ctx: StageContext,
+  what: string,
+  path: string,
+  pageSize: number,
+  idOf: (value: T) => string | null,
+  init: JiraInit = {},
+): AsyncGenerator<T[], void, void> {
+  const yielded = new Set<string>();
+  let target = 0;
+  let step = 0;
+  let restarts = 0;
+  let checking = true;
+  for (;;) {
+    const startAt = Math.max(0, target - step);
+    const page = await fetchOffsetPage<T>(ctx.fetch, path, startAt, pageSize, fetchOpts(ctx), init);
+    const overlaps = page.values.some((v) => {
+      const id = idOf(v);
+      return id !== null && yielded.has(id);
+    });
+    if (checking && step > 0 && startAt > 0 && !overlaps) {
+      if (restarts < MAX_OVERLAP_RESTARTS) {
+        step *= 2;
+        continue;
+      }
+      checking = false;
+      ctx.warn(`${what}: ${path.split('?')[0] ?? path} kept changing while it was read (read again from its start ${restarts} times), so an item in it may not have been read`);
+    }
+    if (step > 1 && (startAt === 0 || overlaps)) {
+      if (startAt === 0) restarts++;
+      ctx.log(`${what}: items already listed were removed while the list was read (the page from position ${target - 1} held no item already listed); read on from position ${startAt}`);
+    }
+    const fresh: T[] = [];
+    for (const v of page.values) {
+      const id = idOf(v);
+      if (id !== null) {
+        if (yielded.has(id)) continue;
+        yielded.add(id);
+      }
+      fresh.push(v);
+    }
+    yield fresh;
+    if (page.next === null) return;
+    target = page.next;
+    step = page.values.length > 1 ? 1 : 0;
   }
 }
 
